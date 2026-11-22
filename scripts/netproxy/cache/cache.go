@@ -1,6 +1,7 @@
-// Package cache owns the relay's disk and memory budget. Every body copied
-// through the proxy is bounded by a per-instance budget (200 MB by default),
-// buffers come from a sync.Pool, and the small path/mime helpers live here so
+// Package cache owns the relay's disk cache and its in-flight byte accounting.
+// Bodies are copied through a shared buffer pool, and the budget is a pressure
+// gauge that decides when a second (cache) copy is worth writing -- it never
+// shortens what the client receives. The small path/mime helpers live here so
 // the HTTP handlers do not each carry their own copy.
 package cache
 
@@ -23,12 +24,25 @@ import (
 const (
 	DefaultBudget      int64   = 200 << 20 // 200 MB per proxy instance
 	BufferSize                 = 64 << 10
-	HighWatermarkRatio float64 = 0.85 // 85% threshold for cache shedding / stream-bypass
+	HighWatermarkRatio float64 = 0.85 // 85% threshold for cache shedding
+
+	// UnknownLengthReservation is the nominal in-flight cost of a body whose
+	// length the upstream did not declare (chunked, or transparently
+	// decompressed). Reserving the whole budget for such a body made two
+	// concurrent streams exhaust it, and the next one was served zero bytes.
+	UnknownLengthReservation int64 = 1 << 20
+
+	// MaxCopyBytes is the absolute ceiling for one proxied body. It protects
+	// against an upstream that never ends, not against normal asset sizes.
+	MaxCopyBytes int64 = 1 << 30
 )
 
-// Budget is a soft per-instance cap on bytes held by in-flight copies. It is
-// deliberately not a hard allocator: a request that would exceed the cap is
-// truncated by LimitReader rather than blocking the data plane.
+// Budget is a pressure gauge for bytes in flight, never a gate on the data
+// plane. A copy accounts what it is moving and releases it when it finishes;
+// crossing the cap makes ShedOrBypass report pressure so new bodies skip the
+// disk cache, but it must never shorten a body. A short body is indistinguishable
+// from a complete one on the wire (status 200, no error), so truncating here
+// corrupts assets silently and the browser caches the damage.
 type Budget struct {
 	mu   sync.Mutex
 	max  int64
@@ -143,18 +157,23 @@ func (b *Budget) ReserveExact(n int64) (func(), bool) {
 	}, true
 }
 
-// LimitReader caps a single copy at min(requested, remaining budget). When the
-// budget is exhausted the reader returns EOF instead of letting one response
-// grow without bound.
-func (b *Budget) LimitReader(r io.Reader, requested int64) (io.Reader, func()) {
-	if requested <= 0 {
-		requested = DefaultBudget
+// Track accounts n bytes of an in-flight copy and returns the release. It never
+// blocks and never refuses: a refused grant used to turn a live response into a
+// zero-byte 200 that the browser cached as an immutable asset.
+func (b *Budget) Track(n int64) func() {
+	if b == nil {
+		return func() {}
 	}
-	granted := b.Reserve(requested)
-	if granted <= 0 {
-		return strings.NewReader(""), func() {}
+	if n <= 0 {
+		n = UnknownLengthReservation
 	}
-	return io.LimitReader(r, granted), func() { b.Release(granted) }
+	b.mu.Lock()
+	b.used += n
+	b.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() { b.Release(n) })
+	}
 }
 
 // BufferPool reuses copy buffers. A sync.Pool is not a cache of unbounded
@@ -193,15 +212,34 @@ func (p *BufferPool) Put(b []byte) {
 	p.pool.Put(b[:p.size])
 }
 
-// CopyBounded copies src to dst through the budget and the shared buffer pool.
-// It returns the number of bytes written and whether the budget truncated the
-// stream (n == granted while the source still had bytes).
+// CopyBounded copies src to dst through the shared buffer pool. The budget is
+// accounted, never enforced: a body that stops early because the budget said so
+// is a corrupted asset with a 200 status, and the browser has no way to tell it
+// apart from a complete one. max is the declared length when the upstream sent
+// one; zero or negative means unknown and gets the absolute ceiling.
 func CopyBounded(dst io.Writer, src io.Reader, budget *Budget, pool *BufferPool, max int64) (int64, error) {
-	limited, release := budget.LimitReader(src, max)
+	limit := max
+	if limit <= 0 || limit > MaxCopyBytes {
+		limit = MaxCopyBytes
+	}
+	tracked := max
+	if tracked <= 0 {
+		tracked = UnknownLengthReservation
+	}
+	release := budget.Track(tracked)
 	defer release()
 	buf := pool.Get()
 	defer pool.Put(buf)
-	return io.CopyBuffer(dst, limited, buf)
+	n, err := io.CopyBuffer(dst, io.LimitReader(src, limit), buf)
+	if err == nil && limit == MaxCopyBytes && n == limit {
+		// Hitting the absolute ceiling is not a normal asset; report it rather
+		// than let the last byte of a huge body disappear silently.
+		var probe [1]byte
+		if k, _ := src.Read(probe[:]); k > 0 {
+			return n, fmt.Errorf("body exceeded %d-byte copy ceiling", MaxCopyBytes)
+		}
+	}
+	return n, err
 }
 
 func AtomicReplaceFile(src, dst string) error {

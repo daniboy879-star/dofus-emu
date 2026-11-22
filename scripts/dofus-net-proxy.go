@@ -2016,6 +2016,32 @@ func setLongAssetCacheHeaders(h http.Header) {
 	h.Set("Cache-Control", "public, max-age=604800, immutable")
 }
 
+// isJSONAssetURL reports whether an asset path names a JSON document.
+func isJSONAssetURL(u string) bool {
+	if i := strings.IndexAny(u, "?#"); i != -1 {
+		u = u[:i]
+	}
+	return strings.HasSuffix(strings.ToLower(u), ".json")
+}
+
+// setAssetCacheHeaders chooses the browser cache policy for a relayed asset.
+//
+// Binary assets are versioned by their CDN path and safe to pin for a week.
+// JSON is not: on 2026-11-21 the relay answered a map request with a 200 and a
+// zero-byte body, and Chromium pinned that under `immutable` for 604800 s. The
+// loader could not parse it, deleted its copy, asked again, and was handed the
+// same empty 200 from cache without any request reaching the relay -- so the
+// map body stayed empty no matter how often the client retried. A response the
+// client cannot validate must never be marked immutable. The relay keeps its
+// own disk cache and answers in ~0 ms, so revalidation costs one loopback hop.
+func setAssetCacheHeaders(h http.Header, targetStr string, contentLength int64) {
+	if contentLength == 0 || isJSONAssetURL(targetStr) {
+		h.Set("Cache-Control", "no-store")
+		return
+	}
+	setLongAssetCacheHeaders(h)
+}
+
 // setCORSHeaders answers CORS for THIS request. A wildcard origin is not legal when the browser is
 // sending credentials, and the game does send them: its map XHR sets withCredentials, so "*" made
 // Chromium discard a response the relay had already served with 200 OK. The page then reports
@@ -2058,6 +2084,15 @@ func (p *ProxyServer) serveCachedAsset(w http.ResponseWriter, r *http.Request, c
 	if err != nil {
 		return false
 	}
+	if fi.Size() <= 0 {
+		// A zero-byte cache file is a download that failed and was committed
+		// as if it had succeeded. Serving it hands the loader an empty 200 it
+		// cannot distinguish from a real asset, so treat it as a miss and drop
+		// it; the fetch below will repopulate it from upstream.
+		_ = os.Remove(cacheFilePath)
+		_ = os.Remove(cacheFilePath + ".meta")
+		return false
+	}
 	if time.Since(fi.ModTime()) > assetCacheTTL {
 		_ = os.Remove(cacheFilePath)
 		_ = os.Remove(cacheFilePath + ".meta")
@@ -2070,7 +2105,7 @@ func (p *ProxyServer) serveCachedAsset(w http.ResponseWriter, r *http.Request, c
 	defer f.Close()
 	h := w.Header()
 	setCORSHeaders(h, r, "GET, POST, OPTIONS, HEAD")
-	setLongAssetCacheHeaders(h)
+	setAssetCacheHeaders(h, fallbackPath, fi.Size())
 	metaBytes, _ := os.ReadFile(cacheFilePath + ".meta")
 	if mimeType := cmp.Or(strings.TrimSpace(string(metaBytes)), detectMimeType(fallbackPath)); mimeType != "" {
 		h.Set("Content-Type", mimeType)
@@ -2079,42 +2114,96 @@ func (p *ProxyServer) serveCachedAsset(w http.ResponseWriter, r *http.Request, c
 	return true
 }
 
-func (p *ProxyServer) storeCacheEntry(targetStr, assetPath, cacheFilePath, ct string, r io.Reader, expectedLen int64, dst io.Writer) error {
+// bestEffortTee writes to the client first and mirrors into the cache file
+// second. A cache write failure is recorded and otherwise ignored: the cache is
+// an optimization, the response is the contract.
+type bestEffortTee struct {
+	client io.Writer
+	cache  io.Writer
+	caught error
+}
+
+func (t *bestEffortTee) Write(p []byte) (int, error) {
+	n, err := t.client.Write(p)
+	if n > 0 && t.caught == nil && t.cache != nil {
+		if _, cerr := t.cache.Write(p[:n]); cerr != nil {
+			t.caught = cerr
+		}
+	}
+	return n, err
+}
+
+// openCacheTemp creates the staging file for a cache entry, or returns a nil
+// file when the budget is under pressure or the temp file cannot be created.
+// A nil file means "serve the body, skip the copy" -- never "serve less".
+func (p *ProxyServer) openCacheTemp(targetStr, cacheFilePath string, expectedLen int64) (*os.File, string) {
 	if p.cacheBudget != nil && p.cacheBudget.ShedOrBypass(expectedLen) {
 		p.prefetchLog("[BUDGET] high watermark crossed (%d/%d bytes); bypassing cache for %s",
 			p.cacheBudget.Used(), p.cacheBudget.Max(), targetStr)
-		if dst != nil {
-			_, copyErr := npcache.CopyBounded(dst, r, p.cacheBudget, p.cachePool, expectedLen)
-			return copyErr
-		}
-		return nil
+		return nil, ""
 	}
 	tmpPath := fmt.Sprintf("%s.%d.%d.tmp", cacheFilePath, os.Getpid(), time.Now().UnixNano())
-	tf, err := os.Create(tmpPath)
+	f, err := os.Create(tmpPath)
 	if err != nil {
-		if dst != nil {
-			_, _ = npcache.CopyBounded(dst, r, p.cacheBudget, p.cachePool, expectedLen)
+		p.prefetchLog("[CACHE] temp create failed for %s: %v", targetStr, err)
+		return nil, ""
+	}
+	return f, tmpPath
+}
+
+// storeCacheEntry streams one asset to the client and, when it can, keeps a
+// copy in the relay's disk cache.
+//
+// The body reaching the client is never shortened. The budget used to reserve
+// the declared (or nominal) size per copy and answer `strings.NewReader("")`
+// once the reserve failed, so two concurrent streams could exhaust 200 MB and
+// the next map request came back as a 200 with zero bytes and no error -- which
+// the browser then cached as an immutable asset. Pressure now only decides
+// whether the second copy is worth writing; the client always gets every byte.
+func (p *ProxyServer) storeCacheEntry(targetStr, assetPath, cacheFilePath, ct string, r io.Reader, expectedLen int64, dst io.Writer) error {
+	tf, tmpPath := p.openCacheTemp(targetStr, cacheFilePath, expectedLen)
+	if tf == nil && dst == nil {
+		return fmt.Errorf("no cache writer and no client writer for %s", targetStr)
+	}
+
+	var written int64
+	var copyErr error
+	var cacheErr error
+	switch {
+	case tf == nil:
+		written, copyErr = npcache.CopyBounded(dst, r, p.cacheBudget, p.cachePool, expectedLen)
+	case dst == nil:
+		written, copyErr = npcache.CopyBounded(tf, r, p.cacheBudget, p.cachePool, expectedLen)
+	default:
+		tee := &bestEffortTee{client: dst, cache: tf}
+		written, copyErr = npcache.CopyBounded(tee, r, p.cacheBudget, p.cachePool, expectedLen)
+		cacheErr = tee.caught
+	}
+	if tf != nil {
+		if cerr := tf.Close(); cerr != nil && cacheErr == nil {
+			cacheErr = cerr
 		}
-		return err
 	}
-	var w io.Writer = tf
-	if dst != nil {
-		w = io.MultiWriter(dst, tf)
+
+	if tf == nil {
+		// Nothing was meant to be stored; report only what the client saw.
+		return copyErr
 	}
-	written, copyErr := npcache.CopyBounded(w, r, p.cacheBudget, p.cachePool, expectedLen)
-	_ = tf.Close()
-	if copyErr != nil || (dst == nil && written == 0) || (expectedLen > 0 && written < expectedLen) {
+	if copyErr != nil || cacheErr != nil || written == 0 || (expectedLen > 0 && written < expectedLen) {
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("copy: err=%v written=%d contentLength=%d", copyErr, written, expectedLen)
+		if copyErr != nil {
+			return copyErr
+		}
+		return fmt.Errorf("cache copy: err=%v cacheErr=%v written=%d contentLength=%d", copyErr, cacheErr, written, expectedLen)
 	}
 	if err := atomicReplaceFile(tmpPath, cacheFilePath); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}
 	if ct != "" {
-if err := os.WriteFile(cacheFilePath+".meta", []byte(ct), 0644); err != nil {
-		log.Printf("[PROXY] write cache meta: %v", err)
-}
+		if err := os.WriteFile(cacheFilePath+".meta", []byte(ct), 0644); err != nil {
+			log.Printf("[PROXY] write cache meta: %v", err)
+		}
 	}
 	p.mirrorCachedFile(targetStr, cacheFilePath)
 	if assetPath != "" {
@@ -2365,7 +2454,7 @@ func (p *ProxyServer) serveModOverride(w http.ResponseWriter, r *http.Request, r
 	}
 	h := w.Header()
 	setCORSHeaders(h, r, "GET, HEAD, OPTIONS")
-	setLongAssetCacheHeaders(h)
+	setAssetCacheHeaders(h, targetStr, fi.Size())
 	if ct := cmp.Or(rule.ContentType, detectMimeType(full)); ct != "" {
 		h.Set("Content-Type", ct)
 	}
@@ -2384,7 +2473,7 @@ func (p *ProxyServer) serveModPatched(w http.ResponseWriter, r *http.Request, ru
 	}
 	h := w.Header()
 	setCORSHeaders(h, r, "GET, HEAD, OPTIONS")
-	setLongAssetCacheHeaders(h)
+	setAssetCacheHeaders(h, targetStr, -1)
 	metaBytes, _ := os.ReadFile(cacheFilePath + ".meta")
 	baseCT := strings.TrimSpace(string(metaBytes))
 
@@ -2476,6 +2565,25 @@ func (p *ProxyServer) tryServeCached(w http.ResponseWriter, r *http.Request, tar
 	return true
 }
 
+// stripCacheGeneration removes the `bv` tag the client appends to JSON URLs.
+// The tag exists only to give the browser a URL that a poisoned cache entry
+// cannot match; the relay's disk cache and mirror stay keyed on the clean asset
+// URL, so nothing is re-downloaded upstream.
+func stripCacheGeneration(rawQuery string) string {
+	if rawQuery == "" || !strings.Contains(rawQuery, "bv") {
+		return rawQuery
+	}
+	parts := strings.Split(rawQuery, "&")
+	kept := parts[:0]
+	for _, part := range parts {
+		if part == "bv" || strings.HasPrefix(part, "bv=") {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	return strings.Join(kept, "&")
+}
+
 func (p *ProxyServer) handleCDNRelay(w http.ResponseWriter, r *http.Request) {
 	setCORSHeaders(w.Header(), r, "GET, HEAD, OPTIONS")
 	if r.Method == http.MethodOptions {
@@ -2502,8 +2610,8 @@ func (p *ProxyServer) handleCDNRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	targetStr := "https://" + host + assetPath
-	if r.URL.RawQuery != "" {
-		targetStr += "?" + r.URL.RawQuery
+	if q := stripCacheGeneration(r.URL.RawQuery); q != "" {
+		targetStr += "?" + q
 	}
 	if !isAllowedAssetURL(targetStr) {
 		http.Error(w, "Host not allowed", http.StatusForbidden)
@@ -2550,7 +2658,7 @@ func (p *ProxyServer) handleCDNRelay(w http.ResponseWriter, r *http.Request) {
 	setCORSHeaders(wh, r, "GET, HEAD, OPTIONS")
 	switch resp.StatusCode {
 	case http.StatusOK:
-		setLongAssetCacheHeaders(wh)
+		setAssetCacheHeaders(wh, targetStr, resp.ContentLength)
 		p.neg.Clear(targetStr)
 	case http.StatusForbidden, http.StatusNotFound:
 		p.neg.Store(targetStr, resp.StatusCode)
@@ -3056,7 +3164,7 @@ func (p *ProxyServer) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	// check, and the handlers above already learned this from the hard way (see setCORSHeaders).
 	setCORSHeaders(wh, r, "GET, POST, OPTIONS, HEAD")
 	if resp.StatusCode == http.StatusOK && cacheFilePath != "" {
-		setLongAssetCacheHeaders(wh)
+		setAssetCacheHeaders(wh, targetStr, resp.ContentLength)
 	}
 	ct := resp.Header.Get("Content-Type")
 	isHTML := (strings.Contains(ct, "text/html") || strings.HasSuffix(strings.ToLower(targetURL.Path), ".html")) && resp.StatusCode == http.StatusOK

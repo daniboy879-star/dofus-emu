@@ -184,3 +184,63 @@ func TestCopyBoundedWithBudget(t *testing.T) {
 		t.Fatalf("expected 500 bytes copied under limit, got %d", n2)
 	}
 }
+
+// TestCopyBoundedNeverTruncatesOnSaturatedBudget pins the 2026-11-21 fix. A
+// budget under pressure used to shorten a live body: Reserve failed, LimitReader
+// returned strings.NewReader(""), and the relay sent a 200 with zero bytes and no
+// error, which the browser then cached as an immutable asset. Pressure may only
+// decide whether a second copy is kept.
+func TestCopyBoundedNeverTruncatesOnSaturatedBudget(t *testing.T) {
+	budget := NewBudget(1000)
+	pool := NewBufferPool(64)
+
+	// Saturate the budget with an unrelated in-flight copy.
+	release := budget.Track(DefaultBudget)
+	defer release()
+
+	input := strings.Repeat("C", 4096)
+	var output bytes.Buffer
+	n, err := CopyBounded(&output, strings.NewReader(input), budget, pool, int64(len(input)))
+	if err != nil {
+		t.Fatalf("CopyBounded failed: %v", err)
+	}
+	if n != int64(len(input)) {
+		t.Fatalf("saturated budget truncated the body: wrote %d of %d", n, len(input))
+	}
+	if output.String() != input {
+		t.Fatalf("body corrupted under budget pressure")
+	}
+}
+
+// TestCopyBoundedUnknownLength covers the chunked / transparently-decompressed
+// case: ContentLength arrives as -1, which used to reserve the whole budget.
+func TestCopyBoundedUnknownLength(t *testing.T) {
+	budget := NewBudget(1000)
+	pool := NewBufferPool(64)
+
+	input := strings.Repeat("D", 10000)
+	var output bytes.Buffer
+	n, err := CopyBounded(&output, strings.NewReader(input), budget, pool, -1)
+	if err != nil {
+		t.Fatalf("CopyBounded failed: %v", err)
+	}
+	if n != int64(len(input)) {
+		t.Fatalf("expected %d bytes, got %d", len(input), n)
+	}
+	if budget.Used() != 0 {
+		t.Fatalf("expected budget released after copy, got %d", budget.Used())
+	}
+}
+
+// TestBudgetTrackIsIdempotent makes the release safe to call twice; the copy
+// path defers it, and a double release would silently free another stream's
+// accounting.
+func TestBudgetTrackIsIdempotent(t *testing.T) {
+	budget := NewBudget(1000)
+	release := budget.Track(400)
+	release()
+	release()
+	if budget.Used() != 0 {
+		t.Fatalf("expected used 0 after double release, got %d", budget.Used())
+	}
+}

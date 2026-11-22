@@ -51,6 +51,20 @@
     } catch (e) { /* reporting must never be the reason the client breaks */ }
   }
 
+  function notifyHostUpdateRequest(reason) {
+    try {
+      report("Ankama update requested (reason=" + reason + ")");
+      if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
+        window.chrome.webview.postMessage(JSON.stringify({
+          type: "ANKAMA_UPDATE_REQUEST",
+          reason: String(reason || "INCOMPATIBLE_BUILD_VERSION")
+        }));
+      }
+    } catch (e) {
+      report("could not notify host of update request: " + e);
+    }
+  }
+
   // ---------------------------------------------------------------- per-build table
 
   /* BEGIN AUTO-RESOLVED TABLE -- rewritten by tools/compat_probe.js, do not hand-edit */
@@ -135,6 +149,7 @@
           if (/\/(gfx\/)?maps\/[0-9-]+\.json/.test(key)) {
             shim.contracts["map-observer"].seen++;
             shim.lastMap = key.slice(-48);
+            report("mapXHR open url=" + key.slice(0, 150));
             var xhr = this;
             var stamp = buildFromUrl(key);
             if (stamp && !TABLE.builds[stamp] && shim.build !== stamp) {
@@ -175,6 +190,388 @@
             });
           }
           return open.apply(this, arguments);
+        };
+        return true;
+      }
+    },
+    {
+      id: "idb-cache-guard",
+      // Why: the first-run static-data upgrade can delete `enDataCache` while the
+      // initialization transaction is still completing. The vendor nulls its current
+      // database handle before `deleteDatabase`, then the old transaction completes and
+      // dereferences that null handle. The result is two fatal errors: a null
+      // `objectStoreNames` read and a callback that is invoked twice. This contract
+      // stays at the named IndexedDB API boundary: it observes the version change,
+      // marks the cache databases involved, and defers the actual delete until their
+      // transactions have completed. Vendor bytes are never edited.
+      required: ["indexedDB.open", "indexedDB.deleteDatabase", "fetch"],
+      install: function () {
+        if (window.__dfIdbCacheGuardInstalled) return true;
+        var idb = window.indexedDB;
+        if (!idb || typeof idb.open !== "function"
+            || typeof idb.deleteDatabase !== "function") return false;
+
+        var slot = state("idb-cache-guard");
+        var nativeOpen = idb.open;
+        var nativeDelete = idb.deleteDatabase;
+        var dbStates = [];
+        var pendingDeletes = Object.create(null);
+        var versionKey = "client.main.staticdataversion";
+        var nameMarker = "::df-delete-pending";
+
+        function findDbState(db) {
+          for (var i = 0; i < dbStates.length; i++) {
+            if (dbStates[i].db === db) return dbStates[i];
+          }
+          return null;
+        }
+
+        function findDbStates(name) {
+          var out = [];
+          for (var i = 0; i < dbStates.length; i++) {
+            if (dbStates[i].name === name) out.push(dbStates[i]);
+          }
+          return out;
+        }
+
+        function pendingKey(name) { return "n:" + String(name); }
+
+        function cacheName(name) { return /DataCache$/.test(String(name || "")); }
+
+        function restoreName(dbState) {
+          if (!dbState || !dbState.patched) return;
+          if (dbState.nameMode === "instance") {
+            try {
+              if (dbState.ownNameDescriptor) {
+                Object.defineProperty(dbState.db, "name", dbState.ownNameDescriptor);
+              } else {
+                try { delete dbState.db.name; } catch (eDelete) {}
+              }
+            } catch (eRestore) {}
+          }
+          dbState.patched = false;
+        }
+
+        function patchName(dbState) {
+          if (!dbState || dbState.patched) return false;
+          var marker = dbState.name + nameMarker;
+          try {
+            dbState.ownNameDescriptor = Object.getOwnPropertyDescriptor(dbState.db, "name");
+            Object.defineProperty(dbState.db, "name", {
+              configurable: true,
+              enumerable: dbState.ownNameDescriptor
+                ? dbState.ownNameDescriptor.enumerable : true,
+              get: function () { return marker; }
+            });
+            dbState.patched = true;
+            dbState.nameMode = "instance";
+            return true;
+          } catch (eOwn) {
+            // Some WebView builds expose a non-configurable database name. Fall back
+            // to a delegating prototype getter; it still returns the real name for
+            // every database except the one explicitly marked for replacement.
+            try {
+              var proto = Object.getPrototypeOf(dbState.db);
+              var desc = proto && Object.getOwnPropertyDescriptor(proto, "name");
+              if (!desc || typeof desc.get !== "function") return false;
+              if (!proto.__dfIdbNameGuardInstalled) {
+                Object.defineProperty(proto, "name", {
+                  configurable: true,
+                  enumerable: desc.enumerable,
+                  get: function () {
+                    var marked = findDbState(this);
+                    return marked && marked.patched ? marked.marker : desc.get.call(this);
+                  }
+                });
+                proto.__dfIdbNameGuardInstalled = true;
+              }
+              dbState.marker = marker;
+              dbState.patched = true;
+              dbState.nameMode = "prototype";
+              return true;
+            } catch (eProto) {
+              return false;
+            }
+          }
+        }
+
+        function trackDb(db) {
+          var name = "";
+          try { name = String(db.name || ""); } catch (eName) { name = ""; }
+          var dbState = {
+            db: db, name: name, marker: name + nameMarker,
+            transactions: [], deletePending: false, deleteStarted: false,
+            patched: false, nameMode: ""
+          };
+          dbStates.push(dbState);
+          if (cacheName(name) && pendingDeletes[pendingKey(name)]) {
+            patchName(dbState);
+          }
+          return dbState;
+        }
+
+        function transactionDone(dbState, tx) {
+          var at = dbState.transactions.indexOf(tx);
+          if (at >= 0) dbState.transactions.splice(at, 1);
+          if (slot.transactions > 0) slot.transactions--;
+          if (dbState.deletePending && dbState.transactions.length === 0) {
+            // Let the vendor's own `oncomplete` handler run while its database handle
+            // is still valid. Closing in the same event turn would turn a successful
+            // read into InvalidStateError.
+            setTimeout(function () { beginDelete(dbState); }, 0);
+          }
+        }
+
+        function trackTransaction(dbState, tx) {
+          dbState.transactions.push(tx);
+          slot.transactions++;
+          var done = false;
+          var finish = function () {
+            if (done) return;
+            done = true;
+            transactionDone(dbState, tx);
+          };
+          try {
+            tx.addEventListener("complete", finish, false);
+            tx.addEventListener("abort", finish, false);
+          } catch (eTx) {}
+        }
+
+        function deferredRequest() {
+          var req = {
+            readyState: "pending", result: undefined, error: null,
+            source: null, transaction: null,
+            onsuccess: null, onerror: null, onblocked: null
+          };
+          var listeners = {};
+          req.addEventListener = function (type, fn) {
+            if (typeof fn !== "function") return;
+            if (!listeners[type]) listeners[type] = [];
+            listeners[type].push(fn);
+          };
+          req.removeEventListener = function (type, fn) {
+            var rows = listeners[type] || [];
+            var at = rows.indexOf(fn);
+            if (at >= 0) rows.splice(at, 1);
+          };
+          req.dispatch = function (type) {
+            var event = { type: type, target: req, currentTarget: req };
+            var handler = req["on" + type];
+            if (typeof handler === "function") {
+              try { handler.call(req, event); } catch (eHandler) {}
+            }
+            var rows = (listeners[type] || []).slice();
+            for (var i = 0; i < rows.length; i++) {
+              try { rows[i].call(req, event); } catch (eListener) {}
+            }
+          };
+          return req;
+        }
+
+        function beginDelete(dbState) {
+          if (!dbState || dbState.deleteStarted) return;
+          dbState.deleteStarted = true;
+          var matching = findDbStates(dbState.name);
+          for (var i = 0; i < matching.length; i++) {
+            try { matching[i].db.close(); } catch (eClose) {}
+          }
+
+          var nativeRequest = null;
+          try {
+            nativeRequest = nativeDelete.call(idb, dbState.name);
+          } catch (eDelete) {
+            if (dbState.request) {
+              dbState.request.readyState = "done";
+              dbState.request.error = eDelete;
+              dbState.request.dispatch("error");
+            }
+            return;
+          }
+          try {
+            nativeRequest.addEventListener("success", function () {
+              slot.deletes++;
+              delete pendingDeletes[pendingKey(dbState.name)];
+              for (var j = 0; j < matching.length; j++) restoreName(matching[j]);
+              if (dbState.request) {
+                dbState.request.readyState = "done";
+                dbState.request.result = nativeRequest.result;
+                dbState.request.dispatch("success");
+              }
+            }, false);
+            nativeRequest.addEventListener("error", function () {
+              slot.deleteErrors++;
+              if (dbState.request) {
+                dbState.request.readyState = "done";
+                dbState.request.error = nativeRequest.error;
+                dbState.request.dispatch("error");
+              }
+            }, false);
+            nativeRequest.addEventListener("blocked", function () {
+              // `blocked` is not the vendor's error callback. Forwarding it makes the
+              // upgrade fail while the deferred delete is still able to succeed, and
+              // is the second half of the double-callback crash.
+              slot.blocked++;
+              report("IndexedDB cache delete is still blocked after the tracked transactions drained");
+            }, false);
+          } catch (eNative) {
+            if (dbState.request) {
+              dbState.request.readyState = "done";
+              dbState.request.error = eNative;
+              dbState.request.dispatch("error");
+            }
+          }
+        }
+
+        function armForVersion(current) {
+          var stored = null;
+          try {
+            stored = window.localStorage && window.localStorage.getItem(versionKey);
+          } catch (eStored) {}
+          if (stored == null || stored === "") stored = "1";
+          stored = String(stored).replace(/^"|"$/g, "");
+          current = current == null ? "" : String(current);
+          if (!current || current === stored) return Promise.resolve(false);
+
+          var names = [];
+          var listPromise = null;
+          if (typeof idb.databases === "function") {
+            try {
+              listPromise = Promise.resolve(idb.databases()).then(function (rows) {
+                if (rows && rows.length) {
+                  for (var i = 0; i < rows.length; i++) {
+                    var rowName = rows[i] && rows[i].name;
+                    if (cacheName(rowName)) names.push(String(rowName));
+                  }
+                }
+              }, function () {});
+            } catch (eList) { listPromise = null; }
+          }
+          if (!listPromise) listPromise = Promise.resolve();
+          return listPromise.then(function () {
+            if (!names.length) {
+              for (var i = 0; i < dbStates.length; i++) {
+                if (cacheName(dbStates[i].name)) names.push(dbStates[i].name);
+              }
+            }
+            var unique = [];
+            for (var n = 0; n < names.length; n++) {
+              if (unique.indexOf(names[n]) < 0) unique.push(names[n]);
+            }
+            for (var u = 0; u < unique.length; u++) {
+              pendingDeletes[pendingKey(unique[u])] = true;
+              var matches = findDbStates(unique[u]);
+              for (var m = 0; m < matches.length; m++) {
+                if (!patchName(matches[m])) {
+                  slot.skipped++;
+                  report("could not mark IndexedDB cache database " + unique[u]
+                    + " for deferred replacement");
+                }
+              }
+            }
+            slot.armed++;
+            report("static-data cache replacement armed for " + unique.length
+              + " database(s); active transactions=" + slot.transactions);
+            return unique.length > 0;
+          });
+        }
+
+        // Track the database before the vendor's own `onsuccess` handler receives it.
+        // Event listeners registered first run first, so the guard is armed before the
+        // vendor can start the transaction that races the later delete.
+        idb.open = function () {
+          var request = nativeOpen.apply(this, arguments);
+          try {
+            request.addEventListener("success", function (event) {
+              var db = event && event.target && event.target.result;
+              if (db) trackDb(db);
+            }, false);
+          } catch (eOpen) {}
+          return request;
+        };
+
+        var dbProto = window.IDBDatabase && window.IDBDatabase.prototype;
+        if (dbProto && typeof dbProto.transaction === "function") {
+          var nativeTransaction = dbProto.transaction;
+          dbProto.transaction = function () {
+            var tx = nativeTransaction.apply(this, arguments);
+            var dbState = findDbState(this);
+            if (dbState) trackTransaction(dbState, tx);
+            return tx;
+          };
+        }
+
+        idb.deleteDatabase = function (name) {
+          name = String(name || "");
+          if (!pendingDeletes[pendingKey(name)]) {
+            return nativeDelete.apply(this, arguments);
+          }
+          var matches = findDbStates(name);
+          if (!matches.length) return nativeDelete.apply(this, arguments);
+
+          var dbState = matches[matches.length - 1];
+          var req = deferredRequest();
+          dbState.request = req;
+          dbState.deletePending = true;
+          slot.deferred++;
+          if (dbState.transactions.length === 0) beginDelete(dbState);
+          return req;
+        };
+
+        var nativeFetch = window.fetch;
+        if (typeof nativeFetch === "function") {
+          window.fetch = function (input, init) {
+            var url = "";
+            try { url = typeof input === "string" ? input : (input && input.url) || ""; }
+            catch (eUrl) {}
+            var promise = nativeFetch.apply(this, arguments);
+            if (!/assetsVersions\.json/i.test(url) || !promise || typeof promise.then !== "function") {
+              return promise;
+            }
+            return promise.then(function (response) {
+              if (!response || response.ok === false || typeof response.clone !== "function") {
+                return response;
+              }
+              var bodyPromise = null;
+              try { bodyPromise = response.clone().json(); } catch (eJson) { bodyPromise = null; }
+              if (!bodyPromise || typeof bodyPromise.then !== "function") return response;
+              return bodyPromise.then(function (body) {
+                var armPromise = null;
+                try {
+                  armPromise = armForVersion(body && body.staticDataVersion);
+                } catch (eArm) { armPromise = Promise.resolve(false); }
+                return Promise.resolve(armPromise).then(function () { return response; });
+              }, function () { return response; });
+            });
+          };
+        }
+
+        window.__dfIdbCacheGuardInstalled = true;
+        return true;
+      }
+    },
+    {
+      id: "update-guard",
+      // Why: when Ankama publishes a CDN update, login attempts fail with
+      // INCOMPATIBLE_BUILD_VERSION or bad version messages. The vendor loader in mobile
+      // expects AppLoader to swap the bundle and reload; on desktop, this intercepts
+      // the failure and instructs the C# host to fetch the new CDN bundle in place.
+      required: ["dofus.login"],
+      install: function (api) {
+        var origLogin = api.dofus.login;
+        if (typeof origLogin !== "function") return false;
+        api.dofus.login = function (cb) {
+          var wrappedCb = function (err, res) {
+            if (err) {
+              var r = String(err.reason || err._messageType || "");
+              if (r === "INCOMPATIBLE_BUILD_VERSION" || r === "INCOMPATIBLE_APP_VERSION"
+                  || r === "IdentificationFailedForBadVersionMessage" || /INCOMPATIBLE/i.test(r)) {
+                shim.contracts["update-guard"].fired++;
+                notifyHostUpdateRequest(r);
+              }
+            }
+            if (typeof cb === "function") return cb.apply(this, arguments);
+          };
+          return origLogin.call(this, wrappedCb);
         };
         return true;
       }
@@ -266,11 +663,104 @@
     shim.errors.push("map-observer:" + e);
     report("map observer skipped (" + e + ")");
   }
+  // The IndexedDB lifecycle guard must be installed before the vendor bundle opens
+  // its first cache database. It has no facade dependency, so bind it immediately.
+  state("idb-cache-guard");
+  try {
+    var cacheGuard = null;
+    for (var ci = 0; ci < CONTRACTS.length; ci++) {
+      if (CONTRACTS[ci].id === "idb-cache-guard") { cacheGuard = CONTRACTS[ci]; break; }
+    }
+    if (cacheGuard && cacheGuard.install()) state("idb-cache-guard").bound = 1;
+  } catch (e) {
+    shim.errors.push("idb-cache-guard:" + e);
+    report("IndexedDB cache guard skipped (" + e + ")");
+  }
   if (!shim.build) {
     // The stamp is only knowable once a URL passes; the page itself carries it in the asset query.
     var tag = document.querySelector && document.querySelector("script[src*='script.js']");
     var v = tag && /[?&]v=([^&]+)/.exec(tag.src);
     shim.pageStamp = v ? v[1] : null;
+  }
+
+  // Provide desktop bridge for Ankama's AppLoader seam.
+  // In official mobile clients, AppLoader downloads updates from manifest.json.
+  // On desktop, the C# host manages the download and patching of the bundle.
+  if (!window.loader) {
+    window.loader = {
+      _id: "source",
+      manifest: { files: {} },
+      check: function () {
+        notifyHostUpdateRequest("LOADER_CHECK");
+        return Promise.resolve(true);
+      },
+      download: function () {
+        return Promise.resolve();
+      },
+      update: function () {
+        notifyHostUpdateRequest("LOADER_UPDATE");
+        return true;
+      },
+      reset: function () {
+        try {
+          localStorage.removeItem("source_manifest");
+          localStorage.removeItem("source_last_update_files");
+        } catch (e) {}
+      }
+    };
+  }
+
+  function hookGui(gui) {
+    if (!gui || gui.__dfUpdateHooked) return;
+    gui.__dfUpdateHooked = true;
+    var origConfirm = gui.openConfirmPopup;
+    if (typeof origConfirm === "function") {
+      gui.openConfirmPopup = function (opts) {
+        if (opts && opts.message && /incompatible|version|mise . jour/i.test(String(opts.message))) {
+          report("openConfirmPopup detected for update: " + String(opts.message).slice(0, 80));
+          notifyHostUpdateRequest("CONFIRM_POPUP");
+          var origCb = opts.cb;
+          opts.cb = function (confirmed) {
+            if (confirmed) {
+              report("User confirmed update; requesting host auto-update");
+              notifyHostUpdateRequest("USER_CONFIRMED");
+            }
+            if (typeof origCb === "function") return origCb.apply(this, arguments);
+          };
+        }
+        return origConfirm.apply(this, arguments);
+      };
+    }
+  }
+
+  var realGui = window.gui;
+  try {
+    Object.defineProperty(window, "gui", {
+      configurable: true,
+      enumerable: true,
+      get: function () { return realGui; },
+      set: function (val) {
+        realGui = val;
+        try { hookGui(val); } catch (e) {}
+      }
+    });
+  } catch (e) {
+    var gTimer = setInterval(function () {
+      if (window.gui) { hookGui(window.gui); clearInterval(gTimer); }
+    }, 200);
+  }
+
+  if (window.chrome && window.chrome.webview && window.chrome.webview.addEventListener) {
+    window.chrome.webview.addEventListener("message", function (evt) {
+      try {
+        var data = typeof evt.data === "string" ? JSON.parse(evt.data) : evt.data;
+        if (data && data.type === "UPDATE_IN_PROGRESS") {
+          report("Host is downloading and patching update from CDN...");
+        } else if (data && data.type === "UPDATE_COMPLETE") {
+          report("Update complete (build=" + data.build + "). Reloading...");
+        }
+      } catch (e) {}
+    });
   }
 
   // ------------------------------------------------------------------ boot canary
