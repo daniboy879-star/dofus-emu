@@ -35,6 +35,16 @@ let pendingOAuthUrl = null;
 const server = http.createServer(async (req, res) => {
   const parsedUrl = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
   const urlPath = parsedUrl.pathname;
+  const noStore = urlPath.startsWith('/build/') ||
+    urlPath === '/manifest.json' ||
+    urlPath === '/assetsVersions.json' ||
+    urlPath === '/standalone.html' ||
+    urlPath === '/';
+  if (noStore) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+  }
 
   if (urlPath === '/__oauth_callback' && req.method === 'GET') {
     const raw = parsedUrl.searchParams.get('url');
