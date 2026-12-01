@@ -23,16 +23,18 @@ def _mock_ranker(rel_feats, legal_candidates):
 
 def main() -> None:
     artifact = ROOT / "models" / "ranker_generated.pkl"
-    meta = {"build": "mock", "ranker_disabled": False, "ranker_disabled_tools": []}
+    meta = {"build": "mock", "effective_disabled": False, "effective_disabled_reason": "none", "ranker_disabled": False, "ranker_disabled_tools": []}
     try:
         ranker_fn, meta = load_ranker(artifact)
     except Exception as e:
         msg = str(e)
         if "feature order drift" in msg or "missing" in msg or "schema" in msg:
             ranker_fn = _mock_ranker
+            ranker_fn.effective_disabled = False  # type: ignore[attr-defined]
+            ranker_fn.effective_disabled_reason = "none"  # type: ignore[attr-defined]
             ranker_fn.ranker_disabled = False  # type: ignore[attr-defined]
             ranker_fn.ranker_disabled_tools = []  # type: ignore[attr-defined]
-            meta = {"build": f"mock({msg})", "ranker_disabled": False, "ranker_disabled_tools": []}
+            meta = {"build": f"mock({msg})", "effective_disabled": False, "effective_disabled_reason": "none", "ranker_disabled": False, "ranker_disabled_tools": []}
         else:
             raise
 
@@ -49,7 +51,7 @@ def main() -> None:
         ranker_fn=ranker_fn,
         fallback_fn=state_seeking_fallback,
     )
-    ranker_disabled = bool(meta.get("ranker_disabled", meta.get("metrics", {}).get("ranker_disabled", False)))
+    ranker_disabled = bool(meta.get("effective_disabled", meta.get("ranker_disabled", meta.get("metrics", {}).get("effective_disabled", meta.get("metrics", {}).get("ranker_disabled", False)))))
     disabled_tools = set(meta.get("ranker_disabled_tools", meta.get("metrics", {}).get("ranker_disabled_tools", [])) or [])
     if ranker_disabled:
         assert res1.source == "state_seeking_fallback"

@@ -133,3 +133,4 @@ proxies.txt.pre-pool.bak
 /recon/auth_ok.md
 *.ticket
 *.token
+client/archives/

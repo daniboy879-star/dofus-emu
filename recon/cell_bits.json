@@ -7,16 +7,16 @@
     "non_walkable_during_fight": 4,
     "visible": 64
   },
-  "build": "4857da45c057",
-  "buildVersion": "1.74.13",
+  "build": "5f9731cdf6a9",
+  "buildVersion": "1.74.14",
   "c_field": {
-    "evidence_offset": 7470874,
+    "evidence_offset": null,
     "name": "border_change_map_mask",
     "observed_values_sample": [
       -125,
       1
     ],
-    "semantics": "getChangeMapFlags reads n.c || 0 and returns left/right/top/bottom using bit checks on map-edge cells; each direction uses a primary edge-bit and, on the adjacent inner edge row/col, secondary bits.",
+    "semantics": "getChangeMapFlags reads n.c || 0 and returns left/right/top/bottom using bit checks (16,8,32,1,2,128,4,...) relative to map edges",
     "type": "signed_int8_in_json_observed",
     "bit_mapping": {
       "source": "client/beautified/script.js",
@@ -154,40 +154,11 @@
         "Mapping is from code evidence in getChangeMapFlags and helpers s(left), a(right), o(top), r(bottom).",
         "Bits 2,8,32,128 are reused across directions but gated by different edge-row/col conditions; do not interpret as direction-exclusive without position context."
       ]
-    }
+    },
+    "bit_mapping_restored_from": "1.74.13",
+    "bit_mapping_restored_reason": "extractor c_evidence=0 on 1.74.14; bit_map unchanged; restored pending manual review"
   },
-  "c_field_evidence": [
-    {
-      "offset": 7470874,
-      "line": 164667,
-      "label": "getChangeMapFlags reader",
-      "snippet": "var n = e[i] || {}, c = n.c || 0; return 0 === c ? { left: !1, right: !1, top: !1, bottom: !1 } : { left: s(i, c), right: a(i, c), top: o(i, c), bottom: r(i, c) };"
-    },
-    {
-      "offset": 7469745,
-      "line": 164621,
-      "label": "top helper o(e,t)",
-      "snippet": "n = e <= 2 * c.MAP_WIDTH; if (n) if (64 & t) i = !0; else { var o = e < c.MAP_WIDTH; o && (32 & t || 128 & t) && (i = !0); }"
-    },
-    {
-      "offset": 7470000,
-      "line": 164632,
-      "label": "right helper a(e,t)",
-      "snippet": "n = e % c.MAP_WIDTH === c.MAP_WIDTH - 1; if (n) if (1 & t) i = !0; else { var o = (e + 1) % (2 * c.MAP_WIDTH) === 0; o && (2 & t || 128 & t) && (i = !0); }"
-    },
-    {
-      "offset": 7470286,
-      "line": 164643,
-      "label": "bottom helper r(e,t)",
-      "snippet": "n = e >= c.NB_CELLS - 2 * c.MAP_WIDTH; if (n) if (4 & t) i = !0; else { var o = e >= c.NB_CELLS - c.MAP_WIDTH; o && (2 & t || 8 & t) && (i = !0); }"
-    },
-    {
-      "offset": 7470564,
-      "line": 164654,
-      "label": "left helper s(e,t)",
-      "snippet": "n = e % c.MAP_WIDTH === 0; if (n) if (16 & t) i = !0; else { var o = e % (2 * c.MAP_WIDTH) === 0; o && (8 & t || 32 & t) && (i = !0); }"
-    }
-  ],
+  "c_field_evidence": [],
   "cell_prop_readers": {
     "f": 2,
     "l": 5,
@@ -197,18 +168,18 @@
   "literal_evidence": [
     {
       "label": "walkable: l&t == 1, t=5 fight else 1",
-      "offset": 7390281,
-      "snippet": "isWalkable = function (e) {\n        var t = A.isFightMode ? 5 : 1;\n        return 1 === (this.map.cells[e].l & t);\n      }),\n      (n.protot"
+      "offset": 7427641,
+      "snippet": "isWalkable = function(e) {\n        var t = A.isFightMode ? 5 : 1;\n        return 1 === (this.map.cells[e].l & t)\n    }, n.prototype.isFarmCe"
     },
     {
       "label": "farm: 32 == (32 & l)",
-      "offset": 7390425,
-      "snippet": "isFarmCell = function (e) {\n        return 32 === (32 & this.map.cells[e].l);\n      }),\n      (n.prototype.isVisibleCell = function (e) {\n  "
+      "offset": 7427773,
+      "snippet": "isFarmCell = function(e) {\n        return 32 === (32 & this.map.cells[e].l)\n    }, n.prototype.isVisibleCell = function(e) {\n        return "
     },
     {
       "label": "visible: 64 == (64 & l)",
-      "offset": 7390532,
-      "snippet": "isVisibleCell = function (e) {\n        return 64 === (64 & this.map.cells[e].l);\n      }),\n      (n.prototype.getChangeMapFlags = function ("
+      "offset": 7427868,
+      "snippet": "isVisibleCell = function(e) {\n        return 64 === (64 & this.map.cells[e].l)\n    }, n.prototype.getChangeMapFlags = function(e) {\n        "
     }
   ],
   "offsets": {},
@@ -218,40 +189,5 @@
     "No named MOVEMENT/LINE_OF_SIGHT/FARM constants found; bit_map_inferred is from literal usage and sample observation. Validate against client semantics before mass decode.",
     "Farm bit (32) unobserved in sample map 147062786; requires farm-bearing map spot-check.",
     "Local beautified buildVersion differs from remote observed buildVersion."
-  ],
-  "farm_positive_control": {
-    "status": "unverified_runtime_required",
-    "offline_evidence": {
-      "map_id": 131876,
-      "cell_id": 160,
-      "l": 99,
-      "l_has_bit32": true,
-      "source": "dofus-network/data/maps/131876.json",
-      "midgroundLayer_has_cell": false,
-      "note": "l&32 present; map JSON alone has no definitive harvestable interactive semantic. midgroundLayer may have graphics but harvestability comes from server MapComplementaryInformationsDataMessage.interactiveElements[].enabledSkills/disabledSkills and skill type."
-    },
-    "candidates_file": "recon/farm_control_candidates.json",
-    "runtime_assertion": {
-      "required": true,
-      "on_message": "MapComplementaryInformationsDataMessage",
-      "assertions": [
-        "map_id/cell_id in candidate list or has l&32 in loaded map",
-        "interactive element present on/for cell with enabledSkills containing collect/harvest skill",
-        "skill resolves to SkillActionDescriptionCollect/gatheredRessourceItem or parentJob harvest evidence"
-      ],
-      "record_fields": [
-        "confirmed",
-        "source",
-        "build",
-        "session_id",
-        "map_id",
-        "cell_id",
-        "l",
-        "elementId",
-        "skillIds",
-        "evidence"
-      ]
-    },
-    "confirmed": false
-  }
+  ]
 }
