@@ -34,12 +34,17 @@
           "checks": [
             {
               "condition": "e % MAP_WIDTH === 0",
-              "bits": [16],
+              "bits": [
+                16
+              ],
               "meaning": "left edge column -> left change-map flag"
             },
             {
               "condition": "e % (2 * MAP_WIDTH) === 0 (inner left edge row, only when not primary left edge)",
-              "bits": [8, 32],
+              "bits": [
+                8,
+                32
+              ],
               "meaning": "inner left edge row -> left change-map flag via bit 8 or 32"
             }
           ],
@@ -52,12 +57,17 @@
           "checks": [
             {
               "condition": "e % MAP_WIDTH === MAP_WIDTH - 1",
-              "bits": [1],
+              "bits": [
+                1
+              ],
               "meaning": "right edge column -> right change-map flag"
             },
             {
               "condition": "(e + 1) % (2 * MAP_WIDTH) === 0 (inner right edge row, only when not primary right edge)",
-              "bits": [2, 128],
+              "bits": [
+                2,
+                128
+              ],
               "meaning": "inner right edge row -> right change-map flag via bit 2 or 128"
             }
           ],
@@ -70,12 +80,17 @@
           "checks": [
             {
               "condition": "e <= 2 * MAP_WIDTH",
-              "bits": [64],
+              "bits": [
+                64
+              ],
               "meaning": "top edge band -> top change-map flag"
             },
             {
               "condition": "e < MAP_WIDTH (very top row, only when not primary top bit set)",
-              "bits": [32, 128],
+              "bits": [
+                32,
+                128
+              ],
               "meaning": "very top row -> top change-map flag via bit 32 or 128"
             }
           ],
@@ -88,12 +103,17 @@
           "checks": [
             {
               "condition": "e >= NB_CELLS - 2 * MAP_WIDTH",
-              "bits": [4],
+              "bits": [
+                4
+              ],
               "meaning": "bottom edge band -> bottom change-map flag"
             },
             {
               "condition": "e >= NB_CELLS - MAP_WIDTH (very bottom row, only when not primary bottom bit set)",
-              "bits": [2, 8],
+              "bits": [
+                2,
+                8
+              ],
               "meaning": "very bottom row -> bottom change-map flag via bit 2 or 8"
             }
           ],
@@ -101,14 +121,34 @@
         }
       },
       "literal_to_direction": {
-        "1": ["right (primary edge column, a)"],
-        "2": ["right (inner right edge row, a)", "bottom (very bottom row, r)"],
-        "4": ["bottom (primary bottom edge band, r)"],
-        "8": ["bottom (very bottom row, r)", "left (inner left edge row, s)"],
-        "16": ["left (primary left edge column, s)"],
-        "32": ["left (inner left edge row, s)", "top (very top row, o)"],
-        "64": ["top (primary top edge band, o)"],
-        "128": ["right (inner right edge row, a)", "top (very top row, o)"]
+        "1": [
+          "right (primary edge column, a)"
+        ],
+        "2": [
+          "right (inner right edge row, a)",
+          "bottom (very bottom row, r)"
+        ],
+        "4": [
+          "bottom (primary bottom edge band, r)"
+        ],
+        "8": [
+          "bottom (very bottom row, r)",
+          "left (inner left edge row, s)"
+        ],
+        "16": [
+          "left (primary left edge column, s)"
+        ],
+        "32": [
+          "left (inner left edge row, s)",
+          "top (very top row, o)"
+        ],
+        "64": [
+          "top (primary top edge band, o)"
+        ],
+        "128": [
+          "right (inner right edge row, a)",
+          "top (very top row, o)"
+        ]
       },
       "notes": [
         "Mapping is from code evidence in getChangeMapFlags and helpers s(left), a(right), o(top), r(bottom).",
@@ -180,391 +220,38 @@
     "Local beautified buildVersion differs from remote observed buildVersion."
   ],
   "farm_positive_control": {
-    "map_id": 131876,
-    "path": "/home/sao/Documents/dofus-emu/dofus-network/data/maps/131876.json",
-    "total_cells": 560,
-    "farm_cell_count": 56,
-    "sample_farm_cells": [
-      {
-        "cell_id": 160,
-        "l": 99
-      },
-      {
-        "cell_id": 174,
-        "l": 99
-      },
-      {
-        "cell_id": 175,
-        "l": 99
-      },
-      {
-        "cell_id": 187,
-        "l": 99
-      },
-      {
-        "cell_id": 188,
-        "l": 99
-      },
-      {
-        "cell_id": 189,
-        "l": 99
-      },
-      {
-        "cell_id": 201,
-        "l": 99
-      },
-      {
-        "cell_id": 202,
-        "l": 99
-      },
-      {
-        "cell_id": 203,
-        "l": 99
-      },
-      {
-        "cell_id": 204,
-        "l": 99
-      }
-    ],
-    "checked_cells_detail_limit": 20,
-    "checked_cells": [
-      {
-        "cell_id": 160,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 174,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 175,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 187,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": true,
-            "entry_count": 1,
-            "first_entry_keys": [
-              "ch",
-              "cw",
-              "g",
-              "hue",
-              "x",
-              "y"
-            ],
-            "first_entry": {
-              "g": 11496,
-              "x": 434,
-              "y": 178.5,
-              "hue": [
-                7,
-                7,
-                7
-              ],
-              "cw": 80,
-              "ch": 106
-            }
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 188,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 189,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 201,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 202,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 203,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 204,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 214,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": true,
-            "entry_count": 1,
-            "first_entry_keys": [
-              "ch",
-              "cw",
-              "g",
-              "hue",
-              "x",
-              "y"
-            ],
-            "first_entry": {
-              "g": 700822,
-              "x": 364,
-              "y": 284.5,
-              "hue": [
-                36,
-                36,
-                36
-              ],
-              "cw": 74,
-              "ch": 45
-            }
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 215,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 216,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 217,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 218,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 228,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 229,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 230,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 231,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      },
-      {
-        "cell_id": 232,
-        "l": 99,
-        "l_has_bit32": true,
-        "checks": {
-          "midgroundLayer": {
-            "present": false
-          },
-          "atlasLayout.graphicsPositions": {
-            "present": false
-          },
-          "interactive_hint_keys_in_map": []
-        }
-      }
-    ],
-    "map_level_checks": {
-      "midgroundLayer_present": true,
-      "midgroundLayer_type": "dict",
-      "atlasLayout_present": true,
-      "atlasLayout_type": "dict",
-      "atlasLayout_keys": [
-        "graphicsPositions",
-        "height",
-        "width"
-      ],
-      "interactive_hint_keys_found": []
+    "status": "unverified_runtime_required",
+    "offline_evidence": {
+      "map_id": 131876,
+      "cell_id": 160,
+      "l": 99,
+      "l_has_bit32": true,
+      "source": "dofus-network/data/maps/131876.json",
+      "midgroundLayer_has_cell": false,
+      "note": "l&32 present; map JSON alone has no definitive harvestable interactive semantic. midgroundLayer may have graphics but harvestability comes from server MapComplementaryInformationsDataMessage.interactiveElements[].enabledSkills/disabledSkills and skill type."
     },
-    "verified": false,
-    "verification_status": "unverified",
-    "verification_reason": "No definitive farmable/interactive semantic field found in map JSON. Checked midgroundLayer/atlasLayout/interactive-hint key names; only graphics/l-bit evidence observed."
+    "candidates_file": "recon/farm_control_candidates.json",
+    "runtime_assertion": {
+      "required": true,
+      "on_message": "MapComplementaryInformationsDataMessage",
+      "assertions": [
+        "map_id/cell_id in candidate list or has l&32 in loaded map",
+        "interactive element present on/for cell with enabledSkills containing collect/harvest skill",
+        "skill resolves to SkillActionDescriptionCollect/gatheredRessourceItem or parentJob harvest evidence"
+      ],
+      "record_fields": [
+        "confirmed",
+        "source",
+        "build",
+        "session_id",
+        "map_id",
+        "cell_id",
+        "l",
+        "elementId",
+        "skillIds",
+        "evidence"
+      ]
+    },
+    "confirmed": false
   }
 }

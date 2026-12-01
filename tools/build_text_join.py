@@ -37,7 +37,10 @@ def main():
     con = sqlite3.connect(DB)
     con.execute("DROP TABLE IF EXISTS text")
     con.execute("CREATE TABLE text(id INTEGER, value TEXT, lang TEXT, PRIMARY KEY(id, lang))")
-    total = 0
+    con.execute("DROP TABLE IF EXISTS ui_text")
+    con.execute("CREATE TABLE ui_text(key TEXT, value TEXT, lang TEXT, PRIMARY KEY(key, lang))")
+    numeric_total = 0
+    ui_total = 0
     for f in dict_files:
         lang = f.stem.split("_", 1)[1] if "_" in f.stem else "unknown"
         obj = json.loads(f.read_text(errors="replace"))
@@ -46,18 +49,24 @@ def main():
                 continue
             try:
                 kid = int(k)
+                con.execute("INSERT OR REPLACE INTO text VALUES(?,?,?)", (kid, str(v), lang))
+                numeric_total += 1
             except Exception:
-                continue
-            con.execute("INSERT OR REPLACE INTO text VALUES(?,?,?)", (kid, str(v), lang))
-            total += 1
+                con.execute("INSERT OR REPLACE INTO ui_text VALUES(?,?,?)", (str(k), str(v), lang))
+                ui_total += 1
     con.execute("CREATE INDEX IF NOT EXISTS text_lang ON text(lang)")
     con.execute("CREATE INDEX IF NOT EXISTS text_id ON text(id)")
+    con.execute("CREATE INDEX IF NOT EXISTS ui_text_lang ON ui_text(lang)")
+    con.execute("CREATE INDEX IF NOT EXISTS ui_text_key ON ui_text(key)")
     con.commit()
     langs = [r[0] for r in con.execute("SELECT DISTINCT lang FROM text ORDER BY lang").fetchall()]
-    print(f"{total} strings, langs={langs} -> {DB}")
-    if total == 0:
-        print("WARNING: dictionary files were present but produced 0 text rows; downstream quest/NPC joins will be null.", file=sys.stderr)
+    ui_langs = [r[0] for r in con.execute("SELECT DISTINCT lang FROM ui_text ORDER BY lang").fetchall()]
+    print(f"numeric_strings={numeric_total} langs={langs}, ui_strings={ui_total} ui_langs={ui_langs} -> {DB}")
+    if numeric_total == 0 and ui_total == 0:
+        print("WARNING: dictionary files were present but produced 0 rows; downstream quest/NPC joins will be null.", file=sys.stderr)
         sys.exit(1)
+    if numeric_total == 0:
+        print("NOTE: no numeric i18n ids in dictionaries (UI-keyed strings only); numeric nameId joins need /data/text id fetch pass.", file=sys.stderr)
 
 
 if __name__ == "__main__":

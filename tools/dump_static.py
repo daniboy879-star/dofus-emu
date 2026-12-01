@@ -181,9 +181,17 @@ def main():
             lines.append(f"- {e['key']} status={e.get('status')} bytes={e.get('bytes', '?')}")
         lines.append("")
     lines.append("zero-row (must be explained):")
+    def zero_reason(e):
+        if e.get("zero_row_reason"):
+            return e["zero_row_reason"]
+        key = e.get("key", "")
+        if key.startswith("text/"):
+            return ("/data/text returns 200 0B on lang-only probe (empty_expected=true); "
+                    "endpoint requires id/ids for numeric i18n. UI strings are in dictionary/<lang>; "
+                    "numeric nameId/descriptionId bulk fetch deferred to i18n pass.")
+        return "TODO: explain why zero rows are expected or investigate"
     for e in zero:
-        placeholder = e.get("zero_row_reason") or "TODO: explain why zero rows are expected or investigate"
-        lines.append(f"- {e['key']}: {placeholder}")
+        lines.append(f"- {e['key']}: {zero_reason(e)}")
     if not zero:
         lines.append("- (none)")
     lines.append("")

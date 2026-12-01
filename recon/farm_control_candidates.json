@@ -1,0 +1,1214 @@
+{
+  "status": "unverified_candidates_prepared",
+  "candidates": [
+    {
+      "map_id": 131876,
+      "path": "dofus-network/data/maps/131876.json",
+      "total_cells": 560,
+      "farm_cell_count": 56,
+      "sample_cell_ids": [
+        160,
+        174,
+        175,
+        187,
+        188,
+        189,
+        201,
+        202,
+        203,
+        204
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 160,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 174,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 175,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 187,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 188,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 132895,
+      "path": "dofus-network/data/maps/132895.json",
+      "total_cells": 560,
+      "farm_cell_count": 82,
+      "sample_cell_ids": [
+        177,
+        188,
+        190,
+        191,
+        202,
+        203,
+        204,
+        205,
+        206,
+        215
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 177,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 188,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 190,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 191,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 202,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 132896,
+      "path": "dofus-network/data/maps/132896.json",
+      "total_cells": 560,
+      "farm_cell_count": 89,
+      "sample_cell_ids": [
+        231,
+        244,
+        245,
+        258,
+        259,
+        260,
+        271,
+        272,
+        274,
+        285
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 231,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 244,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 245,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 258,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 259,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 133407,
+      "path": "dofus-network/data/maps/133407.json",
+      "total_cells": 560,
+      "farm_cell_count": 79,
+      "sample_cell_ids": [
+        162,
+        176,
+        177,
+        189,
+        190,
+        191,
+        203,
+        204,
+        205,
+        206
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 162,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 176,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 177,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 189,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 190,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 133408,
+      "path": "dofus-network/data/maps/133408.json",
+      "total_cells": 560,
+      "farm_cell_count": 81,
+      "sample_cell_ids": [
+        106,
+        120,
+        121,
+        133,
+        134,
+        135,
+        147,
+        148,
+        149,
+        150
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 106,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 120,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 121,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 133,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 134,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 137239,
+      "path": "dofus-network/data/maps/137239.json",
+      "total_cells": 560,
+      "farm_cell_count": 71,
+      "sample_cell_ids": [
+        134,
+        148,
+        149,
+        161,
+        162,
+        163,
+        175,
+        176,
+        177,
+        178
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 134,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 148,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 149,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 161,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 162,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 137240,
+      "path": "dofus-network/data/maps/137240.json",
+      "total_cells": 560,
+      "farm_cell_count": 66,
+      "sample_cell_ids": [
+        190,
+        204,
+        205,
+        217,
+        218,
+        219,
+        231,
+        232,
+        233,
+        234
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 190,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 204,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 205,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 217,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 218,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 137751,
+      "path": "dofus-network/data/maps/137751.json",
+      "total_cells": 560,
+      "farm_cell_count": 70,
+      "sample_cell_ids": [
+        204,
+        217,
+        218,
+        231,
+        232,
+        233,
+        244,
+        245,
+        246,
+        247
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 204,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 217,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 218,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 231,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 232,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 137752,
+      "path": "dofus-network/data/maps/137752.json",
+      "total_cells": 560,
+      "farm_cell_count": 83,
+      "sample_cell_ids": [
+        149,
+        160,
+        162,
+        163,
+        164,
+        174,
+        175,
+        176,
+        177,
+        178
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 149,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 160,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 162,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 163,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 164,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 138008,
+      "path": "dofus-network/data/maps/138008.json",
+      "total_cells": 560,
+      "farm_cell_count": 69,
+      "sample_cell_ids": [
+        147,
+        160,
+        161,
+        174,
+        175,
+        176,
+        187,
+        188,
+        189,
+        190
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 147,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 160,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 161,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 174,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 175,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 138520,
+      "path": "dofus-network/data/maps/138520.json",
+      "total_cells": 560,
+      "farm_cell_count": 34,
+      "sample_cell_ids": [
+        79,
+        93,
+        94,
+        106,
+        107,
+        108,
+        120,
+        121,
+        122,
+        123
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 79,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 93,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 94,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 106,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 107,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 139540,
+      "path": "dofus-network/data/maps/139540.json",
+      "total_cells": 560,
+      "farm_cell_count": 60,
+      "sample_cell_ids": [
+        300,
+        314,
+        315,
+        327,
+        328,
+        329,
+        341,
+        342,
+        343,
+        344
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 300,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 314,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 315,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 327,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 328,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 140052,
+      "path": "dofus-network/data/maps/140052.json",
+      "total_cells": 560,
+      "farm_cell_count": 64,
+      "sample_cell_ids": [
+        190,
+        204,
+        205,
+        217,
+        218,
+        219,
+        231,
+        232,
+        233,
+        234
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 190,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 204,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 205,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 217,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 218,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 140840,
+      "path": "dofus-network/data/maps/140840.json",
+      "total_cells": 560,
+      "farm_cell_count": 30,
+      "sample_cell_ids": [
+        49,
+        63,
+        64,
+        76,
+        77,
+        78,
+        90,
+        91,
+        92,
+        93
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 49,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 63,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 64,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 76,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 77,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 140841,
+      "path": "dofus-network/data/maps/140841.json",
+      "total_cells": 560,
+      "farm_cell_count": 42,
+      "sample_cell_ids": [
+        312,
+        325,
+        326,
+        339,
+        340,
+        341,
+        352,
+        353,
+        354,
+        355
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 312,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 325,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 326,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 339,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 340,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 141328,
+      "path": "dofus-network/data/maps/141328.json",
+      "total_cells": 560,
+      "farm_cell_count": 90,
+      "sample_cell_ids": [
+        132,
+        146,
+        147,
+        159,
+        160,
+        161,
+        173,
+        174,
+        175,
+        176
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 132,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 146,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 147,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 159,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 160,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 141329,
+      "path": "dofus-network/data/maps/141329.json",
+      "total_cells": 560,
+      "farm_cell_count": 85,
+      "sample_cell_ids": [
+        149,
+        162,
+        163,
+        176,
+        177,
+        178,
+        189,
+        190,
+        191,
+        192
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 149,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 162,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 163,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 176,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 177,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 141345,
+      "path": "dofus-network/data/maps/141345.json",
+      "total_cells": 560,
+      "farm_cell_count": 51,
+      "sample_cell_ids": [
+        320,
+        333,
+        347,
+        348,
+        360,
+        361,
+        374,
+        375,
+        376,
+        387
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 320,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 333,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 347,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 348,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 360,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 141346,
+      "path": "dofus-network/data/maps/141346.json",
+      "total_cells": 560,
+      "farm_cell_count": 41,
+      "sample_cell_ids": [
+        309,
+        322,
+        323,
+        336,
+        337,
+        338,
+        350,
+        351,
+        352,
+        364
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 309,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 322,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 323,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 336,
+          "l": 99,
+          "midgroundLayer_has_cell": true
+        },
+        {
+          "cell_id": 337,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    },
+    {
+      "map_id": 141347,
+      "path": "dofus-network/data/maps/141347.json",
+      "total_cells": 560,
+      "farm_cell_count": 40,
+      "sample_cell_ids": [
+        202,
+        215,
+        216,
+        229,
+        230,
+        231,
+        242,
+        243,
+        244,
+        245
+      ],
+      "sample_l_values": [
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99
+      ],
+      "positive_control_samples": [
+        {
+          "cell_id": 202,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 215,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 216,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 229,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        },
+        {
+          "cell_id": 230,
+          "l": 99,
+          "midgroundLayer_has_cell": false
+        }
+      ],
+      "midgroundLayer_type": "dict",
+      "runtime_assertion": "on MapComplementaryInformationsDataMessage: assert interactive element at (map_id,cell_id) has harvest/farm skill enabled for actor; record source+build",
+      "verified": false
+    }
+  ],
+  "runtime_assertion_template": {
+    "confirmed": false,
+    "source": "MapComplementaryInformationsDataMessage",
+    "build": "<session_build>",
+    "map_id": null,
+    "cell_id": null,
+    "l": null,
+    "evidence": "interactive element with harvest/collect skill observed"
+  }
+}
