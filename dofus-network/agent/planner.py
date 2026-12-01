@@ -46,6 +46,7 @@ from agent.observe import flatten, map_id_of
 from agent.continuous_routing import EntityRouter, precision_blend, softmax
 from agent.jsonio import loads as fast_loads
 from agent.dialog_policy import rank_dialog
+from agent.hunting import my_hp_fraction
 from agent.awareness import quest_key, scene_key
 from agent.plan_stack import PlanStack, child_for_objective
 from agent.features import (CRAFT_TYPES, DELIVER_TYPES, FIGHT_TYPES,  # noqa: E402
@@ -109,6 +110,21 @@ from agent.planner_utils import (
     refusal_payload,
     shared_quest_table,
 )
+
+def _dead_for_fight(obs: Dict[str, Any]) -> bool:
+    """True only when the character's HP is known to be zero.
+
+    A 0-HP fight.join is refused by the client ("revive before fighting") and
+    wasted a measurable share of live fight attempts (G73). When HP is
+    unreadable we fail open - a false negative here is cheaper than blocking a
+    real fight.
+    """
+    try:
+        hp = my_hp_fraction(obs)
+    except Exception:
+        return False
+    return hp is not None and hp <= 0.0
+
 
 # Prompt routing. The panel pins the planner, so it must decide from the goal
 # text whether the user asked for quests, a farm session, or full auto; the old
@@ -2397,6 +2413,12 @@ class QuestPlanner:
                 except (TypeError, ValueError):
                     gid = None
                 if gid is not None:
+                    if _dead_for_fight(obs):
+                        self._note_gate_action(gate, "state.snapshot", obs)
+                        return finish({"tool": "state.snapshot", "args": {},
+                                       "why": ("level gate %d/%d: the character has 0 HP; "
+                                               "revive before fighting (G73)"
+                                               % (gate[0], gate[1]))})
                     self._note_claim((kill[0], kill[1]), "fight.join", here)
                     self._note_gate_action(gate, "fight.join", obs)
                     return finish({"tool": "fight.join", "args": {"group_id": gid},
@@ -2416,6 +2438,12 @@ class QuestPlanner:
             except (TypeError, ValueError):
                 gid = None
             if gid is not None:
+                if _dead_for_fight(obs):
+                    self._note_gate_action(gate, "state.snapshot", obs)
+                    return finish({"tool": "state.snapshot", "args": {},
+                                   "why": ("level gate %d/%d: the character has 0 HP; "
+                                           "revive before fighting (G73)"
+                                           % (gate[0], gate[1]))})
                 self._note_gate_action(gate, "fight.join", obs)
                 return finish({"tool": "fight.join", "args": {"group_id": gid},
                                "why": ("level gate %d/%d: the character is level %d "
@@ -2892,6 +2920,11 @@ class QuestPlanner:
                 # here, join it; a named boss is still handled below when visible.
                 room = self._groups_here(obs)
                 if room and not self._observed_exits(obs) and map_id_of(obs):
+                    if _dead_for_fight(obs):
+                        return calls + [{
+                            "tool": "state.snapshot", "args": {},
+                            "why": ("objective %d: the character has 0 HP; revive before "
+                                    "fighting (G73)" % t)}]
                     gid = room[0].get("group_id")
                     fargs: Dict[str, Any] = {}
                     if gid is not None and len(room) > 1:
@@ -2941,9 +2974,14 @@ class QuestPlanner:
                     "why": ("objective %d: target %s is not on this map and "
                             "there is no exit to search" % (t, monster))}]
             getattr(self, "_spawn_waits", {}).pop(spawn_key, None)
-            calls.append({"tool": "fight.join",
-                          "args": {"monster": monster} if monster else {},
-                          "why": "objective %d: fight" % t})
+            if _dead_for_fight(obs):
+                calls.append({"tool": "state.snapshot", "args": {},
+                              "why": ("objective %d: the character has 0 HP; revive before "
+                                      "fighting (G73)" % t)})
+            else:
+                calls.append({"tool": "fight.join",
+                              "args": {"monster": monster} if monster else {},
+                              "why": "objective %d: fight" % t})
             calls, _conf, _sink = self._router_verdict(obj, obs, calls)
             return calls
 

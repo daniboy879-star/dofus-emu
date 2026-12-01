@@ -108,10 +108,10 @@ Closed entries live in [`archive/KNOWN_GAPS_closed.md`](archive/KNOWN_GAPS_close
 | **G67** | The state block has no out-of-time headroom on the calls the counter keeps | measured 2026-10-30 |
 | **G68** | The transition context dropped every element's skill instance and enabled list | measured 2026-10-30 |
 | **G69** | The aqueduct pages were earned by an interactive use, and the corpus could not see it | measured 2026-10-30 |
-| **G70** | The veto's alternative is priced at last — and the old price was a label artifact | — |
-| **G71** | The promotion bar's point floor was declared and never enforced | — |
+| **G70** | The veto's alternative is priced at last — and the old price was a label artifact | measured 2026-10-30 |
+| **G71** | The promotion bar's point floor was declared and never enforced | fixed 2026-10-30, offline-verified |
 | **G72** | A stalled quest was retired forever, and the retirement reset its own clock | measured 2026-10-30 |
-| **G73** | `fight.join` mostly does not start a fight, and the corpus cannot say why | measured 2026-10-30, first drafted wrong |
+| **G73** | `fight.join` mostly does not start a fight, and the corpus cannot say why | measured 2026-10-30, first drafted wrong; 0-HP planner guard offline-verified |
 | **G74** | A learned npc→map fact was sent to the client as a bare map id | measured 2026-10-30 |
 | **G75** | The explore direction was the map's first exit, including the one that leads back to itself | measured 2026-10-30 |
 | **G76** | A house could be entered but not left: the door store only learned the way out | measured 2026-10-30 |
@@ -167,6 +167,131 @@ Closed entries live in [`archive/KNOWN_GAPS_closed.md`](archive/KNOWN_GAPS_close
 | **G127** | `move_prob` decides three hardcoded cuts and did not mean what it said — the drift was `nav.goto` starting to work | measured 2026-11-13, partly fixed |
 | **G128** | Three review tasks aimed at dead code: the combat world model has no caller, its buff branch is unreachable, and the Win32 handles are already closed | measured 2026-11-13 |
 | **G129** | The 60 MiB installer cap is now binding on a real knowledge index | rebuilt and closed 2026-11-13 — measured 64 MiB cap, gate green |
+
+---
+
+## Index
+
+One row per entry, generated from the headings by `tools/docs_navigable.py`, so it
+cannot drift from the entries below. `—` means the heading records no verdict.
+Closed entries live in [`archive/KNOWN_GAPS_closed.md`](archive/KNOWN_GAPS_closed.md).
+
+| # | claim | verdict as recorded |
+|---|---|---|
+| **G2** | G2. Equip: inv.equip preset path shipped; direct-UID equip and live proof owed | — |
+| **G3** | G3. Dialog question text now consulted (interim heuristic, 2026-10-26) | — |
+| **G4** | G4. There is no vision / image encoder | — |
+| **G5** | G5. Network-health forecaster is dark (W4, carried from `PRETRAIN_GAPS.md`) | — |
+| **G6** | G6. Verifier head is wired by the GUI, not orphaned — and unmeasured | GUI auto-load gated 2026-10-27, offline-verif… |
+| **G7** | G7. Live combat is unverified against the real server | fallback behavior offline-tested 2026-10-27;… |
+| **G8** | G8. The test gate is gone — partially restored 2026-10-26 | — |
+| **G9** | G9. Identity is keyed by slot, not by account | fail-closed binding shipped 2026-10-27, offli… |
+| **G10** | G10. `kaggle/toolkit/` drifts with no generator | generator shipped 2026-10-27; dataset re-uplo… |
+| **G11** | G11. `tools/js-error-finder.js` is red (9 bundle checks) — checker vs runtime-patch mismatch | closed 2026-10-26, offline-verified; js-error… |
+| **G12** | G12. The live client had no map-transition resilience — a stalled map load locked the screen fo… | pipeline closed 2026-10-26; rule executed off… |
+| **G13** | G13. A claim that ended the connection was re-sent 287 times — the scheduler's dead loop | — |
+| **G14** | G14. 455 repairs were labelled `unknown` — the repair table was being trained on a blank | — |
+| **G15** | G15. With no client window at all, the loop ground 27 doomed directives | — |
+| **G16** | G16. The recovery table was certifying itself — 348 successes in 348 tries | — |
+| **G17** | G17. 480 accepted quest claims were called no-ops because the loop stopped watching too early | — |
+| **G18** | G18. 70% of the baseline's "steps" were the loop looking at the world, and 3,005 of them were s… | — |
+| **G19** | G19. A repair queued for one goal was dispatched under the next goal's label | — |
+| **G20** | G20. The dialog ranker's primary signal decided nothing, and nothing recorded whether its choic… | — |
+| **G23** | G23. The recorded corpus cannot label a dialog choice at all — measured, not assumed | 2026-10-26 |
+| **G24** | G24. Nothing started the combat brain, so no fight in the corpus was decided by the learned pol… | wired 2026-10-26, offline-verified |
+| **G25** | G25. The live board the page sends cannot be acted on — 156 of 156 recorded snapshots fail the… | measured 2026-10-26 |
+| **G29** | G29. The quest knowledge cache cannot describe any live quest: its ids stop at 2,546, the live… | capture read + observed knowledge shipped 202… |
+| **G32** | G32. The quest offer is a link in the NPC's own text, and the page was deleting it | read half fixed 2026-10-26, offline-verified;… |
+| **G35** | G35. Cause-head validation leaked identical inputs | gate-pass claim withdrawn 2026-10-28 |
+| **G39** | G39. The training pipeline was scoring itself against a teacher it could not beat, and its live… | measured 2026-10-29 |
+| **G40** | G40. The downloaded knowledge store is legacy for live quests; the client-captured index is the… | measured 2026-10-29 |
+| **G41** | G41. Every live-outcome number so far was validated on the same days it trained on; a temporal… | measured 2026-10-29 |
+| **G42** | G42. The outcome label counted walking: 318 of 636 "quest.advance" successes changed only the c… | measured 2026-10-29 |
+| **G43** | G43. The outcome label read the pre-action snapshot: 45% of movements and 40 of 51 advancements… | measured 2026-10-29 |
+| **G44** | G44. The context features do not predict success inside a tool - the apparent win was the call'… | measured 2026-10-29 |
+| **G45** | G45. The travel primitive fails nine times out of ten, and it is the form the planner uses most | measured 2026-10-29 |
+| **G46** | G46. The planner's reasons were thrown away, and its decisions cannot be reconstructed offline | measured 2026-10-29 |
+| **G47** | G47. The loop acts on a state carried from the previous step, and the corpus never said so | measured 2026-10-29 |
+| **G48** | G48. Re-issuing an identical request is the loop's dominant failure mode, and the pooled succes… | measured 2026-10-29 |
+| **G49** | G49. `quest.advance`'s claim is too strong for a talk, so 58% of the corpus's quest calls are l… | measured 2026-10-29 |
+| **G50** | G50. A reply's claim counted the wrong event, and a more mechanical claim is *less* learnable f… | measured 2026-10-29 |
+| **G51** | G51. The rule-keyed streak is a shippable veto; the tool-keyed streak is not | measured 2026-10-29 |
+| **G52** | G52. The retry decision is a step at the second miss, and the richer state-change policy does n… | measured 2026-10-29 |
+| **G53** | G53. The gate preserves progress; progress itself is the binding constraint | measured 2026-10-29 |
+| **G54** | G54. The gate replicates across four rolling-origin cuts, so it is a rule and not one period's… | measured 2026-10-29 |
+| **G55** | G55. The loop already contains the replacement, and takes it only 17% of the time | measured 2026-10-29 |
+| **G56** | G56. A forest ranks better than the counter; at the shipping point it is identical | measured 2026-10-29 |
+| **G57** | G57. A world-model encoder does not beat the hand-built features, and the first fold compared t… | measured 2026-10-29 |
+| **G58** | G58. At the rule's own veto count the forest keeps more nav successes in three cuts out of four… | measured 2026-10-29 |
+| **G59** | G59. A frozen veto model loses to the rule out of time, so nothing is shadowed | measured 2026-10-29 |
+| **G60** | G60. The gate counted interactive retries as new calls; volatile arguments are now ignored | measured 2026-10-30 |
+| **G61** | G61. The sessions are spent bouncing between two maps, and no row says why | measured 2026-10-30 |
+| **G62** | G62. The equip gate is the tutorial wall, and the loop re-offered worn pieces | measured 2026-10-30 |
+| **G63** | G63. An objective may not walk the loop back to the map it just left more than three times | measured 2026-10-30 |
+| **G64** | G64. The client's own refusal text was never read; the loop sees it now | measured 2026-10-30 |
+| **G65** | G65. A refused call was credited as a met claim, and 13948's "completion" was never a claim | measured 2026-10-30 |
+| **G66** | G66. A per-form count calibration does not beat the counter at equal veto budget | measured 2026-10-30 |
+| **G67** | G67. The state block has no out-of-time headroom on the calls the counter keeps | measured 2026-10-30 |
+| **G68** | G68. The transition context dropped every element's skill instance and enabled list | measured 2026-10-30 |
+| **G69** | G69. The aqueduct pages were earned by an interactive use, and the corpus could not see it | measured 2026-10-30 |
+| **G70** | G70. The veto's alternative is priced at last — and the old price was a label artifact | — |
+| **G71** | G71. The promotion bar's point floor was declared and never enforced | — |
+| **G72** | G72. A stalled quest was retired forever, and the retirement reset its own clock | measured 2026-10-30 |
+| **G73** | G73. `fight.join` mostly does not start a fight, and the corpus cannot say why | measured 2026-10-30, first drafted wrong |
+| **G74** | G74. A learned npc→map fact was sent to the client as a bare map id | measured 2026-10-30 |
+| **G75** | G75. The explore direction was the map's first exit, including the one that leads back to itself | measured 2026-10-30 |
+| **G76** | G76. A house could be entered but not left: the door store only learned the way out | measured 2026-10-30 |
+| **G77** | G77. The exported map index disagrees with the client, and the router planned on the export | measured 2026-10-30 |
+| **G78** | G78. A run of reads is the loop looking, and nothing bounded it | measured 2026-10-30 |
+| **G79** | G79. The play census named a pathology on logs it could not read | measured 2026-10-30 |
+| **G80** | G80. Every dialog reply paid the full six-second settle window | measured 2026-10-30 |
+| **G81** | G81. A map change asked for while standing on the border cell never fires | measured 2026-10-30 |
+| **G82** | G82. A close that worked was reported as a failure | measured 2026-10-30 |
+| **G83** | G83. The blind explore walked straight back the way it came | measured 2026-10-30 |
+| **G84** | G84. The report counted deliveries and called every page call a success | measured 2026-10-30 |
+| **G85** | G85. A named reply was refused when the dialog page had moved on | measured 2026-10-30 |
+| **G86** | G86. The level gate walked back to an empty kill map all session | measured 2026-10-30 |
+| **G87** | G87. The objective travel funnel re-entered the same map unbounded | measured 2026-10-30 |
+| **G88** | G88. The explore search had no memory of the maps it had walked | measured 2026-10-31 |
+| **G89** | G89. The normal-build duel benchmark compared builds, not policies | measured 2026-10-31 |
+| **G90** | G90. Quest mode returns no call on 1 step in 16 when everything open is retired | measured 2026-10-31 |
+| **G91** | G91. Every early live fight was scripted, and the learner had no filter for it | measured 2026-10-31 |
+| **G92** | G92. The transition corpus on disk was two label versions stale | measured 2026-10-31 |
+| **G93** | G93. After cleaning, the live corpus has no non-tutorial quest advance and is out of coverage | measured 2026-10-31 |
+| **G94** | G94. The published `objectives_completed` is a step-index sum and can go negative | measured 2026-10-31 |
+| **G95** | G95. Twenty-one source files the gate runs are not in git | measured 2026-10-31 |
+| **G96** | G96. The evidence behind the headline budget number lives outside the repository | measured 2026-10-31 |
+| **G97** | G97. A log record written without its newline takes the next record with it | measured 2026-10-31 |
+| **G98** | G98. Seven log CLIs did not run as `python tools/x.py` | measured 2026-10-31 |
+| **G99** | G99. The corpus replay pinned a file its own collector could no longer write | measured 2026-11-01 |
+| **G100** | G100. The cleaned corpus could not say who labelled it | measured 2026-11-01 |
+| **G101** | G101. One in-process test cost 28% of every mutation, so the central proof was unaffordable | measured 2026-11-01 |
+| **G102** | G102. Four mutations had been edited out of existence, and the sweep cannot see that | measured 2026-11-01 |
+| **G98** | G98. The tutorial stalls on the bag step because nothing equips (2026-11-06) | — |
+| **G99** | G99. `inv.equip` needs a slot, and the three client fallbacks all fail on the tutorial items (2… | — |
+| **G100** | G100. A dialog that answers "ok" forever is a stall the ask memo cannot see (2026-11-07) | — |
+| **G107** | G107. Every finished instance kept its Autopilot for the life of the daemon | measured 2026-11-07 |
+| **G108** | G108. The recorder cuts every price table before the first price | measured 2026-11-07 |
+| **G109** | G109. Every observation carries a `prices` key that is always empty | measured 2026-11-07 |
+| **G110** | G110. A page-agent fix cannot be verified live in the same session | measured 2026-11-11 |
+| **G111** | G111. The memory could veto a replay and nothing else | measured 2026-11-11 |
+| **G112** | G112. One crossing rule, two implementations, and the bounded one was not the one running | measured 2026-11-12 |
+| **G113** | G113. An audit of what we record against what we read | measured 2026-11-12 |
+| **G114** | G114. The gate could not see the fix it was supposed to guard | measured 2026-11-12 |
+| **G115** | G115. The AI stops by itself, and the row had no way to say which stop it was | — |
+| **G116** | G116. The reset was a wiped profile, not a new instance, and the row's pill was painted once | measured 2026-11-12 |
+| **G117** | G117. The reset left the instance with no guest to replay, and the switch had no word for "aske… | measured 2026-11-12 |
+| **G118** | G118. The OAuth popup threw its cookie jar away, so every attempt looked like a new device | measured 2026-11-12 |
+| **G119** | G119. The OAuth window can be the browser Android uses, and the callback can come back through… | built 2026-11-12, awaiting a live sign-in |
+| **G120** | G120. A diagnostic `print` could stop the whole AI, and the panel said "started" anyway | measured 2026-11-13 |
+| **G121** | G121. The guest grant is behind an AWS WAF challenge, and the challenge is a blank window | measured 2026-11-13 |
+| **G122** | G122. The guest grant completes in a real browser and has never completed in the popup | measured 2026-11-13 |
+| **G123** | G123. The learned tool policy can only ever choose 21 of the 28 tools — documented four ways, w… | measured 2026-11-13 |
+| **G124** | G124. Four exported combat names cannot be imported, because the reasoner needs a wheel this ru… | measured 2026-11-13 |
+| **G126** | G126. The whole `planning/` brain is built at startup and never asked to plan or record anything | measured 2026-11-13, learning half fixed |
+| **G127** | G127. `move_prob` decides three hardcoded cuts and did not mean what it said — the drift was `n… | measured 2026-11-13, partly fixed |
+| **G128** | G128. Three review tasks aimed at code that never runs — `combat/world_model.py` has no caller,… | measured 2026-11-13 |
+| **G129** | G129. The 60 MiB installer cap is now binding on a real knowledge index | measured 2026-11-13, rebuild owed |
 
 ---
 
@@ -1059,7 +1184,7 @@ inputs; a current local code mirror is not an updated or training-approved datas
 
 
 
-## G11. `tools/js-error-finder.js` is red (9 bundle checks) — checker vs runtime-patch mismatch
+## G11. `tools/js-error-finder.js` is red (9 bundle checks) — checker vs runtime-patch mismatch *(closed 2026-10-26, offline-verified; js-error-finder 23/0)*
 
 
 
@@ -5196,12 +5321,20 @@ remains unverified is only whether a *live* observation can lose its group block
 page is mid-load; the next session's rows answer that, and the census in
 `tools/session_report.py` (`play.never_advanced`) will show a join that never advanced.
 
-**Not fixed, deliberately.** Unlike G72, this one has no offline proof of the *current* code:
-the failing rows are old, the group filter was added since, and the 5 successes prove the
-tool works when the preconditions hold. The next live session's `fight.join` rows — with
-`context.groups` and `hp` present — decide whether the farm path still issues no-group joins.
-What is settled now is the number to quote: **5 of 271 joins started a fight (1.8 %)**, not
-"0 of 21 unjudgeable".
+**0-HP precondition guarded in planner (offline-verified).** The quest planner now
+refuses to emit `fight.join` when `agent.hunting.my_hp_fraction(obs)` is known to be
+0.0, returning `state.snapshot` with "the character has 0 HP; revive before fighting
+(G73)" instead. HP unreadable fails open. Verified by `py_compile` and a targeted
+planner check (0 HP + group -> `state.snapshot`, why contains "0 HP"); regression test
+"a 0-HP character does not fight a level gate (G73)" added in `agent/regression.py`.
+
+**Not fixed, deliberately, beyond that guard.** Unlike G72, this one has no offline proof
+of the *current* code for the remaining causes: the failing rows are old, the group
+filter was added since, and the 5 successes prove the tool works when the preconditions
+hold. The next live session's `fight.join` rows — with `context.groups` and `hp`
+present — decide whether the farm path still issues no-group joins. What is settled now
+is the number to quote: **5 of 271 joins started a fight (1.8 %)**, not "0 of 21
+unjudgeable".
 
 ## G74. A learned npc→map fact was sent to the client as a bare map id *(measured 2026-10-30)*
 
