@@ -1153,6 +1153,13 @@ namespace DofusBuild
                     Path.Combine(desktopDir, "win32.cs"),
                     Path.Combine(desktopDir, "hardware.cs"),
                     Path.Combine(desktopDir, "DynamicVersionResolver.cs"),
+                    // The version resolver prefers the build the served bundle reports
+                    // (ClientBundle.ServedBuildVersion) over the compiled fallback, so
+                    // setup.exe needs the updater's type as well.
+                    Path.Combine(desktopDir, "clientbundle.cs"),
+                    // ClientBundle asks BootState whether a downloaded build may be
+                    // adopted at all, so the decision type travels with it.
+                    Path.Combine(desktopDir, "BootState.cs"),
                     Path.Combine(desktopDir, "IClientBackend.cs"),
                     // Shared with the farm set: the governor now reads its throttle
                     // preference from RuntimeSettings, and the engine has used

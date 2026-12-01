@@ -247,6 +247,11 @@ namespace DofusFarm.Engine
         private FormBorderStyle _preFullscreenStyle = FormBorderStyle.Sizable;
         private FormWindowState _preFullscreenWindowState = FormWindowState.Normal;
 
+        private readonly object _updateLock = new object();
+        private volatile bool _isAutoUpdating = false;
+        private System.Threading.Timer _cdnCheckTimer = null;
+        private DateTime _lastCdnCheckUtc = DateTime.MinValue;
+
         public string InstanceId { get { return _instanceId; } }
         public bool IsReady { get; private set; }
         public string LastGpuVendor { get; private set; }
@@ -342,15 +347,19 @@ namespace DofusFarm.Engine
     if (typeof window === 'undefined') return;
 
     if (!window.appInfo) {
+        // Values come from the host's live resolution (served bundle build + cached
+        // or store app version). No compiled-in version literals here: a stale one
+        // is what made login fail with INCOMPATIBLE_BUILD_VERSION after updates.
+        var hostVersion = window.__DF_HOST_VERSION || {};
         window.appInfo = {
-            version: '3.14.2',
+            version: hostVersion.appVersion || '',
             identifier: 'com.ankama.dofustouch',
-            build: '3.14.2',
-            versionCode: '3014002'
+            build: hostVersion.appVersion || '',
+            versionCode: hostVersion.versionCode || ''
         };
     }
     if (!window.buildVersion) {
-        window.buildVersion = '1.74.9';
+        window.buildVersion = (window.__DF_HOST_VERSION && window.__DF_HOST_VERSION.buildVersion) || '';
     }
 
     if (!window.IonicDeeplink) {
@@ -822,18 +831,46 @@ namespace DofusFarm.Engine
                     settings.UserAgent = ua;
                 }
 
-                // 0. Ensure dynamic version is resolved
-                if (string.IsNullOrEmpty(_options.AppVersion))
+                // Bring the bundle current BEFORE the page identity is injected and
+                // before navigation. A stale bundle is exactly what the login server
+                // rejects with INCOMPATIBLE_BUILD_VERSION, and the old background-only
+                // update raced auto-login: the page could attempt login with the
+                // previous build while the CDN copy was still downloading.
+                int startupUpdaterPort = _options.ProxyPort;
+                Action<string> startupUpdaterLog = _logCallback;
+                try
                 {
-                    var vi = DynamicVersionResolver.ResolveVersion(null, false, msg => LogLine(msg));
-                    _options.AppVersion = vi.AppVersion;
-                    _options.BuildVersion = vi.BuildVersion;
-                    _options.VersionCode = vi.VersionCode;
+                    var updateTask = Task.Run(delegate
+                    {
+                        return ClientBundle.EnsureUpToDate(startupUpdaterPort, startupUpdaterLog);
+                    });
+                    if (!updateTask.Wait(TimeSpan.FromSeconds(20)))
+                    {
+                        LogLine(string.Format("[{0}] [UPDATER] startup bundle check still running; continuing with the local bundle", _instanceId));
+                    }
+                    else if (updateTask.Result > 0)
+                    {
+                        LogLine(string.Format("[{0}] [UPDATER] startup adopted {1} file(s) before navigation", _instanceId, updateTask.Result));
+                    }
                 }
+                catch (Exception ex)
+                {
+                    LogLine(string.Format("[{0}] [UPDATER] startup bundle check failed: {1}", _instanceId, ex.Message));
+                }
+
+                // 0. Resolve the live identity. BuildVersion always comes from the
+                // bytes now on disk; app metadata comes from cache/store. The compiled
+                // bootstrap values are only reachable when both are unavailable, and
+                // the resolver logs that case instead of presenting it as observed.
+                DofusVersionInfo liveIdentity = DynamicVersionResolver.ResolveAuthIdentity(
+                    null, msg => LogLine(msg));
+                if (string.IsNullOrEmpty(_options.AppVersion)) _options.AppVersion = liveIdentity.AppVersion;
+                _options.BuildVersion = liveIdentity.BuildVersion;
+                if (string.IsNullOrEmpty(_options.VersionCode)) _options.VersionCode = liveIdentity.VersionCode;
 
                 // 1. Synchronously inject early dynamic version state
                 string dynamicVerScript = string.Format(
-                    "(function() {{ window.appInfo = window.appInfo || {{}}; window.appInfo.version = '{0}'; window.appInfo.build = '{0}'; window.appInfo.versionCode = '{1}'; window.appInfo.identifier = 'com.ankama.dofustouch'; window.buildVersion = '{2}'; window.appInfo.server = 'https://' + NetworkSettings.AnkamaHosts.LoginProxy; }})();",
+                    "(function() {{ window.__DF_HOST_VERSION = {{ appVersion: '{0}', buildVersion: '{2}', versionCode: '{1}' }}; window.appInfo = window.appInfo || {{}}; window.appInfo.version = '{0}'; window.appInfo.build = '{0}'; window.appInfo.versionCode = '{1}'; window.appInfo.identifier = 'com.ankama.dofustouch'; window.buildVersion = '{2}'; window.appInfo.server = 'https://' + NetworkSettings.AnkamaHosts.LoginProxy; }})();",
                     _options.AppVersion, _options.VersionCode, _options.BuildVersion);
                 await _webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(dynamicVerScript);
 
@@ -1280,9 +1317,50 @@ namespace DofusFarm.Engine
                     int updaterPort = _options.ProxyPort;
                     System.Threading.ThreadPool.QueueUserWorkItem(delegate
                     {
-                        ClientBundle.EnsureUpToDate(updaterPort, updaterLog);
+                        int adopted = ClientBundle.EnsureUpToDate(updaterPort, updaterLog);
+                        if (adopted > 0)
+                        {
+                            try
+                            {
+                                if (!IsDisposed)
+                                {
+                                    this.Invoke(new Action(delegate
+                                    {
+                                        _options.BuildVersion = ClientBundle.ServedBuildVersion();
+                                        ReloadWithCurrentBundle();
+                                    }));
+                                }
+                            }
+                            catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm initial update reload: " + ex.Message); }
+                        }
                     });
                     _webView.CoreWebView2.Navigate(targetUrl);
+
+                    // Set up periodic background CDN check (manifest is ~150 bytes, every 15 minutes)
+                    try
+                    {
+                        if (_cdnCheckTimer == null)
+                        {
+                            _cdnCheckTimer = new System.Threading.Timer(delegate
+                            {
+                                try
+                                {
+                                    string cur, latest;
+                                    if (ClientBundle.CheckForCdnUpdate(_options.ProxyPort, out cur, out latest, _logCallback))
+                                    {
+                                        LogLine(string.Format("[{0}] [UPDATER] Periodic check detected Ankama CDN update ({1} -> {2})",
+                                            _instanceId, cur, latest));
+                                        TriggerCdnAutoUpdate(true, "periodic_cdn");
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    Debug.WriteLine("[WARN] WebView2ClientForm periodic CDN check: " + ex.Message);
+                                }
+                            }, null, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(15));
+                        }
+                    }
+                    catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm timer setup: " + ex.Message); }
                 }
             }
             catch (Exception ex)
@@ -1304,6 +1382,19 @@ namespace DofusFarm.Engine
             if (IsReady && _webView != null && _webView.CoreWebView2 != null)
             {
                 try { _webView.CoreWebView2.PostWebMessageAsJson("{\"type\":\"window_focus\",\"active\":true}"); } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
+            }
+            if ((DateTime.UtcNow - _lastCdnCheckUtc).TotalMinutes > 10)
+            {
+                _lastCdnCheckUtc = DateTime.UtcNow;
+                int port = _options.ProxyPort;
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    string cur, latest;
+                    if (ClientBundle.CheckForCdnUpdate(port, out cur, out latest, null))
+                    {
+                        TriggerCdnAutoUpdate(true, "focus_cdn");
+                    }
+                });
             }
         }
 
@@ -1589,6 +1680,13 @@ namespace DofusFarm.Engine
                 {
                     _webView.CoreWebView2.PostWebMessageAsJson("{\"type\":\"pong\",\"reply\":\"Hello from C# WinForms Host!\"}");
                 }
+                else if (json.Contains("\"type\":\"ANKAMA_UPDATE_REQUEST\"") || json.Contains("\"type\":\"CHECK_CDN_UPDATE\""))
+                {
+                    Match mReason = Regex.Match(json, "\"reason\":\"([^\"]*)\"");
+                    string reason = mReason.Success ? mReason.Groups[1].Value : "in_app";
+                    LogLine(string.Format("[{0}] [UPDATER] Received update request from game (reason: {1})", _instanceId, reason));
+                    TriggerCdnAutoUpdate(true, reason);
+                }
                 else if (json.Contains("\"type\":\"AI_DISCONNECT\""))
                 {
                     // The game connection ended, and this is the only line that says why.
@@ -1682,6 +1780,165 @@ namespace DofusFarm.Engine
             {
                 LogLine(string.Format("[{0}] WebMessage handling error: {1}", _instanceId, ex.Message));
             }
+        }
+
+        private void ReloadWithCurrentBundle()
+        {
+            if (IsDisposed || _webView == null || _webView.CoreWebView2 == null) return;
+            try
+            {
+                string clientDir = ClientBundle.BundleDir();
+                string targetUrl = "https://dofus.local/standalone.html";
+                string sep = "?";
+                string servedBuild = ClientBundle.ServedBuildVersion();
+                if (!string.IsNullOrEmpty(servedBuild)) _options.BuildVersion = servedBuild;
+
+                // Never fall back to a compiled-in version here. Resolve the live
+                // identity, which takes BuildVersion from the served bundle and the
+                // app metadata from cache/store; the constants are only an offline
+                // bootstrap and are logged as such.
+                DofusVersionInfo identity = DynamicVersionResolver.ResolveAuthIdentity(
+                    null, msg => LogLine(msg));
+                _options.AppVersion = identity.AppVersion;
+                _options.BuildVersion = identity.BuildVersion;
+                _options.VersionCode = identity.VersionCode;
+
+                targetUrl += string.Format("{0}buildVersion={2}&versionCode={3}&appVersion={1}",
+                    sep,
+                    Uri.EscapeDataString(_options.AppVersion),
+                    Uri.EscapeDataString(_options.BuildVersion),
+                    Uri.EscapeDataString(_options.VersionCode));
+                sep = "&";
+
+                string bundleStamp = DateTime.UtcNow.Ticks.ToString();
+                try
+                {
+                    string bundlePath = Path.Combine(clientDir, @"build\script.js");
+                    if (File.Exists(bundlePath))
+                        bundleStamp = File.GetLastWriteTimeUtc(bundlePath).Ticks.ToString();
+                }
+                catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
+                targetUrl += string.Format("{0}bundle={1}", sep, bundleStamp);
+
+                LogLine(string.Format("[{0}] [UPDATER] Navigating WebView2 to updated bundle: {1}", _instanceId, targetUrl));
+                _webView.CoreWebView2.Navigate(targetUrl);
+            }
+            catch (Exception ex)
+            {
+                LogLine(string.Format("[{0}] [UPDATER] Reload error, falling back to CoreWebView2.Reload(): {1}", _instanceId, ex.Message));
+                try { _webView.CoreWebView2.Reload(); } catch (Exception exReload) { Debug.WriteLine("[WARN] WebView2ClientForm: " + exReload.Message); }
+            }
+        }
+
+        private void TriggerCdnAutoUpdate(bool reloadOnSuccess, string triggerReason)
+        {
+            if (_isAutoUpdating)
+            {
+                LogLine(string.Format("[{0}] [UPDATER] Auto-update already running; ignoring duplicate trigger ({1})", _instanceId, triggerReason));
+                return;
+            }
+
+            lock (_updateLock)
+            {
+                if (_isAutoUpdating) return;
+                _isAutoUpdating = true;
+            }
+
+            int port = _options.ProxyPort;
+            var log = _logCallback;
+
+            try
+            {
+                if (_webView != null && _webView.CoreWebView2 != null)
+                {
+                    _webView.CoreWebView2.PostWebMessageAsJson("{\"type\":\"UPDATE_IN_PROGRESS\"}");
+                }
+            }
+            catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
+
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    LogLine(string.Format("[{0}] [UPDATER] Checking Ankama CDN for bundle updates (reason: {1})...", _instanceId, triggerReason));
+                    int adopted = ClientBundle.EnsureUpToDate(port, log);
+                    string servedBuild = ClientBundle.ServedBuildVersion();
+
+                    if (adopted > 0)
+                    {
+                        LogLine(string.Format("[{0}] [UPDATER] Auto-update adopted {1} file(s) from Ankama CDN (build: {2})",
+                            _instanceId, adopted, servedBuild));
+
+                        _options.BuildVersion = servedBuild;
+                        DynamicVersionResolver.UpdateBuildVersion(servedBuild, log);
+
+                        if (reloadOnSuccess && !IsDisposed && _webView != null && _webView.CoreWebView2 != null)
+                        {
+                            this.Invoke(new Action(delegate
+                            {
+                                try
+                                {
+                                    _webView.CoreWebView2.PostWebMessageAsJson(string.Format(
+                                        "{{\"type\":\"UPDATE_COMPLETE\",\"build\":\"{0}\"}}", servedBuild));
+                                    LogLine(string.Format("[{0}] [UPDATER] Reloading client to apply new bundle {1}...", _instanceId, servedBuild));
+                                    ReloadWithCurrentBundle();
+                                }
+                                catch (Exception ex)
+                                {
+                                    LogLine(string.Format("[{0}] [UPDATER] Error during post-update reload: {1}", _instanceId, ex.Message));
+                                }
+                            }));
+                        }
+                    }
+                    else
+                    {
+                        LogLine(string.Format("[{0}] [UPDATER] Bundle is already current with Ankama CDN (build: {1})",
+                            _instanceId, servedBuild));
+
+                        if (triggerReason != null && triggerReason.IndexOf("APP", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            CheckStoreAppVersion();
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogLine(string.Format("[{0}] [UPDATER] Auto-update failed: {1}", _instanceId, ex.Message));
+                }
+                finally
+                {
+                    _isAutoUpdating = false;
+                }
+            });
+        }
+
+        private void CheckStoreAppVersion()
+        {
+            try
+            {
+                string storeVer = DynamicVersionResolver.QueryGooglePlayStore(3500);
+                if (!string.IsNullOrEmpty(storeVer) && !string.Equals(storeVer, _options.AppVersion, StringComparison.Ordinal))
+                {
+                    LogLine(string.Format("[{0}] [UPDATER] Google Play Store has newer AppVersion: {1} -> {2}",
+                        _instanceId, _options.AppVersion, storeVer));
+                    _options.AppVersion = storeVer;
+                    _options.VersionCode = DynamicVersionResolver.CalculateVersionCode(storeVer);
+                    var info = new DofusVersionInfo
+                    {
+                        AppVersion = storeVer,
+                        VersionCode = _options.VersionCode,
+                        BuildVersion = _options.BuildVersion,
+                        LastCheckedUtc = DateTime.UtcNow,
+                        Source = "GooglePlayStore"
+                    };
+                    DynamicVersionResolver.SaveCache(info, DynamicVersionResolver.GetConfigFilePath());
+                    if (!IsDisposed)
+                    {
+                        this.Invoke(new Action(delegate { ReloadWithCurrentBundle(); }));
+                    }
+                }
+            }
+            catch (Exception ex) { Debug.WriteLine("[WARN] CheckStoreAppVersion: " + ex.Message); }
         }
 
         // Toggle this host window between normal chrome and borderless
@@ -2616,21 +2873,9 @@ namespace DofusFarm.Engine
                 return;
             }
 
-            // The container is a host decision, exactly as `browsertab` is on Android.
-            // The page reports the URL either way; only where it opens changes.
-            //
-            // A guest grant goes to the browser whether or not the operator turned
-            // that setting on. It is a machine hand-off with no human step, and it is
-            // the one URL CloudFront puts an AWS WAF challenge in front of. Measured
-            // 2026-11-13: the popup has never once reached `dofustouch://authorized`
-            // (0 hits in 2.8 MB of log, every attempt), while the same URL in the
-            // system browser -- the SAME Edge engine -- solved the challenge and
-            // returned `dofustouch://authorized?code=qhbwxQhdzM...` on the first try
-            // (`scratch/prove_guest_browser.py`). Choosing the container that cannot
-            // finish is not a preference, it is a bug. The popup stays as the
-            // fallback for a machine with no browser to launch.
-            bool guestGrant = url.IndexOf("ankama-guest", StringComparison.OrdinalIgnoreCase) >= 0;
-            if ((guestGrant || RuntimeSettings.Current.OauthBrowser)
+            // The container is a host decision, exactly as `browsertab` is on Android:
+            // the page reports the URL either way, and the setting decides where it opens.
+            if (RuntimeSettings.Current.OauthBrowser
                 && OAuthBrowserHandoff.Open(url, _instanceId, _logCallback))
                 return;
 
@@ -2793,6 +3038,12 @@ namespace DofusFarm.Engine
         {
             if (disposing)
             {
+                if (_cdnCheckTimer != null)
+                {
+                    try { _cdnCheckTimer.Dispose(); } catch (Exception exTimer) { Debug.WriteLine("[WARN] WebView2ClientForm: " + exTimer.Message); }
+                    _cdnCheckTimer = null;
+                }
+
                 FarmEngine.ReleaseAccount(_instanceId);
                 CloseOAuthDialog();
 

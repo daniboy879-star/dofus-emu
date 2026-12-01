@@ -1377,27 +1377,31 @@ class QuestPlanner:
                                 % (obj.get("type_id"), target, hops,
                                    live["direction"], hop_map)),
                     }
-                if hop_dir and any(e["direction"] == hop_dir for e in exits):
+                # hop_map is not adjacent per the client's live exits. Check whether
+                # hop_dir actually points at hop_map before sending a direction -- the
+                # client's exit for that direction may lead somewhere else entirely,
+                # which is what produced the 9/10 travel failures (KNOWN_GAPS G45).
+                exit_for_dir = next(
+                    (e for e in exits if e.get("direction") == hop_dir), None)
+                if exit_for_dir and int(exit_for_dir.get("map_id", -1)) == int(hop_map):
                     return {
                         "tool": "nav.goto",
                         "args": {"direction": hop_dir},
-                        "why": ("objective %s: the route to map %s starts with the "
-                                "%s edge (-> %s), %d crossing(s) out"
-                                % (obj.get("type_id"), target, hop_dir, hop_map, hops)),
-                    }
-                if not reported_exits:
-                    # The snapshot carries no exit block at all, so there is nothing
-                    # to match the hop against. The index's first hop is still a
-                    # better request than the destination itself: the destination
-                    # is several crossings out and can only be refused, while the
-                    # hop is the border the route says comes first.
-                    return {
-                        "tool": "nav.goto",
-                        "args": {"map_id": hop_map},
                         "why": ("objective %s: map %s is %d crossing(s) away; "
-                                "walk the first crossing to %s"
-                                % (obj.get("type_id"), target, hops, hop_map)),
+                                "the %s exit to %s is the first"
+                                % (obj.get("type_id"), target, hops,
+                                   hop_dir, hop_map)),
                     }
+                # Fall back to map_id: the client walks onto the door/border cell
+                # for hop_map itself, which is the transition even when the index's
+                # edge disagrees with the client's published exits.
+                return {
+                    "tool": "nav.goto",
+                    "args": {"map_id": hop_map},
+                    "why": ("objective %s: map %s is %d crossing(s) away; "
+                            "walk the border cell to %s"
+                            % (obj.get("type_id"), target, hops, hop_map)),
+                }
             hint = direction_hint(obj)
             allowed_dirs = {e["direction"] for e in exits}
             if hint and hint in allowed_dirs:
@@ -1575,10 +1579,14 @@ class QuestPlanner:
                     # in the live report, not a missing NPC. `tools/test_dialog_policy`
                     # pinned the misspelled argument, so the gate was green while the
                     # call could never be answered.
-                    return ToolCall("quest.advance", {
-                        "quest_id": int(quest_id or 0),
-                        "reply": int(idx),
-                    }, goal)
+                    oid = decision.get("objective_id")
+                    reply_args = {"quest_id": int(quest_id or 0), "reply": int(idx)}
+                    if oid is not None:
+                        try:
+                            reply_args["objective_id"] = int(oid)
+                        except (TypeError, ValueError):
+                            pass
+                    return ToolCall("quest.advance", reply_args, goal)
                 return ToolCall("quest.advance", {
                     "quest_id": int(quest_id or 0), "close": True,
                 }, goal)
@@ -1635,6 +1643,7 @@ class QuestPlanner:
                 return ToolCall("quest.advance", {
                     "quest_id": int(quest_id or 0), "close": True,
                 }, goal)
+            oid = decision.get("objective_id")
             reply_args: Dict[str, Any] = {
                 "quest_id": quest_id,
                 "reply": reply["index"],
@@ -1647,6 +1656,15 @@ class QuestPlanner:
             # the two reply builders disagreed with each other.
             if dialog.get("npc_id") is not None:
                 reply_args["npc_id"] = dialog.get("npc_id")
+            # Pass objective_id so the client sends QuestObjectiveValidationMessage instead
+            # of only opening a dialog. Without it, 58% of quest.advance calls are scored
+            # as failures by definition (KNOWN_GAPS G49): the talk path changes no
+            # quest-state keys, so the verifier sees nothing progressed.
+            if oid is not None:
+                try:
+                    reply_args["objective_id"] = int(oid)
+                except (TypeError, ValueError):
+                    pass
             return ToolCall("quest.advance", reply_args, goal)
         return ToolCall("state.snapshot", {}, goal)
 
@@ -3771,6 +3789,23 @@ class QuestPlanner:
         self._absorb_catalog(obs)
         if obs.get("in_fight"):
             return ToolCall("state.snapshot", {}, goal)
+        # Windows first: an open popup/dialog/result window blocks every other
+        # action. Close it (or accept a result screen) before any quest/work
+        # action, so the loop never plans quest steps into a stuck overlay
+        # (the "AI does not understand what is on screen" failure mode).
+        if obs.get("ui_open"):
+            top = obs.get("top_window")
+            resultish = isinstance(top, str) and any(
+                k in top.lower()
+                for k in ("result", "reward", "end", "victory", "defeat", "loot",
+                          "confirm", "accept", "done", "finished", "completed",
+                          "battle_end", "fight_end", "quest_achieved", "shop",
+                          "market", "trade", "bag", "inventory"))
+            if resultish:
+                return ToolCall("ui.accept_window", {"window": top}, goal)
+            if top:
+                return ToolCall("ui.close_window", {"window": top}, goal)
+            return ToolCall("ui.press_escape", {}, goal)
         self.tracker.observe(obs)
         self._learn_world(obs)
         dialog = self._dialog_call(obs, goal)
@@ -3805,17 +3840,25 @@ class QuestPlanner:
                     self._rule_policy = RulePolicy()
                 return self._rule_policy.choose(goal, obs, tools)
             if self._goal_resolver is None:
-                from agent.toolcall import load_default_resolver
+                try:
+                    from agent.toolcall import load_default_resolver
 
-                self._goal_resolver, note = load_default_resolver()
-                # One line, once, so a run states which layer is acting: "the AI did
-                # nothing" and "the model was not installed" need opposite repairs.
-                logger.debug("[planner] goal router: " + note)
-            call = self._goal_resolver.resolve(goal, obs)
-            if call is None:
-                self.last_no_call = ("goal router: "
-                                     + (self._goal_resolver.last_reason or "no call"))
-            return call
+                    self._goal_resolver, note = load_default_resolver()
+                    # One line, once, so a run states which layer is acting: "the AI did
+                    # nothing" and "the model was not installed" need opposite repairs.
+                    logger.debug("[planner] goal router: " + note)
+                except (ImportError, ModuleNotFoundError):
+                    self._goal_resolver = False
+            if self._goal_resolver:
+                call = self._goal_resolver.resolve(goal, obs)
+                if call is None:
+                    self.last_no_call = ("goal router: "
+                                         + (self._goal_resolver.last_reason or "no call"))
+                return call
+            if self._rule_policy is None:
+                from agent.runtime import RulePolicy
+                self._rule_policy = RulePolicy()
+            return self._rule_policy.choose(goal, obs, tools)
         if mode == "farm":
             target = _farm_target(goal)
             if self._group_read_broken:

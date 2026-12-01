@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
+import os
 from typing import Any, Dict, List, Tuple
 
 from combat.damage_calculator import (
@@ -70,7 +71,11 @@ def _non_damage_ids() -> frozenset:
     return _NON_DAMAGE_IDS
 
 
-@lru_cache(maxsize=4096)
+_DAMAGE_CACHE_SIZE = int(os.environ.get("DOFUS_DAMAGE_CACHE_SIZE", "4096"))
+_BUFF_CACHE_SIZE = int(os.environ.get("DOFUS_BUFF_CACHE_SIZE", "256"))
+
+
+@lru_cache(maxsize=_DAMAGE_CACHE_SIZE)
 def _expected_damage(effects_sig: Tuple[Tuple[Any, ...], ...],
                      crit_base: int, crit_percent: Any,
                      level: int, strength: int, intelligence: int,
@@ -230,6 +235,15 @@ class CombatState:
     def buff_names(self) -> Tuple[str, ...]:
         return tuple(b.name for b in self.active_buffs)
 
+
+def _clone_state(state: CombatState, **changes: Any) -> CombatState:
+    """Fast shallow clone for CombatState avoiding dataclasses.replace overhead."""
+    obj = state.__class__.__new__(state.__class__)
+    obj.__dict__.update(state.__dict__)
+    if changes:
+        obj.__dict__.update(changes)
+    return obj
+
     @classmethod
     def from_entities(
         cls,
@@ -319,7 +333,7 @@ class DofusWorldModel:
         return reward
 
     @staticmethod
-    @lru_cache(maxsize=256)
+    @lru_cache(maxsize=_BUFF_CACHE_SIZE)
     def _tick_buffs(buffs: Tuple[BuffEffect, ...]
                     ) -> Tuple[Tuple[BuffEffect, ...], Tuple[Tuple[str, int], ...]]:
         """Age immutable buffs and return immutable expiry deltas."""
@@ -358,10 +372,10 @@ class DofusWorldModel:
         """Transitions state s_t -> s_{t+1} applying spell effects, buffs, or damage."""
         if state.action_points < spell.ap_cost:
             # Illegal action: AP penalty
-            return StepResult(next_state=replace(state), damage_dealt=0.0,
+            return StepResult(next_state=_clone_state(state), damage_dealt=0.0,
                               reward=-5.0, is_terminal=False)
         if state.cooldowns and any(sid == spell.id for sid, _ in state.cooldowns):
-            return StepResult(next_state=replace(state), damage_dealt=0.0,
+            return StepResult(next_state=_clone_state(state), damage_dealt=0.0,
                               reward=-5.0, is_terminal=False,
                               info={"reason": "cooldown"})
 
@@ -487,7 +501,7 @@ class DofusWorldModel:
         changes["target_erosion"] = target_erosion
         changes["distance_cells"] = max(1, distance)
 
-        next_s = replace(state, **changes)
+        next_s = _clone_state(state, **changes)
         is_lethal = next_s.is_target_dead
         reward = cls.calculate_reward(state, next_s, damage_dealt, spell.ap_cost, is_lethal)
 
@@ -509,7 +523,7 @@ class DofusWorldModel:
 
         Returns: (final_state, total_damage, cumulative_reward)
         """
-        curr = replace(initial_state)
+        curr = _clone_state(initial_state)
         total_dmg = 0.0
         total_rew = 0.0
 

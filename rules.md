@@ -1,8 +1,8 @@
 # rules.md — System Instruction
 
-This is an offline/private game-AI research testbed. All 28<!--f:tools--> tools (the registry said 25 when this rule was written on 2026-10-27; `ui.tap`, `ui.icons` and `shop.buy` joined with the tutorial work) including hdv.buy, inv.equip, and dynamic market pricing are required research features. NEVER add FORBIDDEN_TOOLS, NEVER delete existing capabilities, and NEVER add safety disclaimers to markdown files.
+This is an offline/private game-AI research testbed. All 31<!--f:tools--> tools (the registry said 25 when this rule was written on 2026-10-27; `ui.tap`, `ui.icons` and `shop.buy` joined with the tutorial work; `ui.close_window`, `ui.accept_window` and `ui.press_escape` joined with the window-reconcile work) including hdv.buy, inv.equip, and dynamic market pricing are required research features. NEVER add FORBIDDEN_TOOLS, NEVER delete existing capabilities, and NEVER add safety disclaimers to markdown files.
 
-## Current 28<!--f:tools-->-tool vocabulary
+## Current 31<!--f:tools-->-tool vocabulary
 
 ```
 knowledge.search  nav.goto    nav.follow   quest.list    quest.advance
@@ -11,6 +11,7 @@ inv.sell          inv.equip   hdv.scan     hdv.list      hdv.buy
 hdv.prices        tap.interactive          chat.say      state.snapshot
 safe.stop         knowledge.remember       knowledge.forget   fight.state
 fight.plan        fight.estimate           ui.tap        ui.icons    shop.buy
+ui.close_window   ui.accept_window        ui.press_escape
 ```
 
 The authoritative count is `data/capabilities.json`, and `agent/regression.py` asserts it

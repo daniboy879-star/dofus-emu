@@ -133,9 +133,10 @@ re-observe, not a fixed sleep.
 * **planner** — `NNPlanner` hybrid (`agent/planner_nn.py`): the ONNX
   `tool_policy.onnx` does `argmax` over its 21 trained tool logits, but the
   deterministic planner still owns argument filling and the safety gates. A wrong
-  model argmax cannot produce an illegal call. The legal registry is 28<!--f:tools--> tools; the
-  seven added since the 21-logit head was trained (the four of 2026-10-27 plus `ui.tap`,
-  `ui.icons`, `shop.buy`) are rule-only until the head is retrained. `--ensemble act|shadow|off` controls the
+  model argmax cannot produce an illegal call. The legal registry is 31<!--f:tools--> tools; the
+  ten added since the 21-logit head was trained (the four of 2026-10-27 plus `ui.tap`,
+  `ui.icons`, `shop.buy`, `ui.close_window`, `ui.accept_window`, `ui.press_escape`)
+  are rule-only until the head is retrained. `--ensemble act|shadow|off` controls the
   23-leaf decision-tree stack over policy + foresight + K-means state context;
   the default `act` is honoured only when `models/tool_stack.json` carries a
   passed cross-validation gate (§9.3 of `AI_ARCHITECTURE.md`).
@@ -773,7 +774,7 @@ weights, installed policy or live behavior are claimed. Evidence:
 `dofus-evidence/models/allocation_controls_s317_433_v1.json`; full hashes and paired intervals in
 `ARCH_REASSESSMENT.md` §XII.16c. #151 and #152 are complete; #150 and the weight objective remain open.
 
-## 7. The 28<!--f:tools--> tools
+## 7. The 31<!--f:tools--> tools
 
 Runtime order is `data/capabilities.json` (`_registry or _BUILTIN_TOOLS` in
 `agent/schema.py`):
@@ -785,15 +786,17 @@ inv.sell          inv.equip   hdv.scan     hdv.list      hdv.buy
 hdv.prices        tap.interactive          chat.say      state.snapshot
 safe.stop         knowledge.remember       knowledge.forget   fight.state
 fight.plan        fight.estimate           ui.tap        ui.icons    shop.buy
+ui.close_window   ui.accept_window        ui.press_escape
 ```
 
 The 2026-10-27 research unlock added `hdv.buy`, `inv.equip`, `hdv.prices` and
 `tap.interactive`; the old `FORBIDDEN_TOOLS` set is empty. `hdv.prices` is read-only;
 `hdv.buy`, `inv.equip` and `tap.interactive` are directive actions. `ui.tap`, `ui.icons`
-and `shop.buy` came with the tutorial work (2026-10-28) and are the reason this section
-said 25 for two days. Older docs that say "16 tools", "18 tools", "21 tools" or "25 tools"
-are stale; the schema is **28**, and `agent/regression.py:208` asserts both the schema and
-`capabilities.json` at that number.
+and `shop.buy` came with the tutorial work (2026-10-28); `ui.close_window`,
+`ui.accept_window` and `ui.press_escape` came with the window-reconcile work. Older docs
+that say "16 tools", "18 tools", "21 tools" or "25 tools" are stale; the schema is **31**,
+and `agent/regression.py:208` asserts both the schema and `capabilities.json` at that
+number.
 
 ---
 

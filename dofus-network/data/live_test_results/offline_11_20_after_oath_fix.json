@@ -1,0 +1,125 @@
+{
+  "schema": "live_test_after_build.v1",
+  "model": "dofus-network\\models\\tool_policy.onnx",
+  "model_sha256": "c456f76e23f5d22e94e638f5bbfd1f9c210e76dc1d93f3ddabae77acc5d73b60",
+  "baseline": "dofus-network\\models\\tool_policy.onnx",
+  "baseline_sha256": "c456f76e23f5d22e94e638f5bbfd1f9c210e76dc1d93f3ddabae77acc5d73b60",
+  "at": 1795206873.436688,
+  "overall": "PARTIAL",
+  "stages": [
+    {
+      "stage": "offline_model_scoring",
+      "model": "dofus-network\\models\\tool_policy.onnx",
+      "model_sha256": "c456f76e23f5d22e94e638f5bbfd1f9c210e76dc1d93f3ddabae77acc5d73b60",
+      "val_corpus": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\data\\tool_sft_v3\\val.jsonl",
+      "val_corpus_exists": true,
+      "candidate": "dofus-network\\models\\tool_policy.onnx",
+      "reference": "dofus-network\\models\\tool_policy.onnx",
+      "reference_sha256": "c456f76e23f5d22e94e638f5bbfd1f9c210e76dc1d93f3ddabae77acc5d73b60",
+      "candidate_sha256": "c456f76e23f5d22e94e638f5bbfd1f9c210e76dc1d93f3ddabae77acc5d73b60",
+      "arch": "dedicated-v1",
+      "params": 90305,
+      "corpus": {
+        "rows": 3719,
+        "sha256": "f1f76b0d86e8f2624c7f94471d2ebe29729c02eed81fc85bfbc0969afc65065f"
+      },
+      "base": {
+        "rows": 3719,
+        "val_accuracy": 0.914,
+        "optimal": 0.9209,
+        "macro_f1": 0.2122,
+        "macro_f1_common": 0.9108,
+        "ece": 0.023
+      },
+      "candidate_metrics": {
+        "rows": 3719,
+        "val_accuracy": 0.914,
+        "optimal": 0.9209,
+        "macro_f1": 0.2122,
+        "macro_f1_common": 0.9108,
+        "ece": 0.023
+      },
+      "paired": {
+        "comparable": true,
+        "rows": 3719,
+        "delta": 0.0,
+        "lo": 0.0,
+        "hi": 0.0,
+        "gained": 0,
+        "lost": 0,
+        "significant": false
+      },
+      "paired_optimal": {
+        "comparable": true,
+        "rows": 3719,
+        "delta": 0.0,
+        "lo": 0.0,
+        "hi": 0.0,
+        "gained": 0,
+        "lost": 0,
+        "significant": false
+      },
+      "decision": {
+        "expected_gain_model": 0.8048,
+        "expected_gain_teacher": 0.7957,
+        "expected_gain_oracle": 0.8209,
+        "gain_capture": 0.3604
+      },
+      "reachable": {
+        "count": 8,
+        "gained": [],
+        "lost": []
+      },
+      "gate": {
+        "promote": false,
+        "reasons": [
+          "no decision-gain improvement",
+          "no significant improvement in label accuracy (+0.00000, 95% CI [+0.00000, +0.00000]) or task optimality"
+        ],
+        "significant": {
+          "accuracy": false,
+          "optimal": false
+        }
+      }
+    },
+    {
+      "stage": "world_state_tests",
+      "exit_code": 0,
+      "decision": "PASS"
+    },
+    {
+      "stage": "dialog_tests",
+      "exit_code": 0,
+      "decision": "PASS"
+    },
+    {
+      "stage": "battle_solver_tests",
+      "exit_code": 0,
+      "decision": "PASS"
+    },
+    {
+      "stage": "planner_benchmark",
+      "seed_base": 20000,
+      "num_seeds": 3,
+      "steps": 1500,
+      "exit_code": 0,
+      "stdout_tail": "level 60, 1500 steps, 3 seeds (20000..20002), noise=True travel_cost=True depth=5 cummean perturb=True\nrule     quests 190.00  per1000 126.6  objectives/100 23.5  stall 0.67  reads 0.00  failed 0.14  mix {\"quest.advance\": 0.449, \"nav.goto\": 0.254, \"fight.join\": 0.181, \"farm.start\": 0.11, \"inv.sell\": 0.005}\noracle note: the oracle scores the same fork the corpus labels use, with the teacher as continuation; it is this recipe's ceiling, not a global optimum or live proof.",
+      "decision": "PASS"
+    },
+    {
+      "stage": "regression_gate",
+      "exit_code": 1,
+      "checks": 2516,
+      "failed": 10,
+      "decision": "FAIL"
+    },
+    {
+      "stage": "security_audit_local",
+      "exit_code": 0,
+      "engine": "local",
+      "files_scanned": 3812,
+      "findings": 0,
+      "decision": "PASS"
+    }
+  ]
+}

@@ -473,14 +473,14 @@ def rank_dialog(obs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         closing = _is_closing_continuous(text)
         # Continuous travel score replaces the `if travel: if LEAVE_WORDS ...`
         # discrete branch with a smooth signal.
-        travel_score = _travel_bias_continuous(text)
-        # Blend continuous travel probability with the lexical signal so a
-        # reply that both names another map and uses a leave word scores higher.
+        travel_score = 0.0
         if travel > 0.5:
-            travel_score = precision_blend(
-                np.array([travel_score]), np.array([1.0 if tokens & _LEAVE_WORDS else -1.0 if tokens & _ENTER_WORDS else 0.0]),
+            continuous_travel = _travel_bias_continuous(text)
+            lexical_travel = 1.0 if tokens & _LEAVE_WORDS else -1.0 if tokens & _ENTER_WORDS else 0.0
+            travel_score = float(precision_blend(
+                np.array([continuous_travel]), np.array([lexical_travel]),
                 np.array([travel]),
-            )[0]
+            )[0])
         reply_elem = _reply_element(text)
         scored.append({**reply, "score": overlap, "question": qrel,
                        "travel": float(travel_score),

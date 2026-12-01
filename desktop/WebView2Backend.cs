@@ -161,11 +161,11 @@ namespace DofusFarm.Engine
             // Prepare mobile disguise script to close the blackbox completely
             if (string.IsNullOrEmpty(options.DisguiseScript))
             {
-                string asmDir = Path.GetDirectoryName(typeof(WebView2Backend).Assembly.Location);
+                string scriptDir = Path.GetDirectoryName(typeof(WebView2Backend).Assembly.Location);
                 string[] scriptCandidates = new[]
                 {
-                    Path.Combine(asmDir ?? "", "scripts", "mobile-disguise.js"),
-                    Path.Combine(asmDir ?? "", "mobile-disguise.js"),
+                    Path.Combine(scriptDir ?? "", "scripts", "mobile-disguise.js"),
+                    Path.Combine(scriptDir ?? "", "mobile-disguise.js"),
                     Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scripts", "mobile-disguise.js"),
                     Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mobile-disguise.js"),
                     Path.Combine(Directory.GetCurrentDirectory(), "scripts", "mobile-disguise.js")
@@ -265,26 +265,35 @@ namespace DofusFarm.Engine
                 }
             }
 
-            // Default entry URL points to our standalone Dofus Touch client if present, else test probe
-            if (string.IsNullOrEmpty(options.EntryUrl))
+            // Resolve the real desktop entry tree once. The standalone page is the
+            // page this host maps and navigates to; index.html belongs to the older
+            // client tree and is not a substitute for it here.
+            bool explicitEntryUrl = !string.IsNullOrEmpty(options.EntryUrl);
+            string entryAsmDir = Path.GetDirectoryName(typeof(WebView2Backend).Assembly.Location);
+            string[] clientCandidates = new[]
             {
-                string asmDir = Path.GetDirectoryName(typeof(WebView2Backend).Assembly.Location);
-                string[] clientCandidates = new[]
-                {
-                    Path.Combine(asmDir ?? "", "desktop", "client", "www", "standalone.html"),
-                    Path.Combine(asmDir ?? "", "client", "www", "standalone.html"),
-                    Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "desktop", "client", "www", "standalone.html"),
-                    Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "client", "www", "standalone.html"),
-                    Path.Combine(Directory.GetCurrentDirectory(), "desktop", "client", "www", "standalone.html"),
-                    Path.Combine(Directory.GetCurrentDirectory(), "client", "www", "standalone.html")
-                };
+                // Keep this order identical to WebView2ClientForm's virtual-host
+                // mapping. Preflighting a different tree would leave the tree the
+                // WebView actually serves unchecked.
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "desktop", "client", "www", "standalone.html"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "client", "www", "standalone.html"),
+                Path.Combine(Directory.GetCurrentDirectory(), "desktop", "client", "www", "standalone.html")
+            };
 
-                bool foundClient = false;
-                foreach (string c in clientCandidates)
+            string clientRoot = null;
+            foreach (string c in clientCandidates)
+            {
+                if (!string.IsNullOrEmpty(c) && File.Exists(c))
                 {
-                    if (!string.IsNullOrEmpty(c) && File.Exists(c)) { foundClient = true; break; }
+                    clientRoot = Path.GetDirectoryName(c);
+                    break;
                 }
+            }
+            bool foundClient = !string.IsNullOrEmpty(clientRoot);
 
+            // Default entry URL points to our standalone Dofus Touch client if present, else test probe
+            if (!explicitEntryUrl)
+            {
                 if (foundClient)
                 {
                     options.EntryUrl = string.Format(
@@ -297,8 +306,8 @@ namespace DofusFarm.Engine
                 {
                     string[] probeCandidates = new[]
                     {
-                        Path.Combine(asmDir ?? "", "desktop", "assets", "webview_test.html"),
-                        Path.Combine(asmDir ?? "", "assets", "webview_test.html"),
+                        Path.Combine(entryAsmDir ?? "", "desktop", "assets", "webview_test.html"),
+                        Path.Combine(entryAsmDir ?? "", "assets", "webview_test.html"),
                         Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "desktop", "assets", "webview_test.html"),
                         Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "webview_test.html"),
                         Path.Combine(Directory.GetCurrentDirectory(), "desktop", "assets", "webview_test.html"),
@@ -313,6 +322,36 @@ namespace DofusFarm.Engine
 
                     if (localProbe != null) options.EntryUrl = new Uri(localProbe).AbsoluteUri;
                     else options.EntryUrl = "https://www.google.com";
+                }
+            }
+
+            // A local page must be usable before the WebView is allowed to map and
+            // request it. SelfHeal repairs a broken script from the validated
+            // backup; if that cannot be done, fail closed instead of serving a
+            // known-bad bundle and blaming the game for it.
+            bool usesLocalBundle = explicitEntryUrl
+                ? options.EntryUrl.IndexOf("dofus.local", StringComparison.OrdinalIgnoreCase) >= 0
+                : foundClient;
+            if (usesLocalBundle)
+            {
+                if (!foundClient)
+                {
+                    SetState(id, ClientInstanceState.Faulted);
+                    OnLog?.Invoke(string.Format("[{0}] [BUNDLE] local client bundle is missing; refusing to launch", id));
+                    return;
+                }
+
+                bool bundleReady = ClientBundle.SelfHeal(clientRoot, delegate(string message)
+                {
+                    OnLog?.Invoke(message);
+                });
+                if (!bundleReady)
+                {
+                    SetState(id, ClientInstanceState.Faulted);
+                    OnLog?.Invoke(string.Format(
+                        "[{0}] [BUNDLE] local client bundle is unusable and could not be restored; refusing to launch",
+                        id));
+                    return;
                 }
             }
 

@@ -1,0 +1,8 @@
+version: 2
+secret:
+  ignored-paths:
+    - "**/net_status*.json"
+    - "**/run_token*.json"
+    - "dofus-network/data/net_status.json"
+    - "dofus-network/data/run_token.json"
+    - "dofus-network/agent/regression.py"

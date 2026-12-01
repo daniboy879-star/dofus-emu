@@ -1192,6 +1192,34 @@ namespace DofusFarm.UI
             return RunningInstanceOf(instanceId) != null;
         }
 
+        /// <summary>The set the always-on AI should drive for one launch: the instance that
+        /// just launched, plus every other open instance that is not individually switched
+        /// off.</summary>
+        ///
+        /// The brain daemon already scales to N -- one thread per instance in
+        /// `BrainDaemon.start()` -- so widening this set is the whole fix. A single launch
+        /// used to arm only its own slot, which is why the daemon logged "1 instance(s)"
+        /// while the farm had several instances running: the other slots were AI-on
+        /// launches, but nothing ever armed their loops.
+        public List<string> AiStartSet(string instanceName)
+        {
+            // HashSet keeps the dedupe case-insensitive the way instance names are
+            // matched everywhere (`AiEnabledFor` compares with OrdinalIgnoreCase).
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrEmpty(instanceName))
+            {
+                if (AiEnabledFor(instanceName)) set.Add(instanceName);
+                else Append("[AI] " + instanceName + ": AI is switched off for this instance; not starting");
+            }
+            foreach (string id in TargetsForLoop())
+            {
+                if (string.IsNullOrEmpty(id) || id.StartsWith("Slot #")) continue;
+                if (!AiEnabledFor(id)) continue;
+                set.Add(id);
+            }
+            return new List<string>(set);
+        }
+
         /// <summary>Whether a launch should start this instance's loop.
         ///
         /// The toggle in the instance row is an intent, not a state. A loop that ended on

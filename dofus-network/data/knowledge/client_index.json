@@ -1,6 +1,6 @@
 {
  "manifest": {
-  "checked_at": "2026-11-19T01:13:15",
+  "checked_at": "2026-11-22T21:09:17",
   "conflicts": {},
   "fields": {
    "map_id": {
@@ -34,7 +34,7 @@
     "total": 95
    }
   },
-  "index_sha256": "1e23d3ef1719bc4bd83988b16e644dbf11a2d3dd04e34aba5a58b1672f0fc3a1",
+  "index_sha256": "8aa8346686292f2f01eeba833d048adbd4663aeccc206e4d949fdaf03dd82b6f",
   "logs": [
    {
     "mtime": 1794171216,
@@ -42,9 +42,9 @@
     "size": 67134173
    },
    {
-    "mtime": 1795026701,
+    "mtime": 1795363029,
     "name": "dofus-01.jsonl",
-    "size": 43912742
+    "size": 52613060
    },
    {
     "mtime": 1793261963,
@@ -52,19 +52,39 @@
     "size": 67106196
    },
    {
-    "mtime": 1794493813,
+    "mtime": 1795153844,
+    "name": "dofus-02.20261120-055047-078382.jsonl",
+    "size": 67112791
+   },
+   {
+    "mtime": 1795221265,
+    "name": "dofus-02.20261121-003428-605022.jsonl",
+    "size": 67109930
+   },
+   {
+    "mtime": 1795363620,
     "name": "dofus-02.jsonl",
-    "size": 4465687
+    "size": 14027951
    },
    {
-    "mtime": 1794432738,
+    "mtime": 1795151799,
+    "name": "dofus-03.20261120-051643-530134.jsonl",
+    "size": 67109789
+   },
+   {
+    "mtime": 1795362692,
     "name": "dofus-03.jsonl",
-    "size": 25420810
+    "size": 64686083
    },
    {
-    "mtime": 1794432734,
+    "mtime": 1795148227,
+    "name": "dofus-04.20261120-041710-225470.jsonl",
+    "size": 67110264
+   },
+   {
+    "mtime": 1795363620,
     "name": "dofus-04.jsonl",
-    "size": 28186590
+    "size": 55843812
    },
    {
     "mtime": 1793293670,
@@ -82,9 +102,9 @@
     "size": 67113652
    },
    {
-    "mtime": 1794325804,
+    "mtime": 1795221460,
     "name": "default.jsonl",
-    "size": 50742576
+    "size": 61816563
    }
   ],
   "quests": [
@@ -112,7 +132,7 @@
  },
  "rows": {
   "3841:13491": {
-   "captures": 7584,
+   "captures": 8103,
    "field_sources": {
     "params": [
      "catalog",
@@ -154,14 +174,14 @@
     ]
    },
    "first_at": 1792791189.141,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 13491,
    "params": {
@@ -183,7 +203,7 @@
    "type_id": 0
   },
   "3841:13493": {
-   "captures": 13071,
+   "captures": 13305,
    "field_sources": {
     "params": [
      "catalog",
@@ -225,14 +245,14 @@
     ]
    },
    "first_at": 1792791193.237,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 13493,
    "params": {
@@ -254,7 +274,7 @@
    "type_id": 0
   },
   "3841:13495": {
-   "captures": 7870,
+   "captures": 8116,
    "field_sources": {
     "params": [
      "catalog",
@@ -296,14 +316,14 @@
     ]
    },
    "first_at": 1792791197.57,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 13495,
    "params": {
@@ -325,7 +345,7 @@
    "type_id": 4
   },
   "3841:13499": {
-   "captures": 13711,
+   "captures": 14017,
    "field_sources": {
     "params": [
      "catalog",
@@ -367,14 +387,14 @@
     ]
    },
    "first_at": 1792802636.865,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 13499,
    "params": {
@@ -397,7 +417,7 @@
    "type_id": 6
   },
   "3841:13505": {
-   "captures": 7684,
+   "captures": 8029,
    "field_sources": {
     "params": [
      "catalog",
@@ -439,14 +459,14 @@
     ]
    },
    "first_at": 1792820866.024,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 13505,
    "params": {
@@ -468,7 +488,7 @@
    "type_id": 0
   },
   "3841:13507": {
-   "captures": 8473,
+   "captures": 8719,
    "field_sources": {
     "params": [
      "catalog",
@@ -510,14 +530,14 @@
     ]
    },
    "first_at": 1792867760.483,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 13507,
    "params": {
@@ -539,7 +559,7 @@
    "type_id": 0
   },
   "3841:13531": {
-   "captures": 7750,
+   "captures": 7996,
    "field_sources": {
     "params": [
      "catalog",
@@ -581,14 +601,14 @@
     ]
    },
    "first_at": 1792939111.251,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 13531,
    "params": {
@@ -610,7 +630,7 @@
    "type_id": 0
   },
   "3841:13537": {
-   "captures": 13390,
+   "captures": 13618,
    "field_sources": {
     "params": [
      "catalog",
@@ -652,14 +672,14 @@
     ]
    },
    "first_at": 1793007293.077,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
     "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-03.20261120-051643-530134.jsonl"
    ],
    "objective_id": 13537,
    "params": {
@@ -681,7 +701,7 @@
    "type_id": 0
   },
   "3841:13539": {
-   "captures": 7642,
+   "captures": 7870,
    "field_sources": {
     "params": [
      "catalog",
@@ -723,14 +743,14 @@
     ]
    },
    "first_at": 1793110977.674,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
     "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-03.20261120-051643-530134.jsonl"
    ],
    "objective_id": 13539,
    "params": {
@@ -752,7 +772,7 @@
    "type_id": 0
   },
   "3841:13541": {
-   "captures": 8716,
+   "captures": 8992,
    "field_sources": {
     "params": [
      "catalog",
@@ -794,14 +814,14 @@
     ]
    },
    "first_at": 1792846358.253,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 13541,
    "params": {
@@ -823,7 +843,7 @@
    "type_id": 4
   },
   "3841:13543": {
-   "captures": 12472,
+   "captures": 12745,
    "field_sources": {
     "params": [
      "catalog",
@@ -865,14 +885,14 @@
     ]
    },
    "first_at": 1792876561.56,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 13543,
    "params": {
@@ -895,7 +915,7 @@
    "type_id": 6
   },
   "3841:13922": {
-   "captures": 10339,
+   "captures": 10576,
    "field_sources": {
     "params": [
      "catalog",
@@ -937,14 +957,14 @@
     ]
    },
    "first_at": 1792861051.282,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 13922,
    "params": {
@@ -966,7 +986,7 @@
    "type_id": 1
   },
   "3841:13924": {
-   "captures": 8134,
+   "captures": 8374,
    "field_sources": {
     "params": [
      "catalog",
@@ -1008,14 +1028,14 @@
     ]
    },
    "first_at": 1792820876.823,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 13924,
    "params": {
@@ -1037,7 +1057,7 @@
    "type_id": 1
   },
   "3841:14056": {
-   "captures": 7669,
+   "captures": 7909,
    "field_sources": {
     "params": [
      "catalog",
@@ -1079,14 +1099,14 @@
     ]
    },
    "first_at": 1792876556.672,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 14056,
    "params": {
@@ -1108,7 +1128,7 @@
    "type_id": 1
   },
   "3841:14058": {
-   "captures": 7631,
+   "captures": 7867,
    "field_sources": {
     "params": [
      "catalog",
@@ -1145,14 +1165,14 @@
     ]
    },
    "first_at": 1792876556.672,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 14058,
    "params": {
@@ -1173,7 +1193,7 @@
    "type_id": 0
   },
   "3841:14060": {
-   "captures": 7561,
+   "captures": 7789,
    "field_sources": {
     "params": [
      "catalog",
@@ -1215,14 +1235,14 @@
     ]
    },
    "first_at": 1793110977.674,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
     "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-03.20261120-051643-530134.jsonl"
    ],
    "objective_id": 14060,
    "params": {
@@ -1244,7 +1264,7 @@
    "type_id": 0
   },
   "3841:14062": {
-   "captures": 8686,
+   "captures": 8914,
    "field_sources": {
     "params": [
      "catalog",
@@ -1286,14 +1306,14 @@
     ]
    },
    "first_at": 1793110977.674,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
     "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-03.20261120-051643-530134.jsonl"
    ],
    "objective_id": 14062,
    "params": {
@@ -1315,7 +1335,7 @@
    "type_id": 0
   },
   "3841:14070": {
-   "captures": 23488,
+   "captures": 23716,
    "field_sources": {
     "params": [
      "catalog",
@@ -1357,14 +1377,14 @@
     ]
    },
    "first_at": 1792939113.41,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 14070,
    "params": {
@@ -1386,7 +1406,7 @@
    "type_id": 0
   },
   "3841:14072": {
-   "captures": 8197,
+   "captures": 8425,
    "field_sources": {
     "params": [
      "catalog",
@@ -1428,14 +1448,14 @@
     ]
    },
    "first_at": 1793007292.277,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
     "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-03.20261120-051643-530134.jsonl"
    ],
    "objective_id": 14072,
    "params": {
@@ -1457,7 +1477,7 @@
    "type_id": 0
   },
   "3841:14074": {
-   "captures": 9028,
+   "captures": 9256,
    "field_sources": {
     "params": [
      "catalog",
@@ -1499,14 +1519,14 @@
     ]
    },
    "first_at": 1793110977.674,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
     "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-03.20261120-051643-530134.jsonl"
    ],
    "objective_id": 14074,
    "params": {
@@ -1528,7 +1548,7 @@
    "type_id": 0
   },
   "3841:14076": {
-   "captures": 7606,
+   "captures": 7834,
    "field_sources": {
     "params": [
      "catalog",
@@ -1570,14 +1590,14 @@
     ]
    },
    "first_at": 1793110977.674,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
     "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-03.20261120-051643-530134.jsonl"
    ],
    "objective_id": 14076,
    "params": {
@@ -1599,7 +1619,7 @@
    "type_id": 0
   },
   "3841:14080": {
-   "captures": 7645,
+   "captures": 7885,
    "field_sources": {
     "params": [
      "catalog",
@@ -1641,14 +1661,14 @@
     ]
    },
    "first_at": 1792939112.169,
-   "last_at": 1794432734.88,
+   "last_at": 1795363215.117,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-02.jsonl"
    ],
    "objective_id": 14080,
    "params": {
@@ -1711,7 +1731,7 @@
     "default.20261026-074102-070180.jsonl",
     "default.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-04.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490435,
@@ -1773,7 +1793,7 @@
    "logs": [
     "default.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-04.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490435,
@@ -1835,7 +1855,7 @@
    "logs": [
     "default.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-04.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490435,
@@ -1910,9 +1930,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "map_id": 145489920,
    "objective_id": 13930,
@@ -1982,9 +2002,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "map_id": 145489920,
    "objective_id": 13932,
@@ -2053,9 +2073,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "max_completion": 1,
    "objective_id": 13934,
@@ -2124,9 +2144,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "max_completion": 1,
    "objective_id": 13936,
@@ -2195,9 +2215,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "max_completion": 1,
    "objective_id": 13938,
@@ -2272,9 +2292,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "map_id": 145489920,
    "objective_id": 13940,
@@ -2350,9 +2370,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "map_id": 145489920,
    "objective_id": 13942,
@@ -2428,9 +2448,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "map_id": 145489920,
    "objective_id": 13944,
@@ -2507,9 +2527,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "map_id": 145489920,
    "objective_id": 13946,
@@ -2585,9 +2605,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "map_id": 145490432,
    "objective_id": 13948,
@@ -2663,9 +2683,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "map_id": 145490944,
    "objective_id": 13950,
@@ -2741,9 +2761,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "map_id": 145490944,
    "objective_id": 13952,
@@ -2819,9 +2839,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "map_id": 145490944,
    "objective_id": 13954,
@@ -2897,9 +2917,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "map_id": 145490944,
    "objective_id": 13956,
@@ -2975,9 +2995,9 @@
     "default.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl"
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl"
    ],
    "map_id": 145490435,
    "objective_id": 13958,
@@ -3046,9 +3066,9 @@
    "logs": [
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490946,
@@ -3117,9 +3137,9 @@
    "logs": [
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490946,
@@ -3189,9 +3209,9 @@
    "logs": [
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490946,
@@ -3266,9 +3286,9 @@
    "logs": [
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490946,
@@ -3325,9 +3345,9 @@
    "logs": [
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490946,
@@ -3387,9 +3407,9 @@
    "logs": [
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490946,
@@ -3444,9 +3464,9 @@
    "logs": [
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490946,
@@ -3498,9 +3518,9 @@
    "logs": [
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490946,
@@ -3552,9 +3572,9 @@
    "logs": [
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-02.jsonl",
-    "dofus-03.jsonl",
-    "dofus-04.jsonl",
+    "dofus-02.20261120-055047-078382.jsonl",
+    "dofus-03.20261120-051643-530134.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490435,
@@ -3643,7 +3663,7 @@
    "logs": [
     "default.jsonl",
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-04.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490435,
@@ -3704,7 +3724,7 @@
    "last_at": 1794431949.262,
    "logs": [
     "dofus-02.20261029-022349-419629.jsonl",
-    "dofus-04.jsonl",
+    "dofus-04.20261120-041710-225470.jsonl",
     "dofus-05.20261029-170756-782023.jsonl"
    ],
    "map_id": 145490435,
@@ -4392,7 +4412,7 @@
    "type_id": 0
   },
   "4278:13984": {
-   "captures": 1673,
+   "captures": 1727,
    "field_sources": {
     "map_id": [
      "catalog",
@@ -4434,7 +4454,7 @@
     ]
    },
    "first_at": 1794169909.363,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-01.jsonl"
@@ -4459,7 +4479,7 @@
    "type_id": 45
   },
   "4278:13986": {
-   "captures": 1130,
+   "captures": 1157,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -4487,7 +4507,7 @@
     ]
    },
    "first_at": 1792734929.565,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
@@ -4512,7 +4532,7 @@
    "type_id": 1
   },
   "4278:14068": {
-   "captures": 1975,
+   "captures": 2083,
    "field_sources": {
     "params": [
      "catalog",
@@ -4554,7 +4574,7 @@
     ]
    },
    "first_at": 1794169909.363,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.20261108-205337-063447.jsonl",
     "dofus-01.jsonl"
@@ -4579,7 +4599,7 @@
    "type_id": 5
   },
   "4278:14090": {
-   "captures": 1002,
+   "captures": 1029,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -4607,7 +4627,7 @@
     ]
    },
    "first_at": 1792780059.247,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "default.20261026-074102-070180.jsonl",
     "dofus-01.20261108-205337-063447.jsonl",
@@ -4631,7 +4651,7 @@
    "type_id": 0
   },
   "4280:13988": {
-   "captures": 1383,
+   "captures": 1410,
    "field_sources": {
     "params": [
      "catalog",
@@ -4663,7 +4683,7 @@
     ]
    },
    "first_at": 1794171224.843,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -4686,7 +4706,7 @@
    "type_id": 6
   },
   "4280:13990": {
-   "captures": 1383,
+   "captures": 1410,
    "field_sources": {
     "params": [
      "catalog",
@@ -4718,7 +4738,7 @@
     ]
    },
    "first_at": 1794171224.843,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -4741,7 +4761,7 @@
    "type_id": 6
   },
   "4280:13992": {
-   "captures": 1383,
+   "captures": 1410,
    "field_sources": {
     "params": [
      "catalog",
@@ -4773,7 +4793,7 @@
     ]
    },
    "first_at": 1794171224.843,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -4796,7 +4816,7 @@
    "type_id": 6
   },
   "4280:13994": {
-   "captures": 1383,
+   "captures": 1410,
    "field_sources": {
     "params": [
      "catalog",
@@ -4828,7 +4848,7 @@
     ]
    },
    "first_at": 1794171224.843,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -4851,7 +4871,7 @@
    "type_id": 6
   },
   "4280:13996": {
-   "captures": 1503,
+   "captures": 1557,
    "field_sources": {
     "map_id": [
      "catalog",
@@ -4887,7 +4907,7 @@
     ]
    },
    "first_at": 1794171224.843,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -4910,7 +4930,7 @@
    "type_id": 1
   },
   "4282:14010": {
-   "captures": 418,
+   "captures": 472,
    "field_sources": {
     "map_id": [
      "catalog",
@@ -4946,7 +4966,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -4969,7 +4989,7 @@
    "type_id": 0
   },
   "4282:14012": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -4997,7 +5017,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5018,7 +5038,7 @@
    "type_id": 1
   },
   "4282:14014": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5046,7 +5066,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5067,7 +5087,7 @@
    "type_id": 4
   },
   "4282:14016": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5095,7 +5115,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5116,7 +5136,7 @@
    "type_id": 1
   },
   "4282:14018": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5144,7 +5164,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5165,7 +5185,7 @@
    "type_id": 0
   },
   "4282:14020": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5193,7 +5213,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5214,7 +5234,7 @@
    "type_id": 0
   },
   "4282:14022": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5242,7 +5262,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5263,7 +5283,7 @@
    "type_id": 0
   },
   "4282:14024": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5291,7 +5311,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5312,7 +5332,7 @@
    "type_id": 0
   },
   "4282:14026": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5340,7 +5360,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5361,7 +5381,7 @@
    "type_id": 0
   },
   "4282:14028": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5389,7 +5409,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5410,7 +5430,7 @@
    "type_id": 0
   },
   "4282:14030": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5438,7 +5458,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5459,7 +5479,7 @@
    "type_id": 0
   },
   "4282:14032": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5487,7 +5507,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5508,7 +5528,7 @@
    "type_id": 0
   },
   "4282:14034": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5536,7 +5556,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5557,7 +5577,7 @@
    "type_id": 0
   },
   "4282:14036": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5585,7 +5605,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5606,7 +5626,7 @@
    "type_id": 0
   },
   "4282:14038": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5634,7 +5654,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5655,7 +5675,7 @@
    "type_id": 0
   },
   "4282:14040": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5683,7 +5703,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5704,7 +5724,7 @@
    "type_id": 0
   },
   "4282:14042": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5732,7 +5752,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5753,7 +5773,7 @@
    "type_id": 0
   },
   "4282:14044": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5781,7 +5801,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5802,7 +5822,7 @@
    "type_id": 0
   },
   "4282:14046": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5830,7 +5850,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5851,7 +5871,7 @@
    "type_id": 0
   },
   "4282:14048": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5879,7 +5899,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5900,7 +5920,7 @@
    "type_id": 0
   },
   "4282:14050": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5928,7 +5948,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],
@@ -5949,7 +5969,7 @@
    "type_id": 0
   },
   "4282:14066": {
-   "captures": 209,
+   "captures": 236,
    "field_sources": {
     "map_id": [
      "catalog"
@@ -5977,7 +5997,7 @@
     ]
    },
    "first_at": 1794433237.214,
-   "last_at": 1794444946.779,
+   "last_at": 1795363029.05,
    "logs": [
     "dofus-01.jsonl"
    ],

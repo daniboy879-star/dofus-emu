@@ -1,0 +1,455 @@
+{
+  "kind": "command_live_evidence",
+  "at": 1795221467.305823,
+  "goal": "do all the quests",
+  "log": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\live_shadow.jsonl",
+  "autopilot_returncode": 0,
+  "autopilot_summary": {
+    "reason": "the policy could not express 'do all the quests': quest mode: nothing plannable -- 0 ready objective(s), 0 active quest(s), 3 retired (not in the quest knowledge base x3), 36 in the catalogue the client never offered, tutorial=raw, map=147062786",
+    "session": "178d4e85",
+    "steps": 1,
+    "verdicts": {
+      "blocked": 1
+    },
+    "world_changes": 0,
+    "read_answers": 0,
+    "promises": {},
+    "label_sources": {
+      "rule": 1
+    },
+    "replan_requested": 1,
+    "manual_interventions": 0,
+    "recoveries": 0,
+    "recoveries_ok": 0,
+    "recovery_wait_s": 0.0,
+    "keep_alive": {
+      "steps": 0,
+      "present_steps": 0,
+      "marks": 0,
+      "failed": 0,
+      "idle_max_ms": 0,
+      "last_source": null,
+      "age_max_ms": 0,
+      "inactive_steps": 0
+    },
+    "geometry": {
+      "steps": 0,
+      "drift_steps": 0,
+      "in_world_steps": 0,
+      "reloads": 0,
+      "boot": null,
+      "now": null
+    },
+    "hold_cycles": 0,
+    "dead_talks": {},
+    "declined_crossings": {},
+    "crossings_waited_out": 0,
+    "returns_granted": 0,
+    "waits": 0,
+    "compute": {
+      "nodes": 6,
+      "hits": 0,
+      "misses": 0,
+      "dirty": 6
+    },
+    "wait_scheduler": {
+      "scheduled": 0,
+      "coalesced": 0,
+      "ran": 0,
+      "failed": 0,
+      "pending": 0
+    },
+    "cadence": {
+      "world": {
+        "waits": 3281,
+        "waited_s": 9831.48,
+        "interval": 3.0,
+        "changes": 3,
+        "idle": 3278
+      }
+    },
+    "dialogs": 0,
+    "dialog_stalls": 0,
+    "brain": {
+      "state": "started",
+      "model": "encounter_ppo_pbt_actor",
+      "mode": "auto",
+      "reason": "spawned",
+      "when": "startup"
+    },
+    "command_shadow": {
+      "mode": "auto",
+      "available": true,
+      "rows": 1,
+      "error": null
+    },
+    "group_refusals": {
+      "elsewhere": 0,
+      "empty_map": 0,
+      "unread_members": 0,
+      "other": 0
+    },
+    "group_read_broken": false,
+    "controller": {
+      "session": "178d4e85",
+      "objective": "do all the quests",
+      "progress": 0.0,
+      "steps": 1,
+      "replans": 6,
+      "causes": {
+        "invalid_assumption": 1
+      },
+      "failures": {
+        "-": 1
+      },
+      "strategies": {
+        "incomplete:retry": {
+          "n": 16,
+          "ok": 1,
+          "score": 0.014
+        },
+        "incomplete:recover": {
+          "n": 11,
+          "ok": 0,
+          "score": 0.0
+        },
+        "plan_wrong:replan": {
+          "n": 12,
+          "ok": 8,
+          "score": 0.432
+        },
+        "none:continue": {
+          "n": 19,
+          "ok": 8,
+          "score": 0.257
+        },
+        "stale_state:continue": {
+          "n": 11,
+          "ok": 1,
+          "score": 0.021
+        },
+        "invalid_assumption:replan": {
+          "n": 4,
+          "ok": 4,
+          "score": 0.598
+        },
+        "stale_state:recover": {
+          "n": 1,
+          "ok": 0,
+          "score": 0.0
+        },
+        "stale_state:retry": {
+          "n": 1,
+          "ok": 0,
+          "score": 0.0
+        }
+      }
+    },
+    "fights": {
+      "games": 13,
+      "wins": 13,
+      "losses": 0,
+      "draws": 0,
+      "unresolved": 2,
+      "decided": 13,
+      "win_rate_decided": 1.0,
+      "win_rate_ci95": [
+        0.7719,
+        1.0
+      ],
+      "draw_rate": 0.0,
+      "score_half_point_per_draw": 1.0
+    },
+    "commitments": {
+      "pending": 0,
+      "registered": 0,
+      "finalized": 0,
+      "by_sigma": {},
+      "duplicates": 0,
+      "unclaimed": 0,
+      "evicted": 0
+    },
+    "open_listings": 0,
+    "log": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\live_shadow.jsonl",
+    "elapsed_s": 0.0
+  },
+  "preflight": [
+    {
+      "level": "PASS",
+      "name": "stop file",
+      "detail": "absent"
+    },
+    {
+      "level": "PASS",
+      "name": "page build",
+      "detail": "client and repo both 2026-11-17b (client reported 2026-11-17b+1.74.13)"
+    },
+    {
+      "level": "PASS",
+      "name": "installer",
+      "detail": "setup.exe is not older than the page"
+    },
+    {
+      "level": "PASS",
+      "name": "egress",
+      "detail": "login bundle fetched through relay 8881 (upstream 127.0.0.1:40000)"
+    },
+    {
+      "level": "PASS",
+      "name": "client",
+      "detail": "3 window(s); bridge reachable"
+    },
+    {
+      "level": "PASS",
+      "name": "brain",
+      "detail": "combat brain answers /health"
+    },
+    {
+      "level": "PASS",
+      "name": "knowledge store",
+      "detail": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\data\\knowledge\\dofus_knowledge.sqlite"
+    },
+    {
+      "level": "INFO",
+      "name": "observed quests",
+      "detail": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\data\\knowledge\\observed_quests.jsonl"
+    },
+    {
+      "level": "PASS",
+      "name": "command shadow",
+      "detail": "onnx command_encoder_int8.onnx ready; opt in with --command-shadow auto"
+    },
+    {
+      "level": "PASS",
+      "name": "command router",
+      "detail": "onnx threshold 0.95, adapter routed by similarity"
+    }
+  ],
+  "shadow": {
+    "status": {
+      "brain_build": "brain-5216d3028c0e",
+      "kind": "command_shadow_status",
+      "session": "178d4e85",
+      "mode": "auto",
+      "model": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\models\\command_encoder30\\heads.pt",
+      "available": true,
+      "error": null,
+      "at": 1795221458.730659
+    },
+    "rows": 1,
+    "usable": 1,
+    "agree_intent": 1,
+    "agree_command": 1,
+    "would_override": 0,
+    "would_change_mode": 0,
+    "override_examples": []
+  },
+  "session": [
+    {
+      "file": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\live_shadow.jsonl",
+      "sessions": 1,
+      "wall_minutes": 0.2,
+      "steps": 1,
+      "ok": 0,
+      "failed": 1,
+      "objectives_completed": 0,
+      "objectives_done": 0,
+      "quests_completed": 0,
+      "ready_steps": 0,
+      "ready_steps_with_another_entry": 0,
+      "ready_head": null,
+      "ready_head_count": 0,
+      "objectives_measured": 0,
+      "maps": 0,
+      "manual_interventions": 0,
+      "intervention_rows": 0,
+      "recoveries": {
+        "replan": 1
+      },
+      "world_recoveries": 0,
+      "world_recoveries_ok": 0,
+      "witnesses": {
+        "knowledge": {
+          "missing": 1,
+          "no_active_objective": 1
+        },
+        "observed_from": {},
+        "builds": {
+          "missing": 1,
+          "2026-11-17b+1.74.13": 1
+        },
+        "catalog": {
+          "rows": 1,
+          "quests": 0,
+          "steps": 0,
+          "objectives": 0,
+          "status_rows": 1,
+          "truncated": 0,
+          "dialog_offers": 0
+        },
+        "identity": {
+          "bound": 1
+        },
+        "identity_names": [
+          "Testfinalfs"
+        ],
+        "accept": {
+          "rows": 0,
+          "ok": 0,
+          "start_rows": 0,
+          "start_in_dialog": 0
+        },
+        "command_shadow": {
+          "status": {
+            "available": true,
+            "error": null,
+            "model": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\models\\command_encoder30\\heads.pt",
+            "mode": "auto"
+          },
+          "rows": 1,
+          "usable": 1,
+          "agree_intent": 1,
+          "agree_command": 1,
+          "would_override": 0,
+          "examples": []
+        },
+        "page": {},
+        "verdicts": [
+          "page build: missing=1, 2026-11-17b+1.74.13=1",
+          "knowledge: 0 observed (catalog 0, file 0); 0 not in store, 0 collision",
+          "quests_catalog: 1 row(s), 0 quest(s), 0 objective(s)",
+          "identity: bound 1, drift 0 (Testfinalfs)",
+          "accept: no explicit accept rows and no dialog carried start_quest",
+          "command_shadow: 1 row(s), usable 1, agree I/C 1/1, would override 0"
+        ]
+      },
+      "proofs": {
+        "equip": {},
+        "buy": {},
+        "fight": {},
+        "logins": {}
+      },
+      "play": {},
+      "per_session": [
+        {
+          "start": "2026-11-21T00:37:30.028251+00:00",
+          "minutes": 0.16,
+          "steps": 1,
+          "ok": 0,
+          "failed": 1,
+          "objectives_completed": null,
+          "objectives_observed": false,
+          "quests_completed": null,
+          "ready_steps": 0,
+          "ready_steps_with_another_entry": 0,
+          "ready_head": null,
+          "ready_head_count": 0,
+          "maps": 0,
+          "level": null,
+          "xp_delta": null,
+          "kamas_delta": null,
+          "farm": {
+            "kills": 0.0,
+            "xp": 0.0,
+            "kamas": 0.0
+          },
+          "goals": {
+            "do all the quests": 1
+          },
+          "tools": {
+            "-": 1
+          },
+          "errors": {
+            "policy returned no call": 1
+          },
+          "latency_p50": 0.0,
+          "latency_p95": 0.0
+        }
+      ]
+    }
+  ],
+  "shadow_report": {
+    "logs": true,
+    "distinct_goals": 1,
+    "total_uses": 1,
+    "model_available": true,
+    "summary": {
+      "usable_goals": 1,
+      "agree_intent_goals": 1,
+      "agree_command_goals": 1,
+      "override_goals": 0,
+      "override_uses": 0,
+      "mode_agree_goals": 1,
+      "mode_disagreement_goals": 0,
+      "would_change_mode_goals": 0,
+      "would_change_mode_uses": 0,
+      "rule_intents": {
+        "quest": 1
+      },
+      "model_intents": {
+        "quest": 1
+      }
+    },
+    "goals": [
+      {
+        "kind": "command_shadow",
+        "text": "do all the quests",
+        "rule": {
+          "intent": "quest",
+          "slots": {
+            "action": "run"
+          }
+        },
+        "model": {
+          "intent": "quest",
+          "slots": {
+            "action": "run"
+          },
+          "confidence": 0.9998
+        },
+        "available": true,
+        "threshold": 0.55,
+        "usable": true,
+        "agree_intent": true,
+        "agree_command": true,
+        "would_override": false,
+        "rule_mode": "quest",
+        "model_mode": "quest",
+        "mode_agree": true,
+        "would_change_mode": false,
+        "expected_tool": "quest.advance",
+        "uses": 1
+      }
+    ],
+    "paths": [
+      "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\live_shadow.jsonl"
+    ],
+    "model_error": null
+  },
+  "replay": {
+    "groups": 1,
+    "steps": 1,
+    "distinct_goals": 1,
+    "groups_with_objective_progress": 0,
+    "objective_delta": 0,
+    "groups_advanced": 0,
+    "groups_progressed": 0,
+    "groups_stalled": 1,
+    "override_groups": 0,
+    "override_groups_advanced": 0,
+    "override_groups_executed_advance": 0,
+    "expected_tool_groups": 1,
+    "expected_tool_executed_groups": 0,
+    "override_groups_expected_executed": 0,
+    "stall_causes": {
+      "short_fail": 1
+    },
+    "would_change_mode_groups": 0,
+    "mode_disagreements": 0,
+    "model_unavailable": false,
+    "paths": [
+      "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\live_shadow.jsonl"
+    ],
+    "model_error": null
+  }
+}

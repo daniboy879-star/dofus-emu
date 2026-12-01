@@ -16,6 +16,9 @@ Exit code 0 if at least one candidate works.
 
 from __future__ import annotations
 
+# Standalone egress verification tool, not a pytest suite.
+__test__ = False
+
 import argparse
 import base64
 import os

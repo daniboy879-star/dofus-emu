@@ -125,6 +125,9 @@ ENCODED_TOP = frozenset({
     "step_objectives", "objectives_completed", "quests_finished",
     "quests_catalog", "quest_catalog_status", "quest_steps", "points", "challenges",
     "battle_log_tail", "fight_id", "open_windows", "prices",
+    # Structured UI state, piggybacked on the snapshot (client-side;
+    # typed on WorldState, not encoded).
+    "ui_open", "top_window", "dialog_question", "dialog_options", "overlay",
 })
 
 IGNORED_TOP: Dict[str, str] = {
@@ -348,6 +351,13 @@ class WorldState:
     battle_log_tail: int = 0
     fight_id: Optional[float] = None
     prices: int = 0
+    # Structured UI state: the brain-visible window/dialog/overlay summary the
+    # client appends to the snapshot. `ui_open` is true when any of these is live.
+    ui_open: bool = False
+    top_window: Optional[str] = None
+    dialog_question: Optional[str] = None
+    dialog_options: List[Any] = field(default_factory=list)
+    overlay: Optional[str] = None
     extra: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -377,7 +387,12 @@ class WorldState:
             "context": {"open_windows": self.open_windows,
                         "challenges": self.challenges,
                         "battle_log_tail": self.battle_log_tail,
-                        "fight_id": self.fight_id, "prices": self.prices},
+                        "fight_id": self.fight_id, "prices": self.prices,
+                        "ui_open": self.ui_open,
+                        "top_window": self.top_window,
+                        "dialog_question": self.dialog_question,
+                        "dialog_options": self.dialog_options,
+                        "overlay": self.overlay},
             "extra": self.extra,
         }
 
@@ -497,6 +512,14 @@ def from_observation(obs: Any) -> WorldState:
 
     windows = obs.get("open_windows")
     state.open_windows = [str(w) for w in windows] if isinstance(windows, list) else []
+    # Structured UI state. Values the client did not send (or sent as the
+    # wrong shape) read as empty/null; `dialog_options` is a list of reply ids.
+    state.ui_open = bool(obs.get("ui_open"))
+    for key in ("top_window", "dialog_question", "overlay"):
+        value = obs.get(key)
+        setattr(state, key, value if isinstance(value, str) and value else None)
+    options = obs.get("dialog_options")
+    state.dialog_options = list(options) if isinstance(options, list) else []
     state.challenges = _dicts(obs.get("challenges"))
     state.battle_log_tail = _size(obs.get("battle_log_tail"))
     state.fight_id = _num(obs.get("fight_id")) if obs.get("fight_id") is not None else None

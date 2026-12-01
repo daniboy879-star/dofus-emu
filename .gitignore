@@ -82,9 +82,15 @@ session*.json
 login*.json
 stats*.json
 token*.json
+run_token*.json
+net_status*.json
+dofus-network/data/net_status.json
+dofus-network/data/run_token.json
 *.token
 *.session
 *.credential
+.cache_ggshield
+.cache_ggshield/
 webview2_profiles/
 user_profiles/
 user_data/

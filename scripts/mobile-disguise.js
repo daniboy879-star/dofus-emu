@@ -3323,6 +3323,71 @@
                 window.localStorage && window.localStorage.removeItem(_LOGIN_BUSY_STORE);
             } catch (e) {}
         };
+        // A ban outlives the page that saw it. The auth service answers
+        // 401 {"reason":"BAN"} once; the host's LOGIN_ERROR path then reloads the
+        // page, which dropped both the popup and window.__dfLastAuth, so the next
+        // snapshot said banned:false and the agent pressed login into a permanent
+        // refusal. The verdict is persisted here, keyed by the guest login it
+        // applies to. Only the login is copied -- never the guest password.
+        const _LOGIN_BAN_STORE = 'dofus.agent.loginBan.v1';
+        const _loginBanGuest = function() {
+            try {
+                const raw = window.localStorage && window.localStorage.getItem('dofus.1');
+                const g = raw ? JSON.parse(raw)['all#guestAccount'] : null;
+                return (g && g.login) ? String(g.login) : '';
+            } catch (eGuest) { return ''; }
+        };
+        let _loginBanRecord = null;
+        try {
+            const rawBan = window.localStorage && window.localStorage.getItem(_LOGIN_BAN_STORE);
+            const savedBan = rawBan ? JSON.parse(rawBan) : null;
+            if (savedBan && savedBan.reason) _loginBanRecord = savedBan;
+        } catch (eBanLoad) { _loginBanRecord = null; }
+        const _clearLoginBan = function() {
+            if (!_loginBanRecord) return;
+            _loginBanRecord = null;
+            try {
+                window.localStorage && window.localStorage.removeItem(_LOGIN_BAN_STORE);
+            } catch (eBanClear) {}
+        };
+        const _noteLoginBan = function(verdict) {
+            const v = verdict || {};
+            if (!v.banned) return false;
+            const record = {
+                guest_login: _loginBanGuest(),
+                reason: String(v.reason || 'BAN').slice(0, 40),
+                status: Number(v.status) || null,
+                host: v.host ? String(v.host).slice(0, 80) : null,
+                text: v.text ? String(v.text).slice(0, 160) : null,
+                at: Number(v.at) || Date.now(),
+                via: v.via ? String(v.via).slice(0, 40) : 'dom'
+            };
+            _loginBanRecord = record;
+            try {
+                window.localStorage && window.localStorage.setItem(
+                    _LOGIN_BAN_STORE, JSON.stringify(record));
+            } catch (eBanStore) {}
+            return true;
+        };
+        const _readLoginBan = function() {
+            if (!_loginBanRecord) return null;
+            const guest = _loginBanGuest();
+            // A different stored guest means the profile was re-armed with a new
+            // identity, so the old verdict says nothing about this one. With no
+            // guest stored -- the window between LOGIN_ERROR clearing the guest and
+            // the next creation -- the record is the only surviving evidence.
+            if (guest && _loginBanRecord.guest_login
+                && guest !== _loginBanRecord.guest_login) {
+                _clearLoginBan();
+                return null;
+            }
+            return _loginBanRecord;
+        };
+        try {
+            window.__dfNoteLoginBan = function(verdict) {
+                try { return _noteLoginBan(verdict); } catch (eNote) { return false; }
+            };
+        } catch (eExposeBan) {}
         let _loginBusy = null;
         try {
             const rawBusy = window.localStorage && window.localStorage.getItem(_LOGIN_BUSY_STORE);
@@ -4419,7 +4484,16 @@
                 let ua = null;
                 try { ua = window.isoEngine && window.isoEngine.actorManager
                     && window.isoEngine.actorManager.userActor; } catch (e) {}
-                snap.connected = !!(window.dofus && window.dofus.connectionManager);
+                // The bundle keeps `window.gui.isConnected` as the session flag: it
+                // is set on connect and cleared on disconnect. `dofus.connectionManager`
+                // outlives the socket, so its flag went stale and reported a banned,
+                // logged-out client as connected. Accept only a strict boolean true;
+                // a truthy string or number is not a live session.
+                let guiConnected = false;
+                try {
+                    guiConnected = !!(window.gui && window.gui.isConnected === true);
+                } catch (eGuiConnected) { guiConnected = false; }
+                snap.connected = guiConnected;
                 snap.character = {
                     id: first([function(){ return base.id; }, function(){ return pd.id; }]),
                     name: base.name || null,
@@ -4443,10 +4517,15 @@
                 };
                 // Connected is not the same as in-world. The client stays connected at
                 // character selection, where every action silently does nothing — and
-                // position.mapId is 0 there. Treating "not null" as in-world reported
-                // a character standing on map 0, so guard the value itself.
-                snap.in_world = (mapId != null && Number(mapId) > 0);
-                try { if (snap.in_world) _clearLoginFails(); } catch (eClear) {}
+                // position.mapId is 0 there. A stale map id must not resurrect a
+                // dropped session, so in_world is gated by the session flag itself.
+                snap.in_world = snap.connected && mapId != null && Number(mapId) > 0;
+                try {
+                    if (snap.in_world) {
+                        _clearLoginFails();
+                        _clearLoginBan();
+                    }
+                } catch (eClear) {}
                 // Whether the login screen is refusing this account for good. The
                 // autopilot stops the loop on this instead of pressing login into
                 // a permanent refusal; a cooldown would only delay the same answer.
@@ -4534,11 +4613,45 @@
                 try {
                     snap.dialog = _agentDialogState();
                 } catch (e) { snap.dialog = null; }
+                // Structured UI state for the brain: open windows/popups
+                // (`snap.ui_open`, `snap.top_window`), the open dialog
+                // (`snap.dialog_question`, `snap.dialog_options`) and the
+                // overlay type (`snap.overlay`). These ride the snapshot the
+                // host already reads -- `__agentDirectiveWithSnapshot` calls
+                // `__agentSnapshot()` on every action -- so adding them here is
+                // zero extra wire traffic. All reads are live object reads.
+                try {
+                    const uiState = _agentUIState();
+                    snap.ui_open = uiState.windows.length > 0
+                        || uiState.dialog.open || uiState.overlay.visible;
+                    snap.top_window = null;
+                    for (let i = 0; i < uiState.windows.length; i++) {
+                        if (uiState.windows[i].focused) {
+                            snap.top_window = uiState.windows[i].type;
+                            break;
+                        }
+                    }
+                    snap.dialog_question = uiState.dialog.question;
+                    snap.dialog_options = uiState.dialog.options.map(function (o) {
+                        return o.replyId;
+                    });
+                    snap.overlay = uiState.overlay.visible ? uiState.overlay.type : null;
+                } catch (eUI) {
+                    snap.ui_open = false;
+                    snap.top_window = null;
+                    snap.dialog_question = null;
+                    snap.dialog_options = [];
+                    snap.overlay = null;
+                }
                 // Why the previous connection ended, if it did. Carried in the
                 // observation so a session that died of a kick can be told apart from one
                 // that was closed by hand — the two look identical from the host side.
                 snap.agent_build = window.__agentBuild || null;
                 try { snap.login_cooldown = _loginCooldown(); } catch (e) { snap.login_cooldown = null; }
+                // Last refusal seen at the auth HTTP seam (status + reason + host,
+                // never credentials). Lets a caller tell a BAN from a cooldown and
+                // from an incompatible build without reading the DOM.
+                snap.auth = window.__dfLastAuth || null;
                 snap.last_disconnect = window.__agentLastDisconnect || null;
                 // What the last navigation attempt actually did. A failed walk and a
                 // rejected transition look identical in the position fields; this
@@ -6089,6 +6202,142 @@
                 start_quest: _agentStartQuestOffered(links),
                 link_handler: _agentLinkHandlerOwner(info)
             };
+        };
+
+        // Structured UI state for the brain: open windows/popups, the open
+        // dialog (question + reply options), and the overlay. Every read here
+        // is of live client structures; when a structure is not enumerable the
+        // field is null/empty rather than invented. `window.__uiState()`
+        // exposes the same shape, and `_agentSnapshot()` rides these reads to
+        // the brain through the `state.snapshot` ack the host already makes --
+        // no extra wire traffic.
+        const _agentWindowDom = function (win) {
+            if (!win) return null;
+            // The client's window objects do not publish a DOM handle on a
+            // documented field, so a few plausible ones are tried; absence
+            // simply disables the DOM scan for that window.
+            const keys = ['_container', 'container', '_dom', '_element', 'element', '_root'];
+            for (let i = 0; i < keys.length; i++) {
+                const el = win[keys[i]];
+                if (el && typeof el.querySelectorAll === 'function') return el;
+            }
+            return null;
+        };
+        const _agentWindowTitle = function (win, dom) {
+            let t = win ? (win.title || win.titleText || win.name) : null;
+            if (t == null && dom) {
+                try {
+                    const h = dom.querySelector('.titleBar, [class*="title"] h1, [class*="title"] h2');
+                    if (h && h.textContent) t = _agentPlainText(h.textContent);
+                } catch (e) {}
+            }
+            return (t != null && t !== '') ? String(t).slice(0, 80) : null;
+        };
+        const _agentWindowCloseButton = function (win, dom) {
+            if (win && typeof win.canClose !== 'undefined') return !!win.canClose;
+            if (!dom) return null;
+            try {
+                return !!dom.querySelector('[class*="close"], [aria-label*="close" i]');
+            } catch (e) { return null; }
+        };
+        const _agentWindowButtons = function (win, dom) {
+            // Action buttons as the client renders them, excluding the close
+            // button; a label is only as good as the button's text content.
+            const out = [];
+            if (win && Array.isArray(win.buttons)) {
+                for (let i = 0; i < win.buttons.length && i < 16; i++) {
+                    const b = win.buttons[i];
+                    const label = (b && b.label != null) ? b.label : b;
+                    out.push({ label: label != null ? String(label).slice(0, 60) : null });
+                }
+                return out;
+            }
+            if (!dom) return out;
+            try {
+                const els = dom.querySelectorAll('button');
+                for (let i = 0; i < els.length && i < 16; i++) {
+                    if (/close/i.test(String(els[i].className || ''))) continue;
+                    const txt = _agentPlainText(els[i].textContent);
+                    out.push({ label: txt ? txt.slice(0, 60) : null });
+                }
+            } catch (e) {}
+            return out;
+        };
+        const _agentWindowFocused = function (win, mgr, name, dom) {
+            try {
+                if (win && typeof win.focused !== 'undefined') return !!win.focused;
+                if (mgr) {
+                    const f = (mgr.focusedWindow !== undefined) ? mgr.focusedWindow
+                        : (mgr._focusedWindow !== undefined) ? mgr._focusedWindow
+                        : (mgr.activeWindow !== undefined) ? mgr.activeWindow : null;
+                    if (f !== null && f !== undefined) return f === name || f === win;
+                }
+                if (dom && document.activeElement && dom.contains(document.activeElement)) return true;
+            } catch (e) {}
+            return null;
+        };
+        const _agentUIWindows = function () {
+            const out = [];
+            let names = null;
+            try { names = _agentOpenWindows(); } catch (eN) { names = null; }
+            if (!Array.isArray(names)) return out;   // no enumerable window manager
+            const mgr = _agentWindowManager();
+            for (let i = 0; i < names.length && i < 24; i++) {
+                const name = names[i];
+                let win = null;
+                try {
+                    win = mgr && typeof mgr.getWindow === 'function' ? mgr.getWindow(name) : null;
+                } catch (eW) { win = null; }
+                if (!win || !win.openState) continue;  // closed between listing and read
+                const dom = _agentWindowDom(win);
+                out.push({
+                    type: name,
+                    title: _agentWindowTitle(win, dom),
+                    close_button: _agentWindowCloseButton(win, dom),
+                    buttons: _agentWindowButtons(win, dom),
+                    focused: _agentWindowFocused(win, mgr, name, dom)
+                });
+            }
+            return out;
+        };
+        // The overlay has no client API in this build, so scan the game DOM for
+        // elements that declare themselves an overlay or a panorama. Honest
+        // default: {type: null, visible: false}.
+        const _agentUIOverlay = function () {
+            let els = null;
+            try {
+                els = document.documentElement.querySelectorAll(
+                    '[class*="overlay"], [class*="panorama"], [id*="overlay"], [id*="panorama"]');
+            } catch (e) { els = null; }
+            for (let i = 0; els && i < els.length && i < 10; i++) {
+                const el = els[i];
+                const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                if (!r || !r.width || !r.height) continue;
+                const cls = String(el.className || el.id || '');
+                return { type: cls.slice(0, 80) || null, visible: true };
+            }
+            return { type: null, visible: false };
+        };
+        const _agentUIState = function () {
+            const windows = _agentUIWindows();
+            let d = { open: false };
+            try { d = _agentDialogState(); } catch (eD) { d = { open: false }; }
+            const replies = d.open ? (d.replies || []) : [];
+            const dialog = {
+                open: !!d.open,
+                question: d.open ? d.message : null,
+                options: replies.map(function (r) {
+                    return { replyId: r.reply_id, text: r.text != null ? r.text : null };
+                }),
+                // Every offered option is unanswered while the dialog is open;
+                // the client keeps no per-option answered state to read.
+                unanswered: replies.length
+            };
+            const overlay = _agentUIOverlay();
+            return { windows: windows, dialog: dialog, overlay: overlay };
+        };
+        window.__uiState = function () {
+            return _agentUIState();
         };
 
         // Every monster group on the current map, in the shape the client itself
@@ -7774,11 +8023,29 @@
         // once and let the caller stop instead of retrying.
         let _agentLoginBanAt = 0;
         let _agentLoginBanText = { banned: false };
+        let _agentLoginBanCacheGuest = null;
         const _agentLoginBan = function() {
             const now = Date.now();
-            if (now - _agentLoginBanAt < 2000) return _agentLoginBanText;
+            const guest = _loginBanGuest();
+            if (now - _agentLoginBanAt < 2000 && guest === _agentLoginBanCacheGuest) {
+                return _agentLoginBanText;
+            }
             _agentLoginBanAt = now;
+            _agentLoginBanCacheGuest = guest;
             _agentLoginBanText = { banned: false };
+            // The durable verdict comes first: the popup and __dfLastAuth are gone
+            // after the reload that follows a refusal, but the record is not.
+            const stored = _readLoginBan();
+            if (stored) {
+                _agentLoginBanText = {
+                    banned: true,
+                    text: ('stored ' + (stored.reason || 'BAN')
+                           + ' for ' + (stored.guest_login || 'guest')).slice(0, 160),
+                    at: now,
+                    via: 'stored'
+                };
+                return _agentLoginBanText;
+            }
             try {
                 const body = document.body;
                 const txt = body && typeof body.innerText === 'string' ? body.innerText : '';
@@ -7789,6 +8056,8 @@
                         text: String(m[0]).replace(/\s+/g, ' ').trim().slice(0, 160),
                         at: now
                     };
+                    _noteLoginBan({ banned: true, reason: String(m[0]).slice(0, 40),
+                                    text: _agentLoginBanText.text, at: now, via: 'dom' });
                 }
                 // The popup itself can be gone (a reload wipes the DOM) while the
                 // refusal is still on record: the login cooldown persists the reason
@@ -7804,8 +8073,32 @@
                                 text: why.replace(/\s+/g, ' ').trim().slice(0, 160),
                                 at: now
                             };
+                            _noteLoginBan({ banned: true, reason: 'ACCESSDENIED',
+                                            text: _agentLoginBanText.text, at: now, via: 'cooldown' });
                         }
                     } catch (eCool) {}
+                }
+                // The auth service states the ban before any popup exists:
+                // POST .../Api/CreateApiKey -> 401 {"reason":"BAN"}. The DOM-only
+                // check reported banned:false while the server had already refused.
+                if (!_agentLoginBanText.banned) {
+                    try {
+                        const af = window.__dfLastAuth;
+                        const reason = af && String(af.reason || '');
+                        if (reason && /^(BAN|ACCESSDENIED|ACCESS_DENIED)$/i.test(reason)) {
+                            _agentLoginBanText = {
+                                banned: true,
+                                text: ('auth ' + (af.status || '') + ' ' + reason
+                                       + ' (' + (af.host || 'auth') + ')').replace(/\s+/g, ' ').trim().slice(0, 160),
+                                at: now,
+                                via: 'auth_response'
+                            };
+                            _noteLoginBan({ banned: true, reason: reason,
+                                            status: af.status, host: af.host,
+                                            text: _agentLoginBanText.text,
+                                            at: now, via: 'auth_response' });
+                        }
+                    } catch (eAuthBan) {}
                 }
             } catch (e) {}
             return _agentLoginBanText;
@@ -10031,6 +10324,277 @@
                 }
                 return _agentResult(true, { selector: sel, matches: nodes.length,
                                             tree: walk(nodes[0], depth) });
+            },
+            'debug.layout': function(args) {
+                // Test-only: measure the rendered layout instead of describing it.
+                //
+                // The client is a mobile page drawn in a desktop window whose
+                // ApplyAutoZoom re-scales the whole UI on every resize, so "does the
+                // spacing survive 360x240 and 2560x1440" is a question only the live
+                // box model answers. This reports bounded geometry plus the failures
+                // a broken layout shows first: text clipped by its own box, widgets
+                // cut by a viewport edge, siblings that overlap, and the gaps
+                // between stacked or rowed siblings.
+                args = args || {};
+                const vw = Math.round(window.innerWidth || 0);
+                const vh = Math.round(window.innerHeight || 0);
+                const de = document.documentElement || null;
+                const out = {
+                    viewport: {
+                        w: vw, h: vh,
+                        dpr: Math.round((window.devicePixelRatio || 1) * 1000) / 1000,
+                        clientW: de ? de.clientWidth : 0,
+                        clientH: de ? de.clientHeight : 0,
+                        scrollW: de ? de.scrollWidth : 0,
+                        scrollH: de ? de.scrollHeight : 0
+                    },
+                    screen: null,
+                    counts: { scanned: 0, visible: 0, text: 0, clipped: 0,
+                              edge: 0, zero: 0, overlaps: 0 },
+                    gaps: null,
+                    worst: []
+                };
+                if (vw <= 0 || vh <= 0) return _agentResult(true, out);
+
+                const clsOf = function (el) {
+                    let c = '';
+                    try { c = el.getAttribute ? (el.getAttribute('class') || '') : ''; }
+                    catch (e) { c = ''; }
+                    return c.replace(/\s+/g, ' ').trim();
+                };
+                const textOf = function (el) {
+                    let t = '';
+                    try {
+                        for (let i = 0; i < el.childNodes.length; i++) {
+                            const n = el.childNodes[i];
+                            if (n.nodeType === 3) t += n.nodeValue;
+                        }
+                    } catch (e) { t = ''; }
+                    return t.replace(/\s+/g, ' ').trim();
+                };
+                const isButton = function (el, cls) {
+                    if (String(el.tagName || '').toUpperCase() === 'BUTTON') return true;
+                    if (el.getAttribute && el.getAttribute('role') === 'button') return true;
+                    return /(^|[\s_-])(button|btn)([\s_-]|$)/i.test(cls);
+                };
+                const rectOf = function (el) {
+                    const r = el.getBoundingClientRect();
+                    return { x: r.left, y: r.top, w: r.width, h: r.height,
+                             r: r.right, b: r.bottom };
+                };
+                const note = function (why, cls, bx) {
+                    if (out.counts[why] == null) return;
+                    out.counts[why]++;
+                    if (out.worst.length < 8) {
+                        out.worst.push({ why: why, c: cls.slice(0, 60) || null,
+                                         r: [Math.round(bx.x), Math.round(bx.y),
+                                             Math.round(bx.w), Math.round(bx.h)] });
+                    }
+                };
+
+                const nodes = document.querySelectorAll('[class]');
+                out.counts.scanned = nodes.length;
+                const groups = [];
+                const groupOf = new Map();
+                const parentGroup = function (p) {
+                    if (!p) return null;
+                    let g = groupOf.get(p);
+                    if (!g) { g = []; groupOf.set(p, g); groups.push(g); }
+                    return g;
+                };
+                let screenArea = 0;
+
+                for (let i = 0; i < nodes.length; i++) {
+                    const el = nodes[i];
+                    const bx = rectOf(el);
+                    // Preloaded screens and transition leftovers sit fully outside
+                    // the viewport; counting them would report "clipped" on every
+                    // frame. Only what is on the glass is measured.
+                    if (bx.r <= 0 || bx.b <= 0 || bx.x >= vw || bx.y >= vh) continue;
+                    if (bx.w < 1 || bx.h < 1) {
+                        if (textOf(el)) note('zero', clsOf(el), bx);
+                        continue;
+                    }
+                    let st = null;
+                    try { st = window.getComputedStyle(el); } catch (e) { st = null; }
+                    if (st && (st.display === 'none' || st.visibility === 'hidden')) continue;
+                    out.counts.visible++;
+                    const cls = clsOf(el);
+                    const txt = textOf(el);
+                    const btn = isButton(el, cls);
+
+                    // Name the surface: the largest visible screen/window over the
+                    // viewport. A report that only says "the layout" cannot be
+                    // compared across runs.
+                    if (/(^|[\s_-])(screen|window)([\s_-]|$)/i.test(cls)) {
+                        const area = Math.min(bx.w, vw) * Math.min(bx.h, vh);
+                        if (area > screenArea) {
+                            screenArea = area;
+                            out.screen = { c: cls.slice(0, 80),
+                                           r: [Math.round(bx.x), Math.round(bx.y),
+                                               Math.round(bx.w), Math.round(bx.h)],
+                                           text: txt.slice(0, 40) || null,
+                                           via: 'largest' };
+                        }
+                    }
+
+                    if (txt) {
+                        out.counts.text++;
+                        const visW = Math.min(bx.r, vw) - Math.max(bx.x, 0);
+                        const visH = Math.min(bx.b, vh) - Math.max(bx.y, 0);
+                        const visibleArea = Math.max(0, visW) * Math.max(0, visH);
+                        // A widget mostly off the glass is a carousel slide, not
+                        // a clipped control; only a mostly-visible box that still
+                        // runs past an edge is a spacing defect.
+                        if (visibleArea > bx.w * bx.h * 0.5
+                            && !(bx.x >= -1 && bx.y >= -1
+                                 && bx.r <= vw + 1 && bx.b <= vh + 1)) {
+                            note('edge', cls, bx);
+                        }
+                        try {
+                            const range = document.createRange();
+                            range.selectNodeContents(el);
+                            const tr = range.getBoundingClientRect();
+                            if (tr.width > 0
+                                && (tr.width > bx.w + 3 || tr.height > bx.h + 3)) {
+                                const ov = st ? (String(st.overflow || '') + ' '
+                                    + String(st.overflowX || '') + ' '
+                                    + String(st.overflowY || '')) : '';
+                                // `text-overflow: ellipsis` is the authored way
+                                // to fit a long title; it is not clipping.
+                                const ellipsis = st && String(st.textOverflow || '') === 'ellipsis';
+                                if (!ellipsis && /(hidden|clip)/.test(ov)) {
+                                    note('clipped', cls, bx);
+                                }
+                            }
+                        } catch (e2) {}
+                    }
+
+                    if ((txt || btn) && bx.w * bx.h >= 25) {
+                        const g = parentGroup(el.parentElement);
+                        if (g && g.length < 40) {
+                            g.push({ cls: cls, x: bx.x, y: bx.y, w: bx.w, h: bx.h,
+                                     r: bx.r, b: bx.b });
+                        }
+                    }
+                }
+
+                // The largest screen is not necessarily the one on the glass:
+                // preloaded screens keep their old size underneath the active
+                // one. Ask the hit tester what the operator actually sees.
+                try {
+                    let hit = document.elementFromPoint(Math.floor(vw / 2),
+                                                        Math.floor(vh / 2));
+                    while (hit && hit !== document.body
+                           && hit !== document.documentElement) {
+                        const hc = clsOf(hit);
+                        if (/(^|[\s_-])(screen|window)([\s_-]|$)/i.test(hc)) {
+                            const hb = rectOf(hit);
+                            out.screen = { c: hc.slice(0, 80),
+                                           r: [Math.round(hb.x), Math.round(hb.y),
+                                               Math.round(hb.w), Math.round(hb.h)],
+                                           text: textOf(hit).slice(0, 40) || null,
+                                           via: 'hit' };
+                            break;
+                        }
+                        hit = hit.parentElement;
+                    }
+                } catch (e3) {}
+
+                const gapList = [];
+                for (let gi = 0; gi < groups.length; gi++) {
+                    const g = groups[gi];
+                    if (g.length < 2) continue;
+                    for (let a = 0; a < g.length; a++) {
+                        for (let b2 = a + 1; b2 < g.length; b2++) {
+                            const A = g[a], B = g[b2];
+                            const iw = Math.min(A.r, B.r) - Math.max(A.x, B.x);
+                            const ih = Math.min(A.b, B.b) - Math.max(A.y, B.y);
+                            if (iw > 1 && ih > 1) {
+                                const overlap = iw * ih;
+                                const smaller = Math.min(A.w * A.h, B.w * B.h);
+                                if (overlap > 20 && overlap > smaller * 0.3) {
+                                    note('overlaps', A.cls || B.cls, A);
+                                }
+                            }
+                        }
+                    }
+                    // The spacing metric: gaps between siblings that share a row
+                    // or a column. Negative gaps are the overlaps that slipped
+                    // under the area threshold.
+                    const byTop = g.slice().sort(function (p, q) {
+                        return (p.y - q.y) || (p.x - q.x);
+                    });
+                    for (let k = 1; k < byTop.length; k++) {
+                        const A = byTop[k - 1], B = byTop[k];
+                        const shared = Math.min(A.r, B.r) - Math.max(A.x, B.x);
+                        if (shared < Math.min(A.w, B.w) * 0.6) continue;
+                        if (A.x < 0 || B.r > vw || A.y < 0 || B.b > vh) continue;
+                        gapList.push(B.y - A.b);
+                    }
+                    const byLeft = g.slice().sort(function (p, q) {
+                        return (p.x - q.x) || (p.y - q.y);
+                    });
+                    for (let k2 = 1; k2 < byLeft.length; k2++) {
+                        const A = byLeft[k2 - 1], B = byLeft[k2];
+                        const shared = Math.min(A.b, B.b) - Math.max(A.y, B.y);
+                        if (shared < Math.min(A.h, B.h) * 0.6) continue;
+                        if (A.y < 0 || B.b > vh || A.x < 0 || B.r > vw) continue;
+                        gapList.push(B.x - A.r);
+                    }
+                }
+                if (gapList.length) {
+                    gapList.sort(function (p, q) { return p - q; });
+                    out.gaps = {
+                        n: gapList.length,
+                        min: Math.round(gapList[0] * 10) / 10,
+                        med: Math.round(gapList[Math.floor(gapList.length / 2)] * 10) / 10,
+                        max: Math.round(gapList[gapList.length - 1] * 10) / 10
+                    };
+                }
+                return _agentResult(true, out);
+            },
+            'debug.session_storage': function(args) {
+                // Test-only: hold a boot state still long enough to measure it.
+                // The host's seed script gives up after five guest attempts, so
+                // pinning dfGuestTries at 5 keeps the login screen on the glass
+                // without touching the stored identity the next login needs.
+                args = args || {};
+                if (args.action === 'show_server_selection') {
+                    // The client remembers the last server and character, so a
+                    // normal login skips the selection screen. This re-opens the
+                    // client's own window for measurement; it changes no state.
+                    const sd = window.gui && window.gui.serversData;
+                    if (!sd || typeof sd.showServerSelectionUi !== 'function') {
+                        return _agentResult(false, null,
+                            'gui.serversData.showServerSelectionUi is unavailable');
+                    }
+                    try {
+                        sd.showServerSelectionUi();
+                        return _agentResult(true, { action: args.action });
+                    } catch (e) {
+                        return _agentResult(false, null, 'showServerSelectionUi: ' + e);
+                    }
+                }
+                const key = String(args.key || '');
+                const allowed = { dfGuestTries: 1, dfGuestLastAt: 1,
+                                  dfSkipSeed: 1, dfGuestReset: 1 };
+                if (!allowed[key]) {
+                    return _agentResult(false, null, 'key not allowed: ' + key);
+                }
+                try {
+                    if (args.remove) {
+                        window.sessionStorage.removeItem(key);
+                    } else if (args.value != null) {
+                        window.sessionStorage.setItem(key, String(args.value));
+                    }
+                    return _agentResult(true, {
+                        key: key,
+                        value: window.sessionStorage.getItem(key)
+                    });
+                } catch (e) {
+                    return _agentResult(false, null, 'sessionStorage: ' + e);
+                }
             },
             'debug.npc_talk': function(args) {
                 // Test-only: send the NPC action exactly as given, so a server
@@ -12377,6 +12941,100 @@
                 seen.open_windows = _agentOpenWindows();
                 return _agentResult(true, seen);
             },
+            // Close the top-most open window/popup: dialog, shop, result screen,
+            // or any overlay. Uses the client's own window manager close (×)
+            // button; with no name it closes the focused/top window. A window
+            // already closed is a no-op.
+            'ui.close_window': function(args) {
+                args = args || {};
+                const name = args.window == null ? null : String(args.window);
+                let closed = false, closedName = null;
+                if (name) {
+                    const before = _agentOpenWindows();
+                    closed = _agentCloseWindow(name);
+                    closedName = closed ? name : null;
+                    return _agentResult(closed, {
+                        window: closedName, open_before: before,
+                        open_windows: _agentOpenWindows(),
+                        changed: JSON.stringify(before) !== JSON.stringify(_agentOpenWindows())
+                    }, closed ? null : 'window "' + name + '" is not open');
+                }
+                // No name: close the focused/top window the player would close.
+                const mgr = _agentWindowManager();
+                let topWin = null, topName = null;
+                try {
+                    const list = mgr && typeof mgr.getOpenWindows === 'function'
+                        ? mgr.getOpenWindows() : null;
+                    if (list && list.length) {
+                        topName = String(list[0]);
+                        topWin = typeof mgr.getWindow === 'function'
+                            ? mgr.getWindow(topName) : null;
+                    }
+                } catch (eMgr) {}
+                if (!topWin || !topWin.openState) {
+                    return _agentResult(false, { window: null,
+                        open_windows: _agentOpenWindows() },
+                        'no open window to close');
+                }
+                const before = _agentOpenWindows();
+                try { mgr.close(topName); closed = true; closedName = topName; }
+                catch (eClose) { closed = false; }
+                return _agentResult(closed, {
+                    window: closedName, open_before: before,
+                    open_windows: _agentOpenWindows(),
+                    changed: JSON.stringify(before) !== JSON.stringify(_agentOpenWindows())
+                }, closed ? null : 'could not close window "' + topName + '"');
+            },
+            // Accept the top-most open result window: press its validate (OK/Accept)
+            // button, the same button trade windows expose, to settle a confirmation
+            // or apply a window's choices.
+            'ui.accept_window': function(args) {
+                args = args || {};
+                const name = args.window == null ? null : String(args.window);
+                const win = name ? _agentOpenWindowObject(name) : null;
+                if (!win) {
+                    return _agentResult(false, { window: name },
+                        'window "' + (name || '') + '" is not open');
+                }
+                let btn = null, via = null;
+                try { btn = typeof win.getValidateBtn === 'function'
+                    ? win.getValidateBtn() : null; via = 'getValidateBtn'; } catch (eBtn) {}
+                if (!btn) {
+                    // Some windows expose confirm/ok/apply instead of validate.
+                    for (const kind of ['getConfirmBtn', 'getOkBtn', 'getApplyBtn']) {
+                        try { btn = typeof win[kind] === 'function' ? win[kind]() : null; via = kind; }
+                        catch (e) {}
+                        if (btn) break;
+                    }
+                }
+                const el = btn && (btn.rootElement || btn);
+                const before = _agentOpenWindows();
+                if (!el || typeof el.getBoundingClientRect !== 'function') {
+                    return _agentResult(false, { window: name, via: via,
+                        open_windows: before },
+                        'window "' + name + '" has no accept button to press');
+                }
+                _agentUiTap(el);
+                return _agentResult(true, { window: name, via: via,
+                    open_windows: _agentOpenWindows(),
+                    changed: JSON.stringify(before) !== JSON.stringify(_agentOpenWindows()) });
+            },
+            // Press Escape once (keydown + keyup on the document), the way a player
+            // would: closes dialogs, popups, result screens and most overlays.
+            'ui.press_escape': function() {
+                const before = _agentOpenWindows();
+                try {
+                    const doc = document;
+                    const init = { bubbles: true, cancelable: true, key: 'Escape',
+                                  code: 'Escape', keyCode: 27, which: 27 };
+                    doc.dispatchEvent(new KeyboardEvent('keydown', init));
+                    doc.dispatchEvent(new KeyboardEvent('keyup', init));
+                } catch (eKey) { return _agentResult(false, { pressed: false },
+                    'could not dispatch Escape: ' + String(eKey)); }
+                return _agentResult(true, { pressed: true,
+                    open_windows: _agentOpenWindows(),
+                    changed: JSON.stringify(before) !== JSON.stringify(_agentOpenWindows()) });
+            },
             'tap.interactive': function(args) {
                 args = args || {};
                 const list = _interactives();
@@ -12465,7 +13123,9 @@
             'ITEM_DB': 'debug.itemdb', 'EFFECT_DB': 'debug.effectdb',
             'CHAT_SAY': 'chat.say', 'STATE_SNAPSHOT': 'state.snapshot',
             'QUEST_ADVANCE': 'quest.advance', 'CHAR_BUILD': 'char.build',
-            'UI_TAP': 'ui.tap', 'UI_ICONS': 'ui.icons', 'SHOP_BUY': 'shop.buy'
+            'UI_TAP': 'ui.tap', 'UI_ICONS': 'ui.icons', 'SHOP_BUY': 'shop.buy',
+            'UI_CLOSE_WINDOW': 'ui.close_window', 'UI_ACCEPT_WINDOW': 'ui.accept_window',
+            'UI_PRESS_ESCAPE': 'ui.press_escape'
         };
 
         window.__agentDirective = function(payload) {

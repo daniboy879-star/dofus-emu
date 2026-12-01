@@ -1,5 +1,5 @@
 {
- "checked_at": "2026-11-19T01:13:15",
+ "checked_at": "2026-11-22T21:09:17",
  "logs": [
   {
    "name": "dofus-01.20261108-205337-063447.jsonl",
@@ -8,8 +8,8 @@
   },
   {
    "name": "dofus-01.jsonl",
-   "size": 43912742,
-   "mtime": 1795026701
+   "size": 52613060,
+   "mtime": 1795363029
   },
   {
    "name": "dofus-02.20261029-022349-419629.jsonl",
@@ -17,19 +17,39 @@
    "mtime": 1793261963
   },
   {
+   "name": "dofus-02.20261120-055047-078382.jsonl",
+   "size": 67112791,
+   "mtime": 1795153844
+  },
+  {
+   "name": "dofus-02.20261121-003428-605022.jsonl",
+   "size": 67109930,
+   "mtime": 1795221265
+  },
+  {
    "name": "dofus-02.jsonl",
-   "size": 4465687,
-   "mtime": 1794493813
+   "size": 14027951,
+   "mtime": 1795363620
+  },
+  {
+   "name": "dofus-03.20261120-051643-530134.jsonl",
+   "size": 67109789,
+   "mtime": 1795151799
   },
   {
    "name": "dofus-03.jsonl",
-   "size": 25420810,
-   "mtime": 1794432738
+   "size": 64686083,
+   "mtime": 1795362692
+  },
+  {
+   "name": "dofus-04.20261120-041710-225470.jsonl",
+   "size": 67110264,
+   "mtime": 1795148227
   },
   {
    "name": "dofus-04.jsonl",
-   "size": 28186590,
-   "mtime": 1794432734
+   "size": 55843812,
+   "mtime": 1795363620
   },
   {
    "name": "dofus-05.20261029-170756-782023.jsonl",
@@ -48,8 +68,8 @@
   },
   {
    "name": "default.jsonl",
-   "size": 50742576,
-   "mtime": 1794325804
+   "size": 61816563,
+   "mtime": 1795221460
   }
  ],
  "rows": 95,
@@ -107,5 +127,5 @@
   "current": 45,
   "step": 52
  },
- "index_sha256": "1e23d3ef1719bc4bd83988b16e644dbf11a2d3dd04e34aba5a58b1672f0fc3a1"
+ "index_sha256": "8aa8346686292f2f01eeba833d048adbd4663aeccc206e4d949fdaf03dd82b6f"
 }

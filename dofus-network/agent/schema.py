@@ -523,6 +523,45 @@ _BUILTIN_TOOLS: List[ToolSpec] = [
         directive="SHOP_BUY",
         returns="article id, the button pressed, open windows before/after",
     ),
+    ToolSpec(
+        name="ui.close_window",
+        description="Close the named window through the client's own window "
+                    "manager, the same close a player's close button fires. "
+                    "A window already closed is a no-op.",
+        params={
+            "window": _p("str", "Window name as the client's window manager "
+                                "reports it, e.g. \"grimoire > quests\" or "
+                                "\"worldMap\".", required=True),
+        },
+        backend="directive",
+        directive="UI_CLOSE_WINDOW",
+        returns="closed: window name or null, open_before / open_windows, changed flag",
+    ),
+    ToolSpec(
+        name="ui.accept_window",
+        description="Accept the named window: press its validate button (the "
+                    "same button the trade windows expose), when the client "
+                    "provides one. Used to settle a confirmation or to apply "
+                    "a window's choices.",
+        params={
+            "window": _p("str", "Window name as the client's window manager "
+                                "reports it, e.g. \"grimoire > quests\" or "
+                                "\"worldMap\".", required=True),
+        },
+        backend="directive",
+        directive="UI_ACCEPT_WINDOW",
+        returns="accepted: window name or null, via: 'validate-btn' or null, "
+                "open_before / open_windows, changed flag",
+    ),
+    ToolSpec(
+        name="ui.press_escape",
+        description="Press the Escape key once, the way a player would: "
+                    "keydown and keyup dispatched on the document and the window.",
+        params={},
+        backend="directive",
+        directive="UI_PRESS_ESCAPE",
+        returns="pressed: true, open_before / open_windows, changed flag",
+    ),
 ]
 
 # Semantic classes, declared once beside the vocabulary. Consumers derive from

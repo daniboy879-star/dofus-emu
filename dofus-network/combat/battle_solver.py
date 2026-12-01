@@ -44,7 +44,7 @@ from combat.damage_calculator import (
     SpellDamageResult,
     TargetStats,
 )
-from data.game_data_extractor import DamageEffect, SpellInfo
+from data.game_data_extractor import DamageEffect, SpellInfo, ELEMENT_BY_EFFECT
 from combat import threat
 
 
@@ -59,23 +59,6 @@ def _trade_module():
     from combat import cell_effects
 
     return cell_effects
-
-# Client action table, 1.74.9. Damage/steal ids carry their element by id; the
-# generic 95/100 ids are the element-less variants, treated as neutral.
-ELEMENT_BY_EFFECT: Dict[int, Tuple[str, str]] = {
-    91: ("steal", "WATER"),
-    92: ("steal", "EARTH"),
-    93: ("steal", "AIR"),
-    94: ("steal", "FIRE"),
-    95: ("steal", "NEUTRAL"),
-    96: ("damage", "WATER"),
-    97: ("damage", "EARTH"),
-    98: ("damage", "AIR"),
-    99: ("damage", "FIRE"),
-    100: ("damage", "NEUTRAL"),
-    108: ("heal", "HEAL"),
-    143: ("heal", "HEAL"),
-}
 HEAL_EFFECT_IDS = frozenset({81, 108, 143})
 # Protection effect ids, typed from the client's own effect table (2026-11-18,
 # `effects_fr.json` description sentences), never from spell names:

@@ -224,7 +224,7 @@ class EvidenceTests(unittest.TestCase):
             runtime = AgentRuntime(recorder=TrajectoryRecorder(root, "unit"))
             pilot = Autopilot(runtime, ["go"], log_path=root / "pilot.jsonl",
                               stop_file=root / "STOP", memory_path=root / "memory.json", preflight=False)
-            pilot.controller.state_dir = root
+            pilot.controller = Controller(state_dir=root)
             runtime.note_observation(snapshot(1))
             runtime.evidence.register("A", "nav.goto", {"cell": 2}, CTX)
             decision = Decision("recover", "stale_state", "refresh")

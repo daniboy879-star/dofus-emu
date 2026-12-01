@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="transparent" />
     <meta name="msapplication-tap-highlight" content="no">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self' https: data: wss: ws: gap: cdvfile: http: 'unsafe-eval' 'unsafe-inline';">
-    <link rel="stylesheet" href="build/styles-native.css?v=3.14.2_mapfix10">
+    <link rel="stylesheet" href="build/styles-native.css?v=c96d68a4c4">
     <style>
         html, body {
             width: 100% !important;
@@ -30,9 +30,13 @@
                 var s = val.split(/[;&]/)[0].trim();
                 return s || fallback;
             };
-            var v = clean(params.get('appVersion'), (window.appInfo && window.appInfo.version) || '3.14.2');
-            var b = clean(params.get('buildVersion'), window.buildVersion || '1.74.8');
-            var c = clean(params.get('versionCode'), (window.appInfo && window.appInfo.versionCode) || '3014002');
+            var hostVersion = window.__DF_HOST_VERSION || {};
+            var v = clean(params.get('appVersion'), hostVersion.appVersion
+                || (window.appInfo && window.appInfo.version) || null);
+            var b = clean(params.get('buildVersion'), hostVersion.buildVersion
+                || window.buildVersion || null);
+            var c = clean(params.get('versionCode'), hostVersion.versionCode
+                || (window.appInfo && window.appInfo.versionCode) || null);
             window.appInfo = { version: v, identifier: 'com.ankama.dofustouch', build: v, versionCode: c };
             window.buildVersion = b;
         })();
@@ -42,11 +46,11 @@
          copy for the Android path. Do not add a <script src> for it here again —
          loading it twice ran the whole agent twice (two FarmBot.init(), two
          connection bindings, one HUD). -->
-    <script type="text/javascript" src="js/cordova-standalone-shim.js"></script>
-    <script type="text/javascript" src="js/cdn-relay-shim.js?v=3.14.2_mapfix10"></script>
+    <script type="text/javascript" src="js/cordova-standalone-shim.js?v=8cc6e7305a"></script>
+    <script type="text/javascript" src="js/cdn-relay-shim.js?v=880a7cd31c"></script>
 </head>
 <body class="dofusBody">
-    <script type="text/javascript" src="build/script.js?v=3.14.2_mapfix10"></script>
+    <script type="text/javascript" src="build/script.js?v=993874754d"></script>
     <script type="text/javascript">
         (function() {
             function syncDimensions() {

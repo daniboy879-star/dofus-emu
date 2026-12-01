@@ -1048,7 +1048,8 @@ namespace DofusFarm.UI
 
                 {
 
-                    _lblVersionBadge.Text = "⚡ v3.14.2 (Default)";
+                    // Do not print a compiled-in version as if it were observed.
+                    _lblVersionBadge.Text = "⚡ version unresolved";
 
                     _lblVersionBadge.ForeColor = ColRedText;
 
@@ -2179,15 +2180,13 @@ namespace DofusFarm.UI
             {
                 if (!RuntimeSettings.Current.AutoAi || _aiPanel == null) return;
                 if (string.IsNullOrEmpty(instanceName)) return;
-                if (_aiPanel.IsRunningFor(instanceName)) return;
-                // A slot the operator switched off in the row stays off across a relaunch:
-                // "the AI keeps coming back after I turn it off" is a control that lies.
-                if (!_aiPanel.AiEnabledFor(instanceName))
+                bool armed = false;
+                foreach (string id in _aiPanel.AiStartSet(instanceName))
                 {
-                    Log("[AI] " + instanceName + ": AI is switched off for this instance; not starting");
-                    return;
+                    armed = true;
+                    ArmInstanceStart(id);
                 }
-                ArmInstanceStart(instanceName);
+                if (!armed) Log("[AI] no open instance to drive; launch an instance first");
             }
             catch (Exception ex) { Log("[AI] auto-start failed: " + ex.Message); }
         }

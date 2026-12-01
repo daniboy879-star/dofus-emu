@@ -205,23 +205,16 @@ namespace DofusFarm.Engine
         /// look like code, not like an HTML error page saved under a .js name.</summary>
         public static bool Validate(string dir, out string why) { return Validate(dir, true, out why); }
 
-        /// <summary>
-        /// `requirePage` is false for a staging tree: a manifest update carries only
-        /// the build/* files, so index.html is not there -- and demanding it made
-        /// every download end in "staged bundle rejected (index.html missing)", so
-        /// the updater could never adopt anything. The live tree is checked with the
-        /// page after the swap, which is where that requirement belongs.
-        /// </summary>
-        public static bool Validate(string dir, bool requirePage, out string why)
+        /// <summary>Thin guard shared by the live tree and by backup candidates.</summary>
+        private static bool IsUsableScript(string path, out string why)
         {
             why = null;
-            string script = Path.Combine(dir, @"build\script.js");
-            if (!File.Exists(script)) { why = "build/script.js missing"; return false; }
-            long len = new FileInfo(script).Length;
+            if (!File.Exists(path)) { why = "build/script.js missing"; return false; }
+            long len = new FileInfo(path).Length;
             if (len < MinScriptBytes) { why = "build/script.js is only " + len + " bytes"; return false; }
 
             string head;
-            using (var fs = new FileStream(script, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             using (var sr = new StreamReader(fs, Encoding.UTF8, true, 4096))
             {
                 char[] buf = new char[512];
@@ -229,12 +222,59 @@ namespace DofusFarm.Engine
                 head = new string(buf, 0, Math.Max(0, n));
             }
             if (head.TrimStart().StartsWith("<")) { why = "build/script.js starts with HTML"; return false; }
-
-            string css = Path.Combine(dir, @"build\styles-native.css");
-            if (File.Exists(css) && new FileInfo(css).Length < 200) { why = "styles-native.css is empty"; return false; }
-
-            if (requirePage && !File.Exists(Path.Combine(dir, "index.html"))) { why = "index.html missing"; return false; }
             return true;
+        }
+
+        /// <summary>
+        /// `requirePage` is false for a staging tree: a manifest update carries only
+        /// the build/* files, so an entry page is not there -- and demanding one made
+        /// every download end in "staged bundle rejected (index.html missing)", so
+        /// the updater could never adopt anything. The live tree is checked with the
+        /// page after the swap, which is where that requirement belongs.
+        /// </summary>
+        public static bool Validate(string dir, bool requirePage, out string why)
+        {
+            why = null;
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+            {
+                why = "bundle directory missing";
+                return false;
+            }
+
+            string script = Path.Combine(dir, @"build\script.js");
+            if (!IsUsableScript(script, out why)) return false;
+            if (!ValidateAssets(dir, out why)) return false;
+
+            // The desktop tree's entry page is standalone.html; there is no
+            // index.html in it. Requiring index.html sent every normal launch
+            // through the backup path, which is the "bundle is not usable
+            // (index.html missing)" warning operators kept seeing. Keep index.html
+            // as the legacy fallback for the older client tree.
+            if (requirePage && !HasEntryPage(dir))
+            {
+                why = "standalone.html or index.html missing";
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>Validate the non-script files the installed page loads.</summary>
+        private static bool ValidateAssets(string dir, out string why)
+        {
+            why = null;
+            string css = Path.Combine(dir, @"build\styles-native.css");
+            if (File.Exists(css) && new FileInfo(css).Length < 200)
+            {
+                why = "styles-native.css is empty";
+                return false;
+            }
+            return true;
+        }
+
+        private static bool HasEntryPage(string dir)
+        {
+            return File.Exists(Path.Combine(dir, "standalone.html"))
+                || File.Exists(Path.Combine(dir, "index.html"));
         }
 
         /// <summary>One retry, because a 403 from the CDN was transient here.</summary>
@@ -274,30 +314,221 @@ namespace DofusFarm.Engine
         /// <summary>Restore the last known-good bundle if the live one is unusable.</summary>
         public static bool SelfHeal(Action<string> log)
         {
-            string dir = BundleDir();
-            if (dir == null) return false;
+            return SelfHeal(BundleDir(), log);
+        }
+
+        /// <summary>
+        /// Path-specific form used by the launch preflight and by tests. The
+        /// updater and every client instance share one live bundle, so the whole
+        /// repair runs under the same gate as an update.
+        /// </summary>
+        internal static bool SelfHeal(string dir, Action<string> log)
+        {
+            lock (_gate) { return SelfHealLocked(dir, log); }
+        }
+
+        private static bool SelfHealLocked(string dir, Action<string> log)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+            {
+                log?.Invoke("[UPDATER] no usable client bundle directory. Reinstall (or rebuild) to restore the client bundle.");
+                return false;
+            }
 
             string why;
             if (Validate(dir, out why)) return true;
 
             log?.Invoke("[UPDATER] bundle is not usable (" + why + ") - trying the backup");
+            string failure;
+            if (RestoreScriptBackup(dir, log, out failure))
+                return true;
+
+            // Nothing usable could be restored: a rebuild is the only way back,
+            // and saying so is more useful than a black screen with no explanation.
+            log?.Invoke("[UPDATER] " + failure + ". Reinstall (or rebuild) to restore the client bundle.");
+            return false;
+        }
+
+        /// <summary>
+        /// Restore script.js.bak as one transaction.
+        ///
+        /// The backup is copied to a temporary candidate, the candidate is checked,
+        /// and only then is it swapped onto the live path. The old direct copy
+        /// could expose a half-written script to the WebView and could replace a
+        /// recoverable file with a truncated backup. If the final bundle check
+        /// fails, the original script is put back before this method reports
+        /// failure.
+        /// </summary>
+        private static bool RestoreScriptBackup(string dir, Action<string> log, out string failure)
+        {
+            failure = null;
             string script = Path.Combine(dir, @"build\script.js");
             string bak = script + ".bak";
-            if (File.Exists(bak) && new FileInfo(bak).Length >= MinScriptBytes)
+            if (!File.Exists(bak))
             {
-                try
-                {
-                    File.Copy(bak, script, true);
-                    log?.Invoke("[UPDATER] restored build/script.js from script.js.bak");
-                    return Validate(dir, out why);
-                }
-                catch (Exception ex) { log?.Invoke("[UPDATER] restore failed: " + ex.Message); }
+                failure = "no usable backup";
+                return false;
             }
 
-            // Nothing to restore from: a rebuild is the only way back, and saying
-            // so is more useful than a black screen with no explanation.
-            log?.Invoke("[UPDATER] no usable backup. Reinstall (or rebuild) to restore the client bundle.");
-            return false;
+            string why;
+            if (!ValidateAssets(dir, out why))
+            {
+                failure = "bundle assets are unusable (" + why + ")";
+                return false;
+            }
+            if (!HasEntryPage(dir))
+            {
+                failure = "bundle entry page is missing";
+                return false;
+            }
+
+            string token = Guid.NewGuid().ToString("N");
+            string candidate = script + ".restore-" + token + ".tmp";
+            string rollback = null;
+            bool hadLive = File.Exists(script);
+            bool committed = false;
+            bool keepRollback = false;
+            try
+            {
+                File.Copy(bak, candidate, false);
+                if (!IsUsableScript(candidate, out why))
+                {
+                    failure = "backup rejected (" + why + ")";
+                    return false;
+                }
+
+                // Keep the exact pre-restore bytes until the complete bundle has
+                // passed its final check. If preparing the rollback fails, the
+                // live file is still untouched.
+                if (hadLive)
+                {
+                    rollback = script + ".rollback-" + token + ".tmp";
+                    File.Copy(script, rollback, false);
+                }
+
+                ReplaceFileAtomically(candidate, script);
+                candidate = null;
+                committed = true;
+
+                if (!Validate(dir, out why))
+                {
+                    failure = "restored bundle failed validation (" + why + ")";
+                    if (hadLive)
+                    {
+                        try
+                        {
+                            ReplaceFileAtomically(rollback, script);
+                            rollback = null;
+                            failure += "; the original script was restored";
+                        }
+                        catch (Exception ex)
+                        {
+                            keepRollback = true;
+                            failure += "; the original script could not be restored (" + ex.Message
+                                + "); its rollback copy is kept at " + rollback + ")";
+                        }
+                    }
+                    else
+                    {
+                        try
+                        {
+                            File.Delete(script);
+                            failure += "; the missing original was restored";
+                        }
+                        catch (Exception ex)
+                        {
+                            failure += "; the missing original could not be restored (" + ex.Message + ")";
+                        }
+                    }
+                    return false;
+                }
+
+                log?.Invoke("[UPDATER] restored build/script.js from script.js.bak after validating the temporary copy");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                failure = "restore failed (" + ex.Message + ")";
+                if (committed)
+                {
+                    if (hadLive)
+                    {
+                        try
+                        {
+                            ReplaceFileAtomically(rollback, script);
+                            rollback = null;
+                            failure += "; the original script was restored";
+                        }
+                        catch (Exception rollbackEx)
+                        {
+                            keepRollback = true;
+                            failure += "; the original script could not be restored (" + rollbackEx.Message
+                                + "); its rollback copy is kept at " + rollback + ")";
+                        }
+                    }
+                    else
+                    {
+                        try
+                        {
+                            File.Delete(script);
+                            failure += "; the missing original was restored";
+                        }
+                        catch (Exception rollbackEx)
+                        {
+                            failure += "; the missing original could not be restored (" + rollbackEx.Message + ")";
+                        }
+                    }
+                }
+                return false;
+            }
+            finally
+            {
+                TryDeleteFile(candidate);
+                if (!keepRollback) TryDeleteFile(rollback);
+            }
+        }
+
+        /// <summary>Replace one file with another without exposing a partial file.</summary>
+        private static void ReplaceFileAtomically(string candidate, string target)
+        {
+            if (File.Exists(target)) File.Replace(candidate, target, null);
+            else File.Move(candidate, target);
+        }
+
+        /// <summary>Promote a pristine script backup without risking a partial backup.</summary>
+        private static bool InstallScriptBackup(string source, string target, out string failure)
+        {
+            failure = null;
+            string candidate = target + ".candidate-" + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.Copy(source, candidate, false);
+                string why;
+                if (!IsUsableScript(candidate, out why))
+                {
+                    failure = "backup rejected (" + why + ")";
+                    return false;
+                }
+                ReplaceFileAtomically(candidate, target);
+                candidate = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                failure = ex.Message;
+                return false;
+            }
+            finally
+            {
+                TryDeleteFile(candidate);
+            }
+        }
+
+        private static void TryDeleteFile(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            try { if (File.Exists(path)) File.Delete(path); }
+            catch (Exception ex) { Debug.WriteLine("[WARN] ClientBundle: " + ex.Message); }
         }
 
         /// <summary>
@@ -526,20 +757,23 @@ namespace DofusFarm.Engine
                 else
                     File.WriteAllText(FlagPath("boot-suspect.txt"), BootState.AddBad(suspect, pending));
                 string dir = BundleDir();
-                string live = dir == null ? null : Path.Combine(dir, @"build\script.js");
-                string vendor = dir == null ? null : Path.Combine(dir, @"build\script.js.bak");
                 bool reverted = false;
-                if (live != null && File.Exists(live) && File.Exists(vendor))
+                string restoreFailure = "no vendor copy on disk";
+                if (dir != null && File.Exists(Path.Combine(dir, @"build\script.js.bak")))
                 {
-                    try { File.Copy(vendor, live, true); reverted = true; }
-                    catch (Exception ex) { log?.Invoke("[UPDATER] revert failed: " + ex.Message); }
+                    // Use the same validated, atomic restore path as SelfHeal. A
+                    // failed boot must not be able to leave a half-written vendor
+                    // script at the URL the next reload will request.
+                    reverted = RestoreScriptBackup(dir, log, out restoreFailure);
                 }
                 try { File.Delete(FlagPath("boot-pending.json")); } catch (Exception ex) { Debug.WriteLine("[WARN] ClientBundle: " + ex.Message); }
                 string why = string.IsNullOrEmpty(reason) ? "no reason given"
                     : reason.Substring(0, Math.Min(reason.Length, 90));
+                string revertNote = reverted
+                    ? "reverted to Ankama's bytes"
+                    : "NOT reverted (" + restoreFailure + ")";
                 log?.Invoke(string.Format("[UPDATER] build {0} reported no boot ({1}): {2}{3}",
-                    pending, why,
-                    reverted ? "reverted to Ankama's bytes" : "NOT reverted, no vendor copy on disk",
+                    pending, why, revertNote,
                     blacklist ? ", and it joins the never-patch list"
                               : "; it is being watched -- a second failure stops patching this build"));
             }
@@ -550,6 +784,62 @@ namespace DofusFarm.Engine
         }
 
         private static readonly object _gate = new object();
+
+        public static event Action<string> OnBundleUpdated;
+
+        /// <summary>
+        /// Fast check comparing local client_version.json against Ankama CDN manifest.json.
+        /// Takes ~100 ms; downloads only ~150 bytes (manifest.json).
+        /// </summary>
+        public static bool CheckForCdnUpdate(int proxyPort, out string currentVersion, out string latestVersion, Action<string> log = null)
+        {
+            currentVersion = "";
+            latestVersion = "";
+            try
+            {
+                string dir = BundleDir();
+                if (dir == null) return false;
+
+                string stampPath = Path.Combine(dir, "client_version.json");
+                if (File.Exists(stampPath))
+                {
+                    foreach (Match m in Regex.Matches(File.ReadAllText(stampPath),
+                                 "\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\""))
+                    {
+                        if (m.Groups[1].Value == "build/script.js")
+                            currentVersion = m.Groups[2].Value;
+                    }
+                }
+
+                using (var wc = new TimedWebClient { TimeoutMs = 7000 })
+                {
+                    if (proxyPort > 0) wc.Proxy = new WebProxy("http://127.0.0.1:" + proxyPort);
+                    wc.Agent = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36";
+                    wc.Encoding = Encoding.UTF8;
+
+                    string server = "https://" + NetworkSettings.For().LoginHost;
+                    string manifest = DownloadString(wc, server + "/manifest.json");
+                    foreach (Match m in Regex.Matches(manifest,
+                                 "\"filename\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"version\"\\s*:\\s*\"([^\"]+)\""))
+                    {
+                        if (m.Groups[1].Value == "build/script.js")
+                            latestVersion = m.Groups[2].Value;
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(latestVersion) && !string.Equals(currentVersion, latestVersion, StringComparison.Ordinal))
+                {
+                    log?.Invoke(string.Format("[UPDATER] CDN update detected: script.js {0} -> {1}", currentVersion, latestVersion));
+                    return true;
+                }
+                return false;
+            }
+            catch (Exception ex)
+            {
+                log?.Invoke("[UPDATER] CDN check notice: " + ex.Message);
+                return false;
+            }
+        }
 
         public static int EnsureUpToDate(int proxyPort, Action<string> log)
         {
@@ -565,15 +855,19 @@ namespace DofusFarm.Engine
 
                 // Neither of these is an update: one repairs a broken bundle, the
                 // other keeps the page pointing at whatever is on disk. Both have to
-                // run even when auto-update is switched off.
-                SelfHeal(log);
+                // run even when auto-update is switched off. A failed repair does
+                // not stop the CDN transaction: a newly downloaded, validated bundle
+                // may be the only way back, but the failure is no longer silent.
+                if (!SelfHeal(log))
+                    log?.Invoke("[UPDATER] the local bundle could not be restored; a validated CDN update may repair it");
                 RewriteCacheBusters(dir, log);
 
-                if (File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "no-client-update.flag")))
-                {
-                    log?.Invoke("[UPDATER] disabled by no-client-update.flag; keeping the local bundle");
-                    return 0;
-                }
+                // Read the flag, but do not return here: a stale bundle is exactly
+                // what made every startup fail with INCOMPATIBLE_BUILD_VERSION,
+                // and the old early return meant the updater could not even see
+                // that the CDN had moved. The manifest comparison below decides.
+                bool updatesDisabled = File.Exists(
+                    Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "no-client-update.flag"));
 
                 string stampPath = Path.Combine(dir, "client_version.json");
                 var known = new Dictionary<string, string>();
@@ -617,6 +911,15 @@ namespace DofusFarm.Engine
                     }
                     if (todo.Count == 0) return 0;
 
+                    if (updatesDisabled)
+                    {
+                        log?.Invoke("[UPDATER] disabled by no-client-update.flag, but the local bundle is STALE: "
+                            + todo.Count + " file(s) differ from the CDN manifest ("
+                            + string.Join(", ", todo) + "). Login can be rejected with "
+                            + "INCOMPATIBLE_BUILD_VERSION until this is updated.");
+                        return 0;
+                    }
+
                     string staging = Path.Combine(dir, "staging-" + DateTime.UtcNow.Ticks);
                     Directory.CreateDirectory(staging);
                     var staged = new List<string>();
@@ -654,9 +957,12 @@ namespace DofusFarm.Engine
                         bool patching = false;
                         if (File.Exists(stagedScript))
                         {
-                            // The unpatched copy is what a future build must patch from -- and the
-                            // bytes a failed boot is reverted to.
-                            try { File.Copy(stagedScript, Path.Combine(dir, @"build\script.js.bak"), true); } catch (Exception ex) { Debug.WriteLine("[WARN] ClientBundle: " + ex.Message); }
+                            // Keep the pristine copy beside the staged script; it only
+                            // becomes the live backup after the staged tree validates.
+                            // Writing it into build/ first meant a rejected download
+                            // had already overwritten the last good backup.
+                            string stagedBackup = Path.Combine(staging, @"build\script.js.bak");
+                            try { File.Copy(stagedScript, stagedBackup, true); } catch (Exception ex) { Debug.WriteLine("[WARN] ClientBundle: " + ex.Message); }
 
                             string js = File.ReadAllText(stagedScript, Encoding.UTF8);
                             List<string> matched, skipped;
@@ -724,7 +1030,21 @@ namespace DofusFarm.Engine
                             return 0;
                         }
 
+                        // Promote the pristine staged copy only after the staged tree
+                        // validated. A rejected update must leave the previous backup
+                        // untouched, and the promotion itself must not leave a partial
+                        // backup if the process stops between the copy and the swap.
+                        string stagedBackupPath = Path.Combine(staging, @"build\script.js.bak");
+                        if (File.Exists(stagedBackupPath))
+                        {
+                            string backupFailure;
+                            string liveBackupPath = Path.Combine(dir, @"build\script.js.bak");
+                            if (!InstallScriptBackup(stagedBackupPath, liveBackupPath, out backupFailure))
+                                log?.Invoke("[UPDATER] could not keep the pristine backup: " + backupFailure);
+                        }
+
                         int adopted = 0;
+                        var adoptedRels = new List<string>();
                         foreach (string rel in staged)
                         {
                             string src = Path.Combine(staging, rel.Replace('/', Path.DirectorySeparatorChar));
@@ -744,6 +1064,7 @@ namespace DofusFarm.Engine
                                 File.Copy(src, dst, true);
                                 try { if (File.Exists(prev)) File.Delete(prev); } catch (Exception ex) { Debug.WriteLine("[WARN] ClientBundle: " + ex.Message); }
                                 adopted++;
+                                adoptedRels.Add(rel);
                             }
                             catch (Exception ex)
                             {
@@ -756,12 +1077,16 @@ namespace DofusFarm.Engine
 
                         if (adopted > 0)
                         {
+                            // Mark only what was actually installed. The old code wrote
+                            // the full remote manifest even when one file had failed,
+                            // so a partial update looked current and was never retried.
+                            foreach (string rel in adoptedRels) known[rel] = files[rel];
                             var stamp = new StringBuilder("{\n");
                             int i = 0;
-                            foreach (var pair in files)
+                            foreach (var pair in known)
                             {
                                 stamp.AppendFormat("  \"{0}\": \"{1}\"{2}\n", pair.Key, pair.Value,
-                                    ++i < files.Count ? "," : "");
+                                    ++i < known.Count ? "," : "");
                             }
                             stamp.Append("}\n");
                             File.WriteAllText(stampPath, stamp.ToString());
@@ -781,10 +1106,19 @@ namespace DofusFarm.Engine
                             // build -- an update that installs and stays invisible.
                             RewriteCacheBusters(dir, log);
 
+                            // Synchronize buildVersion to DynamicVersionResolver and app_version.json
+                            string newServedBuild = ServedBuildVersion();
+                            if (!string.IsNullOrEmpty(newServedBuild))
+                            {
+                                DynamicVersionResolver.UpdateBuildVersion(newServedBuild, log);
+                            }
+
                             // A patched bundle is a hypothesis. Until a client says it booted,
                             // this is the bundle being judged -- and if the answer never comes,
                             // the note stays and says which build nobody got a verdict on.
                             if (patching) ArmBootCanary(BundleStamp(), log);
+
+                            try { OnBundleUpdated?.Invoke(newServedBuild ?? ""); } catch (Exception ex) { Debug.WriteLine("[WARN] OnBundleUpdated: " + ex.Message); }
                         }
                         return adopted;
                     }

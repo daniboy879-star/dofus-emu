@@ -522,9 +522,7 @@ class NNPlanner(QuestPlanner):
                 for alt in ranked[1:]:
                     alt_tool = alt["tool"]
                     alt_p = recalibrated.get(alt_tool, 0.0)
-                    # Continuous skip weight instead of hard `if alt_p < inert_thresh: continue`.
-                    alt_weight = 1.0 - float(sigmoid(np.asarray((inert_thresh - alt_p) * 20.0))[()])
-                    if alt_weight <= 0.05:
+                    if alt_p < inert_thresh:
                         continue
                     cost_alt = self.tool_cost(alt_tool)
                     ratio_alt = alt_p / cost_alt
@@ -584,21 +582,20 @@ class NNPlanner(QuestPlanner):
         # Shape guards: these are safety/plumbing, not decision logic.
         if (direction.shape != h.shape
                 or weight.shape != (len(self.tools), h.shape[0])
-                or not 0 <= feature < state.shape[0]):
+                or not 0 <= feature < state.shape[0]
+                or float(state[feature]) < threshold):
             return logits
-        # Continuous SAE gate: alpha_sae(z_t) = sigma(w_sae · z_t) in (0, 1).
-        # The old threshold becomes a smooth steepness: sigma((z[feature] -
-        # threshold) * k) is near 0 below threshold, near 1 above it.
-        alpha_sae = float(sigmoid(np.asarray((state[feature] - threshold) * float(block.get("gate_steepness", 10.0))))[()])
-        # Learned gate override: if w_sae is present in the artifact, blend it in.
-        if block.get("w_sae") is not None:
-            w_sae = np.asarray(block.get("w_sae"), dtype=np.float32)
-            learned = float(sigmoid(np.asarray(w_sae @ state))[()])
-            alpha_sae = 0.5 * alpha_sae + 0.5 * learned
         alpha = float(block.get("alpha") or 0.0)
         scale = float(block.get("logit_scale") or 1.0)
         projection = max(0.0, float(h @ direction))
         effect = (weight @ direction) * scale
+        alpha_sae = 1.0
+        if block.get("continuous_gate") or block.get("w_sae") is not None:
+            alpha_sae = float(sigmoid(np.asarray((state[feature] - threshold) * float(block.get("gate_steepness", 10.0))))[()])
+            if block.get("w_sae") is not None:
+                w_sae = np.asarray(block.get("w_sae"), dtype=np.float32)
+                learned = float(sigmoid(np.asarray(w_sae @ state))[()])
+                alpha_sae = 0.5 * alpha_sae + 0.5 * learned
         return logits - (alpha * alpha_sae * projection) * effect
 
     def _apply_transition_probe(self, logits: Any, hidden: Any) -> Any:

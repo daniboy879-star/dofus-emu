@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="transparent" />
     <meta name="msapplication-tap-highlight" content="no">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self' https: data: wss: ws: gap: cdvfile: http: 'unsafe-eval' 'unsafe-inline';">
-    <link rel="stylesheet" href="build/styles-native.css?v=7f2ca26913">
+    <link rel="stylesheet" href="build/styles-native.css?v=c96d68a4c4">
     <style>
         html, body {
             width: 100% !important;
@@ -30,9 +30,10 @@
                 var s = val.split(/[;&]/)[0].trim();
                 return s || fallback;
             };
-            var v = clean(params.get('appVersion'), (window.appInfo && window.appInfo.version) || null);
-            var b = clean(params.get('buildVersion'), window.buildVersion || '1.74.9');
-            var c = clean(params.get('versionCode'), (window.appInfo && window.appInfo.versionCode) || '3014002');
+            var hostVersion = window.__DF_HOST_VERSION || {};
+            var v = clean(params.get('appVersion'), hostVersion.appVersion || null);
+            var b = clean(params.get('buildVersion'), hostVersion.buildVersion || null);
+            var c = clean(params.get('versionCode'), hostVersion.versionCode || null);
             // `server` is what the game resolves its socket against. Without it
             // the client falls back to the page origin (https://dofus.local),
             // which is a WebView2 virtual host that exists only for HTTP: the
@@ -48,17 +49,17 @@
          copy for the Android path. Do not add a <script src> for it here again —
          loading it twice ran the whole agent twice (two FarmBot.init(), two
          connection bindings, one HUD). -->
-    <script type="text/javascript" src="js/cordova-standalone-shim.js?v=95676f6299"></script>
-    <script type="text/javascript" src="js/cdn-relay-shim.js?v=880a7cd31c"></script>
+    <script type="text/javascript" src="js/cordova-standalone-shim.js?v=8cc6e7305a"></script>
+    <script type="text/javascript" src="js/cdn-relay-shim.js?v=15987b8d29"></script>
     <script type="text/javascript" src="js/wizassets-shim.js?v=65faafc48f"></script>
     <script type="text/javascript" src="js/debug-overlay.js?v=fe541ef5f5"></script>
     <!-- App-compat layer for Ankama's builds: binds by name at the facade and the XHR seam, and
          runs pristine when it cannot resolve. Must precede build/script.js so the window.dofus
          trap is installed before the bundle creates it. See js/compat-shim.js. -->
-    <script type="text/javascript" src="js/compat-shim.js?v=8eb4ae864c"></script>
+    <script type="text/javascript" src="js/compat-shim.js?v=3252385525"></script>
 </head>
 <body class="dofusBody">
-    <script type="text/javascript" src="build/script.js?v=a6ac87332b"></script>
+    <script type="text/javascript" src="build/script.js?v=993874754d"></script>
     <script type="text/javascript">
         (function() {
             // The game creates the map widgets (mapBorder1/2, screenLeftover, sidebarBackground)

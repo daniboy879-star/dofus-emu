@@ -217,13 +217,49 @@
       jsonLog++;
       diag("jsonrewrite #" + jsonLog + " " + url.slice(0, 130));
     }
-    return relayPrefix + url.slice(i + 3);
+    return tagRelayJson(relayPrefix + url.slice(i + 3));
   }
 
   function unwrapRelayUrl(url) {
     if (typeof url !== "string" || url.length === 0) return null;
     if (url.lastIndexOf(relayPrefix, 0) !== 0) return null;
-    return "https://" + url.slice(relayPrefix.length);
+    return stripGen("https://" + url.slice(relayPrefix.length));
+  }
+
+  // JSON is the one asset class the browser must not pin. On 2026-11-21 the
+  // relay answered a map request with a 200 and a zero-byte body, and Chromium
+  // cached it under `immutable` for a week: the loader could not parse it,
+  // deleted its copy, asked again, and got the same empty 200 back from cache
+  // without any request reaching the relay. The generation tag gives the
+  // browser a URL no poisoned entry can match, and the relay strips `bv`
+  // before building its upstream and disk-cache keys, so nothing is
+  // re-downloaded.
+  //
+  // The tag is unique per document: a poisoned entry is keyed by URL, so a
+  // stable tag would re-serve the same empty 200 on any profile that cached
+  // one. JSON is now `no-store`, so the extra tag costs one relay lookup per
+  // document -- answered from the relay's disk cache in ~0 ms.
+  var CACHE_GEN = "bv=" + String(window.__DOFUS_BOOT_STAMP || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 8)
+    + "-" + String(Date.now() % 100000000).toString(36)
+    + "-" + Math.random().toString(36).slice(2, 6);
+
+  function stripGen(u) {
+    var q = u.indexOf("?");
+    if (q === -1) return u;
+    var kept = [];
+    var parts = u.slice(q + 1).split("&");
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i] || parts[i] === "bv" || parts[i].indexOf("bv=") === 0) continue;
+      kept.push(parts[i]);
+    }
+    return kept.length ? u.slice(0, q) + "?" + kept.join("&") : u.slice(0, q);
+  }
+
+  function tagRelayJson(url) {
+    if (typeof url !== "string" || url.lastIndexOf(relayPrefix, 0) !== 0) return url;
+    if (!/\.json(?:[?#]|$)/i.test(url)) return url;
+    if (/[?&]bv=/.test(url)) return url;
+    return url + (url.indexOf("?") === -1 ? "?" : "&") + CACHE_GEN;
   }
 
   function rewriteConfig(c) {
@@ -267,6 +303,7 @@
             // fall back to the native/intercept path.
             this.__dtRelayOrig = unwrapped;
             this.__dtRelayMethod = method;
+            arguments[1] = tagRelayJson(String(url));
           } else {
             var rw = rewrite(url);
             if (rw !== url) {
@@ -278,6 +315,22 @@
         }
         this.__dtRelayBypass = false;
         this.__dtMapID = extractMapID(url);
+        if (active && this.__dtMapID) {
+          // Diagnostic: report the URL the game actually asked for, because a
+          // poisoned browser-cache entry can answer it with an empty 200 while
+          // the relay log stays silent -- exactly the 2026-11-21 failure.
+          var m = this;
+          if (!m.__dtMapObs) {
+            m.__dtMapObs = true;
+            m.addEventListener("loadend", function () {
+              try {
+                diag("mapXHR id=" + m.__dtMapID + " status=" + m.status
+                  + " len=" + (m.responseText || "").length
+                  + " url=" + String(m.responseURL || "").slice(-110));
+              } catch (e) { }
+            });
+          }
+        }
       } catch (e) { }
       return xhrOpen.apply(this, arguments);
     };
@@ -382,6 +435,7 @@
             var unwrapped = unwrapRelayUrl(input);
             if (unwrapped) {
               nativeFallback = unwrapped;
+              input = tagRelayJson(input);
             } else {
               input = rewrite(input);
             }
@@ -389,6 +443,8 @@
             var unwrappedReq = unwrapRelayUrl(input.url);
             if (unwrappedReq) {
               nativeFallback = unwrappedReq;
+              var taggedReq = tagRelayJson(input.url);
+              if (taggedReq !== input.url) input = new Request(taggedReq, input);
             } else {
               var rw = rewrite(input.url);
               if (rw !== input.url) input = new Request(rw, input);

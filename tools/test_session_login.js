@@ -310,5 +310,55 @@ if (built) {
         !e14 && r14.ok === false && sent.length === 0 && /character id/.test(r14.error),
         e14 || [r14, sent]);
 
+// Connectivity is the session flag, not the long-lived connection manager.
+// The manager kept reporting connected:true on a banned, logged-out client, and
+// a stale map id then implied a world the character was not in. The snapshot
+// block is extracted verbatim so the truth table is checked against real code.
+const pdMarker = 'const pd = (window.gui && window.gui.playerData) || null;';
+const firstMarker = 'const first = function (fns) {';
+const connEndMarker = 'snap.in_world = snap.connected && mapId != null && Number(mapId) > 0;';
+const pdStart = src.indexOf(pdMarker);
+const firstStart = src.indexOf(firstMarker);
+const connEnd = src.indexOf(connEndMarker);
+check('the connectivity block was found',
+    pdStart > 0 && firstStart > 0 && firstStart < pdStart && connEnd > pdStart);
+let evalConn = null;
+if (pdStart > 0 && firstStart > 0 && firstStart < pdStart && connEnd > pdStart) {
+    const firstSrc = src.slice(firstStart, pdStart);
+    const connCode = src.slice(pdStart, connEnd + connEndMarker.length);
+    try {
+        evalConn = new Function('window',
+            'const snap = {};\n' + firstSrc + connCode + '\nreturn snap;');
+    } catch (e) { evalConn = null; }
+}
+check('the connectivity block compiles', !!evalConn);
+if (evalConn) {
+    const win = function (connected, mapId) {
+        const gui = {};
+        if (connected !== undefined) gui.isConnected = connected;
+        if (mapId !== undefined) gui.playerData = {position: {mapId: mapId}};
+        return {gui: gui};
+    };
+    const cases = [
+        [win(false, 42), false, false, 'a dropped session with a stale map id'],
+        [win(undefined, 42), false, false, 'a page that exposes no session flag'],
+        [win(true, 0), true, false, 'character selection (map 0)'],
+        [win(true, 42), true, true, 'a live character in the world'],
+        [win('true', 42), false, false, 'a truthy string is not a live session']
+    ];
+    cases.forEach(function (c) {
+        let got = null, err = null;
+        try { got = evalConn(c[0]); } catch (e) { err = e; }
+        check('connectivity: ' + c[3],
+            !err && got.connected === c[1] && got.in_world === c[2],
+            err || got);
+    });
+}
+const connBlock = src.slice(pdStart, connEnd + connEndMarker.length);
+check('the snapshot connectivity no longer reads the stale connection manager',
+    !/cm\.(?:isConnected|connected)|connectionManager\.(?:isConnected|connected)/.test(connBlock));
+check('a stale map id can no longer imply a connection',
+    src.indexOf('if (!snap.connected && snap.in_world)') === -1);
+
 console.log(fail ? 'FAILURES: ' + fail : 'session.login suite: all checks passed');
 process.exit(fail ? 1 : 0);

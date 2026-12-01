@@ -32,9 +32,23 @@ namespace DofusFarm.Engine
     {
         private const string PackageId = "com.ankama.dofustouch";
         private static readonly string StoreUrl = Environment.GetEnvironmentVariable("DOFUS_STORE_URL") ?? ("https://play." + "google.com/store/apps/details?id=com.ankama.dofustouch&hl=en");
-        public const string DefaultAppVersion = "3.14.2";
-        public const string DefaultVersionCode = "3014002";
-        public const string DefaultBuildVersion = "1.74.9";
+        // Last-resort bootstrap values, never the authority. Each is read from the
+        // environment first (DOFUS_APP_VERSION / DOFUS_VERSION_CODE /
+        // DOFUS_BUILD_VERSION) so a new Ankama release does not require recompiling
+        // the host. BuildVersion in particular is taken from the bytes actually
+        // served whenever they can be read: a compiled-in number is what produced
+        // repeated INCOMPATIBLE_BUILD_VERSION rejections after every update.
+        public static readonly string DefaultAppVersion =
+            FirstNonEmpty(Environment.GetEnvironmentVariable("DOFUS_APP_VERSION"), "3.14.3");
+        public static readonly string DefaultVersionCode =
+            FirstNonEmpty(Environment.GetEnvironmentVariable("DOFUS_VERSION_CODE"), "3014003");
+        public static readonly string DefaultBuildVersion =
+            FirstNonEmpty(Environment.GetEnvironmentVariable("DOFUS_BUILD_VERSION"), "1.74.13");
+
+        private static string FirstNonEmpty(string first, string second)
+        {
+            return string.IsNullOrWhiteSpace(first) ? second : first.Trim();
+        }
 
         private static readonly object _lock = new object();
         private static DofusVersionInfo _cachedResolved = null;
@@ -137,6 +151,36 @@ namespace DofusFarm.Engine
             catch (Exception ex) { Debug.WriteLine("[WARN] DynamicVersionResolver.SaveCache: " + ex.Message); }
         }
 
+        public static void UpdateBuildVersion(string newBuildVersion, Action<string> logCallback = null)
+        {
+            if (string.IsNullOrEmpty(newBuildVersion)) return;
+            lock (_lock)
+            {
+                string configFile = GetConfigFilePath();
+                DofusVersionInfo info = LoadCached(configFile) ?? new DofusVersionInfo
+                {
+                    AppVersion = DefaultAppVersion,
+                    VersionCode = DefaultVersionCode,
+                    BuildVersion = newBuildVersion,
+                    LastCheckedUtc = DateTime.UtcNow,
+                    Source = "ClientBundleSync"
+                };
+                info.BuildVersion = newBuildVersion;
+                info.LastCheckedUtc = DateTime.UtcNow;
+                info.Source = "CdnAutoUpdate";
+                SaveCache(info, configFile);
+
+                string localPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app_version.json");
+                if (!string.Equals(configFile, localPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    SaveCache(info, localPath);
+                }
+
+                _cachedResolved = info;
+                logCallback?.Invoke(string.Format("[VersionResolver] Synchronized active buildVersion to {0}", newBuildVersion));
+            }
+        }
+
         public static string QueryGooglePlayStore(int timeoutMs = 3500)
         {
             try
@@ -221,9 +265,15 @@ namespace DofusFarm.Engine
                 if (!string.IsNullOrEmpty(storeVersion))
                 {
                     string code = CalculateVersionCode(storeVersion);
-                    string build = cached != null && !string.IsNullOrEmpty(cached.BuildVersion)
-                        ? cached.BuildVersion
-                        : DefaultBuildVersion;
+                    // Prefer the served bundle's own build number over the cached one:
+                    // Google Play publishes an app version, not a bundle build, and a
+                    // carried-over build is exactly how the host and page drift apart.
+                    string served = ClientBundle.ServedBuildVersion();
+                    string build = !string.IsNullOrEmpty(served)
+                        ? served
+                        : (cached != null && !string.IsNullOrEmpty(cached.BuildVersion)
+                            ? cached.BuildVersion
+                            : DefaultBuildVersion);
 
                     var resolved = new DofusVersionInfo
                     {
@@ -248,21 +298,67 @@ namespace DofusFarm.Engine
                     return cached;
                 }
 
-                // Tier 4: Built-in default
+                // Tier 4: offline bootstrap. This is the only place the compiled
+                // fallback is allowed to answer, and callers reach it only when both
+                // the store and the cache are unavailable.
                 var fallback = new DofusVersionInfo
                 {
                     AppVersion = DefaultAppVersion,
                     VersionCode = DefaultVersionCode,
-                    BuildVersion = DefaultBuildVersion,
+                    BuildVersion = ClientBundle.ServedBuildVersion() ?? DefaultBuildVersion,
                     LastCheckedUtc = DateTime.UtcNow,
                     Source = "BuiltInFallback"
                 };
 
                 SaveCache(fallback, configFile);
-                logCallback?.Invoke(string.Format("[VersionResolver] Falling back to default baseline: {0}", fallback));
+                logCallback?.Invoke(string.Format("[VersionResolver] Falling back to bootstrap identity: {0}", fallback));
                 _cachedResolved = fallback;
                 return fallback;
             }
+        }
+
+        /// <summary>
+        /// The identity actually put on the page URL and in the injected appInfo.
+        ///
+        /// BuildVersion is taken from the bytes being served, because the login
+        /// server checks the value the page reports and script.js assigns
+        /// `window.buildVersion` unconditionally. AppVersion/VersionCode stay with
+        /// the resolver (cache, then store), so a new Ankama app release is picked
+        /// up without recompiling the host.
+        /// </summary>
+        public static DofusVersionInfo ResolveAuthIdentity(string customDir = null, Action<string> logCallback = null)
+        {
+            DofusVersionInfo info = null;
+            try { info = ResolveVersion(customDir, false, logCallback); }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[WARN] DynamicVersionResolver.ResolveAuthIdentity: " + ex.Message);
+            }
+            if (info == null) info = new DofusVersionInfo { Source = "Unresolved" };
+
+            string served = ClientBundle.ServedBuildVersion();
+            if (!string.IsNullOrEmpty(served))
+            {
+                if (!string.IsNullOrEmpty(info.BuildVersion) &&
+                    !string.Equals(info.BuildVersion, served, StringComparison.Ordinal))
+                {
+                    logCallback?.Invoke(string.Format(
+                        "[VersionResolver] served bundle build {0} overrides cached {1}",
+                        served, info.BuildVersion));
+                }
+                info.BuildVersion = served;
+            }
+
+            if (string.IsNullOrEmpty(info.AppVersion)) info.AppVersion = DefaultAppVersion;
+            if (string.IsNullOrEmpty(info.VersionCode))
+                info.VersionCode = CalculateVersionCode(info.AppVersion);
+            if (string.IsNullOrEmpty(info.BuildVersion))
+            {
+                info.BuildVersion = DefaultBuildVersion;
+                logCallback?.Invoke("[VersionResolver] WARNING: served bundle build is unreadable; "
+                    + "cannot prove the build sent to login is current");
+            }
+            return info;
         }
 
         public static Task<DofusVersionInfo> ResolveVersionAsync(string customDir = null, bool forceRefresh = false, Action<string> logCallback = null)

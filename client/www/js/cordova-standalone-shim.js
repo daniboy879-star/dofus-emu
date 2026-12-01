@@ -318,6 +318,47 @@
     }
     window.__authDiag = authDiag;
 
+    // The screen is not the only place a refusal is stated: the auth service
+    // answers {"reason":"BAN"} with a 401 long before any popup exists. Record the
+    // reason (never the body or credentials) so state.snapshot can report what the
+    // server actually said instead of guessing from the DOM.
+    function noteAuthFailure(status, url, bodyText) {
+        try {
+            var reason = null;
+            var m = /"reason"\s*:\s*"([^"]+)"/i.exec(String(bodyText || ''));
+            if (m) reason = m[1];
+            else if (/INCOMPATIBLE_BUILD_VERSION/i.test(String(bodyText || ''))) reason = 'INCOMPATIBLE_BUILD_VERSION';
+            if (!reason) return;
+            var host = '';
+            try { host = new URL(String(url || '')).host; } catch (eHost) {}
+            window.__dfLastAuth = {
+                status: Number(status) || 0,
+                reason: String(reason).slice(0, 80),
+                host: host,
+                at: Date.now()
+            };
+            // The host reloads the page on LOGIN_ERROR, which would erase this
+            // in-memory verdict. Hand it to the persistent latch so the next
+            // snapshot still knows the guest was refused for good.
+            if (/^(BAN|ACCESSDENIED|ACCESS_DENIED)$/i.test(String(reason))) {
+                try {
+                    if (typeof window.__dfNoteLoginBan === 'function') {
+                        window.__dfNoteLoginBan({
+                            banned: true,
+                            reason: String(reason).slice(0, 40),
+                            status: Number(status) || 0,
+                            host: host,
+                            via: 'auth_response'
+                        });
+                    }
+                } catch (eBanLatch) { }
+            }
+            authDiag('auth failure recorded: status=' + status + ' reason=' + reason
+                + ' host=' + host);
+        } catch (e) { }
+    }
+    window.__dfNoteAuthFailure = noteAuthFailure;
+
     setTimeout(function () {
         authDiag('install: fetch=' + typeof window.fetch + ' webAuth=' + typeof window.__webAuth + ' ionic=' + typeof window.IonicDeeplink);
 
@@ -346,6 +387,7 @@
                             try {
                                 res.clone().text().then(function (t) {
                                     authDiag('fetch BODY ' + res.status + ': ' + String(t).slice(0, 300));
+                                    if (res.status >= 400) noteAuthFailure(res.status, url, t);
                                 }, function () {});
                             } catch (e) {}
                             try {
@@ -434,6 +476,23 @@
                                         else if (name === 'openSimplePopup') { msg = a; title = b; }
                                         else { msg = a; }
                                         authDiag('popup ' + name + ' title=' + String(title || '').slice(0, 120) + ' message=' + String(msg || '').slice(0, 300));
+                                        // The popup is a ban even when the HTTP
+                                        // response was not observable (a native
+                                        // dialog, or a fetch issued before the tap
+                                        // installed). Persist the same verdict.
+                                        var popupText = String(title || '') + ' ' + String(msg || '');
+                                        if (/(?:permanently banned|permanently suspended|account (?:has been|is) banned|access (?:has been )?revoked|accessdenied|ui\.popup\.accessdenied)/i.test(popupText)) {
+                                            try {
+                                                if (typeof window.__dfNoteLoginBan === 'function') {
+                                                    window.__dfNoteLoginBan({
+                                                        banned: true,
+                                                        reason: 'ACCESSDENIED',
+                                                        text: popupText.replace(/\s+/g, ' ').trim().slice(0, 160),
+                                                        via: 'popup'
+                                                    });
+                                                }
+                                            } catch (ePopupBan) { }
+                                        }
                                     }
                                 } catch (e) {}
                                 return orig.apply(this, arguments);

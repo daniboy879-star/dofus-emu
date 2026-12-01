@@ -33,6 +33,11 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 # Read through the module: `check()` rebinds `_CHECKS`, so a from-import would freeze it at 0.
 from agent.regression_suites import common as _common  # noqa: E402
 from agent.regression_suites.common import (  # noqa: E402
@@ -79,8 +84,9 @@ _RETIRED_SUITES = {
 # that ARCH_REASSESSMENT N.13 already calls ungroundable) and both `ui.*` taps can only be
 # chosen by the rule. Recorded as KNOWN_GAPS G123; the check exists so the set cannot grow
 # without somebody deciding to grow it.
-POLICY_UNEMITTABLE = ["hdv.buy", "hdv.prices", "inv.equip", "shop.buy",
-                      "tap.interactive", "ui.icons", "ui.tap"]
+POLICY_UNEMITTABLE = sorted(["hdv.buy", "hdv.prices", "inv.equip", "shop.buy",
+                             "tap.interactive", "ui.icons", "ui.tap",
+                             "ui.close_window", "ui.accept_window", "ui.press_escape"])
 
 # Suites the gate hands to another toolchain (node, go, the C# compiler) record
 # themselves in the shared list `agent.regression_suites.common` appends to, because a
@@ -250,8 +256,8 @@ def test_tool_vocabulary() -> None:
 
     reg_ids = features.tool_registry()
 
-    check("schema declares 28 tools", len(tool_names) == 28, len(tool_names))
-    check("capabilities.json lists 28 tools", len(caps_ids) == 28, len(caps_ids))
+    check("schema declares 31 tools", len(tool_names) == 31, len(tool_names))
+    check("capabilities.json lists 31 tools", len(caps_ids) == 31, len(caps_ids))
     check("features.tool_registry lists the same set as the schema",
           set(reg_ids) == set(tool_names), (sorted(set(reg_ids) ^ set(tool_names))))
     check("capabilities.json matches the schema set",
@@ -259,12 +265,12 @@ def test_tool_vocabulary() -> None:
     check("no duplicate tool ids", len(set(tool_names)) == len(tool_names))
     for name in ("hdv.buy", "inv.equip", "hdv.prices", "tap.interactive"):
         check(name + " is in the schema", name in tool_names)
-    # The vocabulary has 28 tools; the learned policy has 21 logits, so seven can only ever
+    # The vocabulary has 31 tools; the learned policy has 21 logits, so ten can only ever
     # come from the rule. Measured 2026-11-13 on `models/tool_policy.json` against
     # `data/capabilities.json`: the difference is exactly the list below. This is not news --
     # CURRENT.md §4, AI_ARCHITECTURE.md, rules.md and two dedicated suites
-    # (test_rule_only_tools_head_width, test_tool_registry_vs_head) all name the seven. Those
-    # two *warn* rather than fail, on purpose, so a 29th tool added without a retrain would
+    # (test_rule_only_tools_head_width, test_tool_registry_vs_head) all name the ten. Those
+    # two *warn* rather than fail, on purpose, so a 32nd tool added without a retrain would
     # warn too and the gate would stay green. These two checks are the hard version: the set
     # may not change without somebody deciding to change it. See KNOWN_GAPS G123.
     policy_path = REPO_ROOT / "models" / "tool_policy.json"
@@ -274,10 +280,17 @@ def test_tool_vocabulary() -> None:
         check("the learned tool policy emits only tools the vocabulary declares",
               not (set(policy_tools) - set(tool_names)),
               sorted(set(policy_tools) - set(tool_names)))
-        check("the tools the learned policy cannot emit are the seven KNOWN_GAPS G123 records",
+        check("the tools the learned policy cannot emit are the ten KNOWN_GAPS G123 records",
               unemittable == POLICY_UNEMITTABLE, (unemittable, POLICY_UNEMITTABLE))
     from agent import verifier
     check("hdv.prices is read-only", "hdv.prices" in verifier.READ_ONLY_TOOLS)
+    # The three window tools ship as rule-only (no head logits): the schema,
+    # capabilities.json and the feature registry must all carry them identically,
+    # so the planner can issue close/accept/escape without the model vetoing them.
+    for _new in ("ui.close_window", "ui.accept_window", "ui.press_escape"):
+        check(_new + " is in the schema", _new in tool_names)
+        check(_new + " is in capabilities.json", _new in caps_ids)
+        check(_new + " is in the feature registry", _new in reg_ids)
 
     # The verifier, the autopilot and the gate must not keep private copies of
     # tool classes: the registry carries them, the consumers derive them. A seed
@@ -1013,7 +1026,7 @@ def test_constraint_corpus() -> None:
     gen_manifest = manifest_for(rows, "constraint_synthetic", agreement)
     check("the synthetic corpus has at least 2,500 rows",
           len(rows) >= 2500, len(rows))
-    check("every one of the 28 tools has at least 50 rows",
+    check("every one of the 31 tools has at least 50 rows",
           all(gen_manifest["tools"].get(tool, 0) >= 50
               for tool in tool_names()),
           {tool: gen_manifest["tools"].get(tool, 0) for tool in tool_names()})
@@ -4183,16 +4196,19 @@ def test_oauth_system_browser() -> None:
           and "int q = url.IndexOf('?');" in form,
           "the query string holds a live guest token")
 
-    # G122: the guest grant is a machine hand-off, and the popup cannot finish it.
+    # G122: the guest grant follows the operator setting. The system browser is
+    # offered only when the operator turned it on; the popup is the default.
     # Measured 2026-11-13 with scratch/prove_guest_browser.py: the same authorize
     # URL in the system browser -- the SAME Edge engine -- solved the CloudFront
     # challenge and returned `dofustouch://authorized?code=qhbwxQhdzM...` on the
     # first try, while the popup has never once produced that redirect in 2.8 MB
-    # of log. Picking the container that cannot finish is not a preference.
-    check("a guest grant goes to the system browser without asking the setting",
-          'bool guestGrant = url.IndexOf("ankama-guest", StringComparison.OrdinalIgnoreCase) >= 0;' in form
-          and "if ((guestGrant || RuntimeSettings.Current.OauthBrowser)" in form,
-          "the popup was chosen for the one URL it provably cannot complete")
+    # of log. But the guest has no user to click a prompt, so forcing the browser
+    # is a machine hand-off; routing it by the setting keeps the operator in
+    # control and the popup as the fallback.
+    check("a guest grant follows the operator setting (no forced browser)",
+          'bool guestGrant = url.IndexOf("ankama-guest", StringComparison.OrdinalIgnoreCase) >= 0;' not in form
+          and "if (RuntimeSettings.Current.OauthBrowser\n                && OAuthBrowserHandoff.Open(url, _instanceId, _logCallback))\n                return;" in form,
+          "a guest must not be routed to the system browser regardless of the setting")
     check("a machine with no browser still falls back to the popup",
           "&& OAuthBrowserHandoff.Open(url, _instanceId, _logCallback))\n                return;" in form,
           "Open() returning false must fall through, not dead-end the sign-in")
@@ -5345,8 +5361,34 @@ def test_bundle_updater() -> None:
 
     check("a staged update is not judged on a page it never downloads",
           "Validate(staging, false, out stagedWhy)" in src,
-          "the manifest ships only build/* files, so demanding index.html here "
+          "the manifest ships only build/* files, so demanding an entry page here "
           "rejects every staged bundle and adopts nothing")
+    check("the live page contract matches the desktop host",
+          'Path.Combine(dir, "standalone.html")' in src
+          and 'Path.Combine(dir, "index.html")' in src
+          and 'why = "index.html missing"' not in src,
+          "the host serves standalone.html; index.html is only the legacy fallback")
+    check("a backup restore is staged and committed atomically",
+          "File.Copy(bak, candidate, false)" in src
+          and "ReplaceFileAtomically(candidate, script)" in src
+          and "File.Replace(candidate, target, null)" in src
+          and "File.Copy(bak, script, true)" not in src,
+          "a direct copy can expose a partial script and destroy the recoverable file")
+    check("a failed final validation restores the original script",
+          'rollback = script + ".rollback-"' in src
+          and "ReplaceFileAtomically(rollback, script)" in src
+          and "the original script was restored" in src,
+          "the candidate must not remain live when the complete bundle still fails validation")
+    check("the updater promotes its pristine backup atomically",
+          "InstallScriptBackup(stagedBackupPath" in src
+          and "File.Copy(source, candidate, false)" in src
+          and "ReplaceFileAtomically(candidate, target)" in src
+          and "File.Copy(stagedBackupPath, Path.Combine(dir" not in src,
+          "a rejected update must not overwrite the recoverable backup with a partial file")
+    check("a failed boot uses the same validated restore transaction",
+          "RestoreScriptBackup(dir, log, out restoreFailure)" in src
+          and "File.Copy(vendor, live, true)" not in src,
+          "the boot-canary revert is another way a half-written script can reach the page")
     check("a staged bundle with a partial or missing core patch is refused",
           "skippedTotal > 0 || (coreTotal > 0 && coreHit < coreTotal)" in src,
           "one of 23 rules was marked core, so a bundle that silently lost a dozen anchors was "
@@ -5381,7 +5423,8 @@ def test_bundle_updater() -> None:
           src.find("if (patching) ArmBootCanary(BundleStamp(), log);") >= 0,
           "nothing recorded means nothing can be judged, and the unpatched fallback never happens")
     check("a failed boot reverts from the vendor copy on disk",
-          'File.Copy(vendor, live, true)' in src and '"bad-builds.txt"' in src,
+          "RestoreScriptBackup(dir, log, out restoreFailure)" in src
+          and '"bad-builds.txt"' in src,
           "the revert must not need the network: script.js.bak is the bytes Ankama served")
     check("one failure watches the build, two stop patching it",
           "BootState.OnCanary(pending, stamp, booted, BootState.IsBad(suspect, pending))" in src
@@ -5404,6 +5447,18 @@ def test_bundle_updater() -> None:
         check("an answer without stamp or ok is dropped rather than guessed",
               "if (mOk.Success && mStamp.Success)" in host,
               "a wrong true is the lie this mechanism replaces")
+
+    backend = ROOT / "desktop" / "WebView2Backend.cs"
+    if backend.exists():
+        backend_src = backend.read_text(encoding="utf-8", errors="replace")
+        preflight_at = backend_src.find("ClientBundle.SelfHeal(clientRoot")
+        spawn_at = backend_src.find("new WebView2ClientForm")
+        check("the host validates the local bundle before it maps or navigates to it",
+              preflight_at >= 0
+              and spawn_at > preflight_at
+              and "ClientInstanceState.Faulted" in backend_src
+              and "refusing to launch" in backend_src,
+              "a failed restore must fail closed before the form is allowed to request the bundle")
     shim = ROOT / "desktop" / "client" / "www" / "js" / "compat-shim.js"
     if shim.exists():
         js = shim.read_text(encoding="utf-8", errors="replace")
@@ -5413,6 +5468,171 @@ def test_bundle_updater() -> None:
         check("the shim needs a rendered world before claiming a boot",
               "m.ok > 0" in js,
               "the facade is assigned long before anything draws; a black screen has one")
+
+    # The restore rules above are structural checks. Run the real C# against
+    # disposable trees as well: a valid backup must replace a broken script, an
+    # invalid backup must leave the live bytes alone, and no failed attempt may
+    # leave a temporary candidate where the next launch can see it.
+    program = r'''
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using DofusFarm.Engine;
+
+class Probe {
+    static int fail = 0;
+
+    static void Check(string name, bool ok, string detail) {
+        Console.WriteLine((ok ? "PASS " : "FAIL ") + name + (ok ? "" : " -> " + detail));
+        if (!ok) fail++;
+    }
+
+    static string Script(char c) {
+        return new string(c, (int)ClientBundle.MinScriptBytes + 64);
+    }
+
+    static void Put(string path, string text) {
+        string parent = Path.GetDirectoryName(path);
+        if (!String.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+        File.WriteAllText(path, text, new UTF8Encoding(false));
+    }
+
+    static void Tree(string root, bool standalone, bool index) {
+        Directory.CreateDirectory(Path.Combine(root, "build"));
+        Put(Path.Combine(root, "build", "styles-native.css"), new string('c', 256));
+        if (standalone) Put(Path.Combine(root, "standalone.html"), "<html></html>");
+        if (index) Put(Path.Combine(root, "index.html"), "<html></html>");
+    }
+
+    static string ScriptPath(string root) {
+        return Path.Combine(root, "build", "script.js");
+    }
+
+    static string BackupPath(string root) {
+        return ScriptPath(root) + ".bak";
+    }
+
+    static bool SameText(string left, string right) {
+        return File.ReadAllText(left) == File.ReadAllText(right);
+    }
+
+    static bool HasTemporary(string root) {
+        foreach (string path in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) {
+            if (path.IndexOf(".restore-", StringComparison.OrdinalIgnoreCase) >= 0
+                || path.IndexOf(".rollback-", StringComparison.OrdinalIgnoreCase) >= 0
+                || path.IndexOf(".candidate-", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+        }
+        return false;
+    }
+
+    static int Main() {
+        string root = Path.Combine(Path.GetTempPath(),
+            "dofus-bundle-restore-" + Guid.NewGuid().ToString("N"));
+        try {
+            string d1 = Path.Combine(root, "desktop");
+            Tree(d1, true, false);
+            Put(ScriptPath(d1), Script('V'));
+            Put(BackupPath(d1), Script('B'));
+            string why;
+            Check("the desktop standalone tree validates", ClientBundle.Validate(d1, out why), why);
+            var logs1 = new List<string>();
+            Check("a healthy desktop tree needs no restore",
+                  ClientBundle.SelfHeal(d1, delegate(string m) { logs1.Add(m); }), why);
+            Check("a healthy desktop tree emits no restore warning",
+                  logs1.Count == 0, String.Join(" | ", logs1.ToArray()));
+
+            string d2 = Path.Combine(root, "legacy");
+            Tree(d2, false, true);
+            Put(ScriptPath(d2), Script('L'));
+            Check("the legacy index page remains a safe fallback",
+                  ClientBundle.Validate(d2, out why), why);
+
+            string d3 = Path.Combine(root, "restore");
+            Tree(d3, true, false);
+            Put(ScriptPath(d3), "broken");
+            Put(BackupPath(d3), Script('B'));
+            var logs3 = new List<string>();
+            bool restored3 = ClientBundle.SelfHeal(d3, delegate(string m) { logs3.Add(m); });
+            Check("a valid backup restores a broken live script",
+                  restored3 && SameText(ScriptPath(d3), BackupPath(d3)),
+                  String.Join(" | ", logs3.ToArray()));
+            Check("a successful restore leaves no temporary candidate",
+                  !HasTemporary(d3), d3);
+
+            string d4 = Path.Combine(root, "short-backup");
+            Tree(d4, true, false);
+            Put(ScriptPath(d4), "broken-live");
+            Put(BackupPath(d4), "short-backup");
+            var logs4 = new List<string>();
+            bool restored4 = ClientBundle.SelfHeal(d4, delegate(string m) { logs4.Add(m); });
+            Check("a short backup is refused", !restored4, String.Join(" | ", logs4.ToArray()));
+            Check("a refused short backup leaves the live bytes unchanged",
+                  File.ReadAllText(ScriptPath(d4)) == "broken-live", ScriptPath(d4));
+
+            string d5 = Path.Combine(root, "html-backup");
+            Tree(d5, true, false);
+            Put(ScriptPath(d5), "broken-live");
+            Put(BackupPath(d5), "<html>" + new string('x', (int)ClientBundle.MinScriptBytes + 64));
+            var logs5 = new List<string>();
+            bool restored5 = ClientBundle.SelfHeal(d5, delegate(string m) { logs5.Add(m); });
+            Check("an HTML error page saved as a backup is refused",
+                  !restored5, String.Join(" | ", logs5.ToArray()));
+            Check("a refused HTML backup leaves the live bytes unchanged",
+                  File.ReadAllText(ScriptPath(d5)) == "broken-live", ScriptPath(d5));
+
+            string d6 = Path.Combine(root, "missing-live");
+            Tree(d6, true, false);
+            Put(BackupPath(d6), Script('B'));
+            var logs6 = new List<string>();
+            bool restored6 = ClientBundle.SelfHeal(d6, delegate(string m) { logs6.Add(m); });
+            Check("a valid backup restores a missing live script",
+                  restored6 && File.Exists(ScriptPath(d6))
+                  && SameText(ScriptPath(d6), BackupPath(d6)),
+                  String.Join(" | ", logs6.ToArray()));
+
+            string d7 = Path.Combine(root, "missing-page");
+            Tree(d7, false, false);
+            Put(ScriptPath(d7), "broken-live");
+            Put(BackupPath(d7), Script('B'));
+            var logs7 = new List<string>();
+            bool restored7 = ClientBundle.SelfHeal(d7, delegate(string m) { logs7.Add(m); });
+            Check("a script backup cannot pretend to restore a missing entry page",
+                  !restored7, String.Join(" | ", logs7.ToArray()));
+            Check("the missing-page refusal leaves the live bytes unchanged",
+                  File.ReadAllText(ScriptPath(d7)) == "broken-live", ScriptPath(d7));
+
+            string d8 = Path.Combine(root, "locked-backup");
+            Tree(d8, true, false);
+            Put(ScriptPath(d8), "broken-live");
+            Put(BackupPath(d8), Script('B'));
+            var logs8 = new List<string>();
+            bool restored8;
+            using (var locked = new FileStream(BackupPath(d8), FileMode.Open, FileAccess.Read, FileShare.None)) {
+                restored8 = ClientBundle.SelfHeal(d8, delegate(string m) { logs8.Add(m); });
+            }
+            Check("a backup that cannot be read completely is refused",
+                  !restored8, String.Join(" | ", logs8.ToArray()));
+            Check("an unreadable backup leaves the live bytes unchanged",
+                  File.ReadAllText(ScriptPath(d8)) == "broken-live", ScriptPath(d8));
+            Check("failed restores leave no temporary candidate", !HasTemporary(root), root);
+        }
+        finally {
+            try { Directory.Delete(root, true); } catch { }
+        }
+        return fail == 0 ? 0 : 1;
+    }
+}
+'''
+    bundle_sources = [
+        ROOT / "desktop" / "clientbundle.cs",
+        ROOT / "desktop" / "BootState.cs",
+        ROOT / "desktop" / "netsettings.cs",
+        ROOT / "desktop" / "Ini.cs",
+        ROOT / "desktop" / "DynamicVersionResolver.cs",
+    ]
+    _cs_logic_probe(bundle_sources, program, "bundle restore probe")
 
 def test_multi_instance_targeting() -> None:
     section("Multi-instance selection (the AI can address several clients at once)")

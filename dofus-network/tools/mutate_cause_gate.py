@@ -3238,8 +3238,8 @@ MUTATIONS = [
     ("oauth: the callback goes to whichever client is open", CMAINF,
      'if (ids != null && ids.Count == 1) target = ids[0];',
      'if (ids != null && ids.Count > 0) target = ids[0];'),
-    ("oauth: the system browser is never used", CWEB2,
-     'if ((guestGrant || RuntimeSettings.Current.OauthBrowser)\n                && OAuthBrowserHandoff.Open(url, _instanceId, _logCallback))\n                return;',
+    ("oauth: the system browser is used only when the setting asks for it", CWEB2,
+     'if (RuntimeSettings.Current.OauthBrowser\n                && OAuthBrowserHandoff.Open(url, _instanceId, _logCallback))\n                return;',
      'if (false)\n                return;'),
     ("oauth: the handler is left behind on uninstall", CUNINST,
      r'Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\dofustouch", false);',
@@ -3301,9 +3301,9 @@ MUTATIONS = [
     # ---- the guest grant goes where it can finish (2026-11-13). The popup has never
     # reached `dofustouch://authorized` in 2.8 MB of log; the system browser, the same
     # Edge engine, did it on the first try with a real code. These mutations put the
-    # grant back in the container that cannot complete it.
-    ("guest: the grant is sent back to the popup the challenge kills", CWEB2,
-     "if ((guestGrant || RuntimeSettings.Current.OauthBrowser)",
+    # grant back into a container that cannot complete it, or one that bypasses the setting.
+    ("guest: the grant follows the operator setting instead of a forced browser", CWEB2,
+     'if (RuntimeSettings.Current.OauthBrowser\n                && OAuthBrowserHandoff.Open(url, _instanceId, _logCallback))\n                return;',
      "if ((RuntimeSettings.Current.OauthBrowser"),
     ("guest: a browser that cannot launch dead-ends the sign-in", CWEB2,
      "&& OAuthBrowserHandoff.Open(url, _instanceId, _logCallback))",

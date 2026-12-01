@@ -26,3 +26,4 @@ psutil
 pyyaml
 tokenizers
 pytest
+pygitguardian

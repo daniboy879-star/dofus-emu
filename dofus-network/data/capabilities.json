@@ -985,6 +985,54 @@
      "default": "first"
     }
    }
+  },
+  {
+   "id": "ui.close_window",
+   "verb": "ui",
+   "description": "Close the named window through the client's own window manager, the same close a player's close button fires. A window already closed is a no-op.",
+   "backend": "directive",
+   "directive": "UI_CLOSE_WINDOW",
+   "returns": "closed: window name or null, open_before / open_windows, changed flag",
+   "read_only": false,
+   "moves": false,
+   "lists": false,
+   "params": {
+    "window": {
+     "type": "str",
+     "doc": "Window name as the client's window manager reports it, e.g. \"grimoire > quests\" or \"worldMap\".",
+     "required": true
+    }
+   }
+  },
+  {
+   "id": "ui.accept_window",
+   "verb": "ui",
+   "description": "Accept the named window: press its validate button (the same button the trade windows expose), when the client provides one. Used to settle a confirmation or to apply a window's choices.",
+   "backend": "directive",
+   "directive": "UI_ACCEPT_WINDOW",
+   "returns": "accepted: window name or null, via: 'validate-btn' or null, open_before / open_windows, changed flag",
+   "read_only": false,
+   "moves": false,
+   "lists": false,
+   "params": {
+    "window": {
+     "type": "str",
+     "doc": "Window name as the client's window manager reports it, e.g. \"grimoire > quests\" or \"worldMap\".",
+     "required": true
+    }
+   }
+  },
+  {
+   "id": "ui.press_escape",
+   "verb": "ui",
+   "description": "Press the Escape key once, the way a player would: keydown and keyup dispatched on the document and the window.",
+   "backend": "directive",
+   "directive": "UI_PRESS_ESCAPE",
+   "returns": "pressed: true, open_before / open_windows, changed flag",
+   "read_only": false,
+   "moves": false,
+   "lists": false,
+   "params": {}
   }
  ],
  "objective_types": [

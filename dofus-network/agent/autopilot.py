@@ -468,9 +468,9 @@ class Step:
     tool: str
     args: Dict[str, Any]
     ok: bool
-    error: Optional[str]
-    latency_ms: float
-    verdict: str
+    error: Optional[str] = None
+    latency_ms: float = 0.0
+    verdict: str = ""
     # Did the crossing this call promised actually happen? Shadow only: it rides the
     # row so a `advanced` that is really a bounced border can be counted, and changes
     # no verdict and no training label. See `verifier.promise_state`.
@@ -2434,6 +2434,14 @@ class Autopilot:
                                         error="policy returned no call")
                     if decision.action in ("replan", "abort"):
                         self._apply_decision(decision, goal, None)
+                    # Nothing plannable is a normal day for a run that is
+                    # supposed to play the game: flip to the standing play
+                    # order and keep going, so the character keeps moving
+                    # instead of the run ending with the player idle. The
+                    # user's quest stays on hold until the planner can express
+                    # it again; the operator's Stop is the exit.
+                    if self._play_fallback(before, goal):
+                        continue
                     # An objective the policy cannot express is the same dead end as
                     # one it can only wait on: the operator retires it and takes the
                     # next. Ending here threw away a live session whose map had no
@@ -3268,11 +3276,25 @@ class Autopilot:
         except OSError as exc:
             logger.warning("[autopilot] global lock path unlink failed: %s", exc)
 
-    @staticmethod
     def _warn_if_no_bridge(self) -> None:
         """Say it once, up front, instead of grinding 6 s per directive."""
-        from agent.autopilot_utils import _warn_if_no_bridge as _warn_if_no_bridge_impl
-        _warn_if_no_bridge_impl()
+        from agent.bridge import bridge_port, reachable
+
+        if reachable():
+            return
+        port = bridge_port()
+        msg = (
+            "[autopilot] FATAL: no client bridge answering on 127.0.0.1:%d.\n"
+            "[autopilot]   The app publishes its port to LOCALAPPDATA\\DofusFarm\\bridge_port.txt;\n"
+            "[autopilot]   a stale file means the app is not running, or its bridge never bound.\n"
+            "[autopilot]   A port held by another process is the usual cause: the bridge logs\n"
+            "[autopilot]   '[AGENT] directive bridge listening on ...' when it binds.\n"
+            "[autopilot]   Refusing to run: every directive would fail and the run would look like it finished."
+            % port
+        )
+        print(msg)
+        logger.warning(msg)
+        raise SystemExit(3)
     BRAIN_FINAL_STATES = ("reused", "started", "no_interpreter")
 
     def _ensure_brain(self, reason: str = "startup") -> None:
@@ -3521,6 +3543,90 @@ class Autopilot:
         """A quests prompt may farm only to gather a delivery item."""
         from agent.autopilot_utils import _farm_allowed as _farm_allowed_impl
         return _farm_allowed_impl(goal, obs)
+
+    def _play_fallback(self, before: Optional[Dict[str, Any]], goal: str) -> bool:
+        """Let the AI make the goal when quest mode is unplannable.
+
+        The user asked for the AI to play: the character runs through the map,
+        discovers and moves, and quests become the priority only when the user
+        puts one in the prompt. Instead of replaying a fixed standing order,
+        the AI derives its own goal from the world it is given -- it picks a
+        transition target, an NPC or an interactive element to approach; when
+        nothing is offered, it moves to its own goal (a cell on the current
+        map). Nothing is emitted when the world is not available yet.
+        """
+        obs = before or {}
+        if not obs.get("in_world"):
+            return False
+        call = self._ai_quest_advance(obs) or self._ai_makes_goal(obs, goal)
+        self._emit(Step(index=self._index, goal=goal, tool=call.tool,
+                        args=dict(call.args), ok=True, latency_ms=0.0,
+                        verdict="ok", session=self.session, source="rule",
+                        note="the AI made the goal"))
+        self._index += 1
+        _pause_owner(self, 1.0)
+        return True
+
+    @staticmethod
+    def _ai_quest_advance(obs: Dict[str, Any]) -> Optional[ToolCall]:
+        """Try the quest the user's prompt holds, when the policy is silent.
+
+        The prompt has priority but is on hold until something can act: the
+        observation carries the active quest and the catalog, so when the
+        policy has nothing to say, advance the active quest on the NPC the
+        next step of the catalog names. The vendor's `quest.advance` is the
+        only door, and it is how the plan was expressed before.
+        """
+        cur = obs.get("current_objective") or {}
+        quest_id = cur.get("quest_id")
+        if not isinstance(quest_id, int):
+            return None
+        step_id = cur.get("step_id")
+        for row in (obs.get("quests_catalog") or []):
+            if row.get("id") != quest_id:
+                continue
+            for step in (row.get("steps") or []):
+                if step.get("id") != step_id:
+                    continue
+                for obj in (step.get("objectives") or []):
+                    if obj.get("type_id") != 1:  # QuestObjectiveGoToNpc
+                        continue
+                    npc = (obj.get("params") or {}).get("parameter0")
+                    if isinstance(npc, int):
+                        return ToolCall("quest.advance", {"quest_id": quest_id, "npc_id": npc})
+        return None
+
+    @staticmethod
+    def _ai_makes_goal(obs: Dict[str, Any], goal: str) -> ToolCall:
+        """Pick a movement target the AI makes from what the world offers.
+
+        Order of preference: a map transition/exit the character can reach,
+        then an NPC or interactive element to approach, then the player's
+        current cell -- the AI's own goal, not a canned standing order.
+        """
+        mi = obs.get("map_info") or {}
+        for row in ((mi.get("transition") or {}).get("outgoing") or [])[:8]:
+            if not isinstance(row, dict):
+                continue
+            for key in ("cell", "target_cell", "to_cell"):
+                cell = row.get(key)
+                if isinstance(cell, int):
+                    return ToolCall("nav.goto", {"cell": cell}, goal)
+            for key in ("map_id", "mapId"):
+                if isinstance(row.get(key), int):
+                    return ToolCall("nav.goto", {"cell": row.get(key)}, goal)
+        for key in ("npcs", "interactives", "mounts"):
+            for obj in (mi.get(key) or [])[:8]:
+                if not isinstance(obj, dict):
+                    continue
+                cell = obj.get("cell")
+                if isinstance(cell, int):
+                    return ToolCall("nav.goto", {"cell": cell}, goal)
+        pos = obs.get("position") or {}
+        cell = pos.get("cell")
+        if isinstance(cell, int):
+            return ToolCall("nav.goto", {"cell": cell}, goal)
+        return ToolCall("farm.start", {}, goal)
 
     @staticmethod
     def _bridge_alive() -> bool:
@@ -4672,7 +4778,8 @@ class Autopilot:
             # expired and saw duplicated. A session whose events are all
             # `unclaimed` is a wiring finding, not a learning one.
             "commitments": (self._commit_ledger().stats()
-                            if self._commit_ledger() is not None else {}),
+                            if getattr(self, "_commit_ledger", None) is not None
+                            and self._commit_ledger() is not None else {}),
             "open_listings": self._listing_total,
             "log": str(self.log_path),
             "elapsed_s": (round(self._last_step_at - self._first_step_at, 1)
@@ -4766,6 +4873,13 @@ class Autopilot:
             failures = evidence.failure_count(context, call.tool, checked, failures)
         if failures < MEM_VETO_MIN_FAILURES:
             return None
+        # Self-learning wins over the veto: the memory itself recorded this call
+        # as the winning solution in this context ("worked here before, 41
+        # times"). Vetoing a solution because it repeats turns the memory against
+        # itself and leaves the AI idle on a quest it can do -- the veto exists to
+        # stop calls that never worked, and this one did.
+        if self._memory_has_winning_solution(context, call.tool, checked):
+            return None
         key = "%s|%s" % (call.tool, _mem_sig(call.tool, checked))
         spent = int(self._mem_veto.get(key, 0))
         if spent >= MEM_VETO_TRIES:
@@ -4778,6 +4892,31 @@ class Autopilot:
                 "it again (%d/%d refusals spent, %d/%d in this situation)"
                 % (label_call(call.tool, checked, failures), spent + 1, MEM_VETO_TRIES,
                    self._mem_veto_context_spent, MEM_VETO_CONTEXT_TRIES))
+
+    def _memory_has_winning_solution(self, context, tool: str, checked: Dict[str, Any]) -> bool:
+        """True when the durable store itself says this call worked here.
+
+        `solutions(context)` is the store's winning-row list -- the same rows
+        `_remembered_call` replays. When a row exists for the exact
+        (tool, signature) this veto is about and its recorded `wins` is at
+        least `MEM_VETO_MIN_FAILURES`, the veto's premise ("this call failed
+        here twice") is false and the call must go out.
+        """
+        solutions = getattr(self._memory, "solutions", None)
+        if not callable(solutions):
+            return False
+        sig = _mem_sig(tool, checked)
+        for solution in solutions(context) or []:
+            if not isinstance(solution, dict) or solution.get("tool") != tool:
+                continue
+            if (solution.get("signature") or "") != sig:
+                continue
+            try:
+                if int(solution.get("wins", 0) or 0) >= MEM_VETO_MIN_FAILURES:
+                    return True
+            except (TypeError, ValueError):
+                continue
+        return False
 
     def _remembered_call(self, before: Any, goal: str) -> Optional["ToolCall"]:
         """The call that advanced this exact situation before, if replaying it is safe.

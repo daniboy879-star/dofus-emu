@@ -174,6 +174,36 @@ def run_regression_gate() -> Dict[str, Any]:
     return result
 
 
+def run_security_audit() -> Dict[str, Any]:
+    """Local secret audit, no credentials required.
+
+    The GitGuardian engine stays a separate CI job because it needs an API key.
+    The local engine is deterministic and offline, so it belongs here: every
+    build report says whether the tree it just validated also carried a secret.
+    """
+    result: Dict[str, Any] = {"stage": "security_audit_local"}
+    script = REPO_ROOT / "tools" / "security_audit.py"
+    if not script.is_file():
+        result["skipped"] = True
+        result["decision"] = "SKIPPED"
+        result["reason"] = "tools/security_audit.py missing"
+        return result
+    proc = _run([sys.executable, str(script), "--local", "--json"], timeout=300)
+    result["exit_code"] = proc.returncode
+    payload: Dict[str, Any] = {}
+    try:
+        payload = json.loads((proc.stdout or "").strip() or "{}")
+    except ValueError:
+        payload = {}
+    result["engine"] = payload.get("engine")
+    result["files_scanned"] = payload.get("files_scanned")
+    result["findings"] = len(payload.get("findings") or [])
+    result["decision"] = "PASS" if proc.returncode == 0 else "FAIL"
+    if proc.returncode not in (0, 1):
+        result["error"] = (proc.stderr or "").strip()[:400]
+    return result
+
+
 # ---------------------------------------------------------------------------
 # 4. World-state exact-semantics tests
 # ---------------------------------------------------------------------------
@@ -291,7 +321,8 @@ def assemble_report(stages: List[Dict[str, Any]],
     # the new model (docs say "baseline may differ"), so it is reported but not
     # blocking.
     critical_names = {"offline_model_scoring", "planner_benchmark",
-                      "world_state_tests", "dialog_tests", "battle_solver_tests"}
+                      "world_state_tests", "dialog_tests", "battle_solver_tests",
+                      "security_audit_local"}
     critical_fail = any(
         s.get("decision") == "FAIL" and s["stage"] in critical_names
         for s in stages)
@@ -359,32 +390,32 @@ def main() -> int:
     stages: List[Dict[str, Any]] = []
 
     # Stage 1: Offline model scoring
-    print("\n[1/6] Offline model scoring (candidate vs baseline on val corpus)")
+    print("\n[1/7] Offline model scoring (candidate vs baseline on val corpus)")
     s1 = score_model_offline(model, baseline=baseline)
     stages.append(s1)
     print(f"    decision={s1.get('decision', {}).get('promote', 'N/A')}  "
           f"gate={s1.get('gate', {})}")
 
     # Stage 2: World-state exactness tests
-    print("\n[2/6] World-state exact-semantics tests")
+    print("\n[2/7] World-state exact-semantics tests")
     s2 = run_world_state_tests()
     stages.append(s2)
     print(f"    decision={s2.get('decision')}")
 
     # Stage 3: Dialog policy tests
-    print("\n[3/6] Dialog policy tests")
+    print("\n[3/7] Dialog policy tests")
     s3 = run_dialog_tests()
     stages.append(s3)
     print(f"    decision={s3.get('decision')}")
 
     # Stage 4: Battle solver tests
-    print("\n[4/6] Combat battle solver tests")
+    print("\n[4/7] Combat battle solver tests")
     s4 = run_battle_solver_tests()
     stages.append(s4)
     print(f"    decision={s4.get('decision')}")
 
     # Stage 5: Planner benchmark
-    print("\n[5/6] Planner benchmark (rule policy)")
+    print("\n[5/7] Planner benchmark (rule policy)")
     s5 = run_planner_benchmark(seed_base=args.seed_base,
                                num_seeds=args.num_seeds,
                                steps=args.steps)
@@ -392,17 +423,23 @@ def main() -> int:
     print(f"    decision={s5.get('decision')}")
 
     # Stage 6: Regression gate (always run offline)
-    print("\n[6/6] Regression gate (python -m agent.regression)")
+    print("\n[6/7] Regression gate (python -m agent.regression)")
     s6 = run_regression_gate()
     stages.append(s6)
     print(f"    decision={s6.get('decision')}")
 
+    # Stage 7: Local secret audit (no key required; remote stays in CI)
+    print("\n[7/7] Secret audit (local rules)")
+    s7 = run_security_audit()
+    stages.append(s7)
+    print(f"    decision={s7.get('decision')}  findings={s7.get('findings')}")
+
     # Optional live evidence
     if args.live and not args.offline_only:
-        print("\n[7/7] Live evidence shadow run (requires client)")
-        s7 = run_live_evidence()
-        stages.append(s7)
-        print(f"    decision={s7.get('decision')}  skipped={s7.get('skipped')}")
+        print("\n[8/8] Live evidence shadow run (requires client)")
+        s8 = run_live_evidence()
+        stages.append(s8)
+        print(f"    decision={s8.get('decision')}  skipped={s8.get('skipped')}")
 
     report = assemble_report(stages, model, baseline)
     write_report(report, Path(args.report) if args.report else None)

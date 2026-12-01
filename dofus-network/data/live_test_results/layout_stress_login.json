@@ -1,0 +1,897 @@
+{
+  "at": 1795222599.795147,
+  "window": "[WebView2] Instance #2 - Dofus Farm",
+  "calibration": {
+    "size": [
+      1280,
+      720
+    ],
+    "dpr": 1,
+    "zoom": 1.0,
+    "scale": 1.0
+  },
+  "rows": [
+    {
+      "size": [
+        360,
+        240
+      ],
+      "client": [
+        360,
+        240
+      ],
+      "layout": {
+        "viewport": {
+          "w": 1200,
+          "h": 800,
+          "dpr": 0.3,
+          "clientW": 1200,
+          "clientH": 800,
+          "scrollW": 1200,
+          "scrollH": 800
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            1200,
+            729
+          ],
+          "text": null,
+          "via": "hit"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 74,
+          "text": 17,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 10,
+          "min": 0,
+          "med": 10,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": []
+    },
+    {
+      "size": [
+        360,
+        640
+      ],
+      "client": [
+        360,
+        640
+      ],
+      "layout": {
+        "viewport": {
+          "w": 1200,
+          "h": 2133,
+          "dpr": 0.3,
+          "clientW": 1200,
+          "clientH": 2133,
+          "scrollW": 1200,
+          "scrollH": 2133
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            1200,
+            729
+          ],
+          "text": null,
+          "via": "largest"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 74,
+          "text": 17,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 10,
+          "min": 0,
+          "med": 10,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": []
+    },
+    {
+      "size": [
+        480,
+        800
+      ],
+      "client": [
+        480,
+        749
+      ],
+      "layout": {
+        "viewport": {
+          "w": 1280,
+          "h": 1997,
+          "dpr": 0.375,
+          "clientW": 1280,
+          "clientH": 1997,
+          "scrollW": 1280,
+          "scrollH": 1997
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            1280,
+            729
+          ],
+          "text": null,
+          "via": "largest"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 77,
+          "text": 19,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 10,
+          "min": 0,
+          "med": 10,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": []
+    },
+    {
+      "size": [
+        640,
+        360
+      ],
+      "client": [
+        640,
+        360
+      ],
+      "layout": {
+        "viewport": {
+          "w": 1280,
+          "h": 720,
+          "dpr": 0.5,
+          "clientW": 1280,
+          "clientH": 720,
+          "scrollW": 1280,
+          "scrollH": 720
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            1280,
+            729
+          ],
+          "text": null,
+          "via": "hit"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 77,
+          "text": 19,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 10,
+          "min": 0,
+          "med": 10,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": [
+        "screen h 729 > viewport 720 (async full-screen resize)"
+      ]
+    },
+    {
+      "size": [
+        640,
+        480
+      ],
+      "client": [
+        640,
+        480
+      ],
+      "layout": {
+        "viewport": {
+          "w": 1280,
+          "h": 960,
+          "dpr": 0.5,
+          "clientW": 1280,
+          "clientH": 960,
+          "scrollW": 1280,
+          "scrollH": 960
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            1280,
+            729
+          ],
+          "text": null,
+          "via": "hit"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 77,
+          "text": 19,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 10,
+          "min": 0,
+          "med": 10,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": []
+    },
+    {
+      "size": [
+        720,
+        1280
+      ],
+      "client": [
+        720,
+        749
+      ],
+      "layout": {
+        "viewport": {
+          "w": 1280,
+          "h": 1331,
+          "dpr": 0.563,
+          "clientW": 1280,
+          "clientH": 1331,
+          "scrollW": 1280,
+          "scrollH": 1331
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            1280,
+            729
+          ],
+          "text": null,
+          "via": "hit"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 77,
+          "text": 19,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 10,
+          "min": 0,
+          "med": 10,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": []
+    },
+    {
+      "size": [
+        800,
+        600
+      ],
+      "client": [
+        800,
+        600
+      ],
+      "layout": {
+        "viewport": {
+          "w": 1280,
+          "h": 960,
+          "dpr": 0.625,
+          "clientW": 1280,
+          "clientH": 960,
+          "scrollW": 1280,
+          "scrollH": 960
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            1280,
+            729
+          ],
+          "text": null,
+          "via": "hit"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 77,
+          "text": 19,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 10,
+          "min": 0,
+          "med": 10,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": []
+    },
+    {
+      "size": [
+        1024,
+        600
+      ],
+      "client": [
+        1024,
+        600
+      ],
+      "layout": {
+        "viewport": {
+          "w": 1280,
+          "h": 750,
+          "dpr": 0.8,
+          "clientW": 1280,
+          "clientH": 750,
+          "scrollW": 1280,
+          "scrollH": 750
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            1280,
+            729
+          ],
+          "text": null,
+          "via": "hit"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 77,
+          "text": 19,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 10,
+          "min": 0,
+          "med": 10,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": []
+    },
+    {
+      "size": [
+        1024,
+        768
+      ],
+      "client": [
+        1024,
+        749
+      ],
+      "layout": {
+        "viewport": {
+          "w": 1280,
+          "h": 936,
+          "dpr": 0.8,
+          "clientW": 1280,
+          "clientH": 936,
+          "scrollW": 1280,
+          "scrollH": 936
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            1280,
+            729
+          ],
+          "text": null,
+          "via": "hit"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 77,
+          "text": 19,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 10,
+          "min": 0,
+          "med": 10,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": []
+    },
+    {
+      "size": [
+        1280,
+        720
+      ],
+      "client": [
+        1280,
+        720
+      ],
+      "layout": {
+        "viewport": {
+          "w": 1280,
+          "h": 720,
+          "dpr": 1,
+          "clientW": 1280,
+          "clientH": 720,
+          "scrollW": 1280,
+          "scrollH": 720
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            1280,
+            729
+          ],
+          "text": null,
+          "via": "hit"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 77,
+          "text": 19,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 10,
+          "min": 0,
+          "med": 10,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": [
+        "screen h 729 > viewport 720 (async full-screen resize)"
+      ]
+    },
+    {
+      "size": [
+        1366,
+        768
+      ],
+      "client": [
+        1366,
+        749
+      ],
+      "layout": {
+        "viewport": {
+          "w": 1366,
+          "h": 749,
+          "dpr": 1,
+          "clientW": 1366,
+          "clientH": 749,
+          "scrollW": 1366,
+          "scrollH": 749
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            1366,
+            729
+          ],
+          "text": null,
+          "via": "hit"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 77,
+          "text": 19,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 10,
+          "min": 0,
+          "med": 10,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": []
+    },
+    {
+      "size": [
+        1600,
+        900
+      ],
+      "client": [
+        1370,
+        749
+      ],
+      "layout": {
+        "viewport": {
+          "w": 1370,
+          "h": 749,
+          "dpr": 1,
+          "clientW": 1370,
+          "clientH": 749,
+          "scrollW": 1370,
+          "scrollH": 749
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            1370,
+            729
+          ],
+          "text": null,
+          "via": "hit"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 77,
+          "text": 19,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 10,
+          "min": 0,
+          "med": 10,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": []
+    },
+    {
+      "size": [
+        1200,
+        320
+      ],
+      "client": [
+        1200,
+        320
+      ],
+      "layout": {
+        "viewport": {
+          "w": 2700,
+          "h": 720,
+          "dpr": 0.444,
+          "clientW": 2700,
+          "clientH": 720,
+          "scrollW": 2700,
+          "scrollH": 720
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            2700,
+            729
+          ],
+          "text": null,
+          "via": "hit"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 77,
+          "text": 19,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 11,
+          "min": 0,
+          "med": 4.7,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": [
+        "screen h 729 > viewport 720 (async full-screen resize)"
+      ]
+    },
+    {
+      "size": [
+        900,
+        1600
+      ],
+      "client": [
+        900,
+        749
+      ],
+      "layout": {
+        "viewport": {
+          "w": 1280,
+          "h": 1065,
+          "dpr": 0.703,
+          "clientW": 1280,
+          "clientH": 1065,
+          "scrollW": 1280,
+          "scrollH": 1065
+        },
+        "screen": {
+          "c": "loginScreen screen",
+          "r": [
+            0,
+            0,
+            1280,
+            729
+          ],
+          "text": null,
+          "via": "hit"
+        },
+        "counts": {
+          "scanned": 589,
+          "visible": 74,
+          "text": 17,
+          "clipped": 0,
+          "edge": 0,
+          "zero": 0,
+          "overlaps": 0
+        },
+        "gaps": {
+          "n": 10,
+          "min": 0,
+          "med": 10,
+          "max": 430
+        },
+        "worst": []
+      },
+      "failures": [],
+      "warnings": []
+    }
+  ],
+  "rapid": {
+    "sizes": [
+      [
+        635,
+        822
+      ],
+      [
+        489,
+        501
+      ],
+      [
+        601,
+        747
+      ],
+      [
+        1280,
+        723
+      ],
+      [
+        1694,
+        628
+      ],
+      [
+        789,
+        336
+      ],
+      [
+        1359,
+        269
+      ],
+      [
+        1158,
+        683
+      ],
+      [
+        1604,
+        1020
+      ],
+      [
+        364,
+        952
+      ],
+      [
+        1272,
+        512
+      ],
+      [
+        1837,
+        1061
+      ],
+      [
+        828,
+        845
+      ],
+      [
+        569,
+        1163
+      ],
+      [
+        1010,
+        271
+      ],
+      [
+        405,
+        266
+      ],
+      [
+        1690,
+        794
+      ],
+      [
+        378,
+        1142
+      ],
+      [
+        1140,
+        942
+      ],
+      [
+        803,
+        672
+      ],
+      [
+        1846,
+        269
+      ],
+      [
+        1440,
+        467
+      ],
+      [
+        1256,
+        747
+      ],
+      [
+        1492,
+        478
+      ],
+      [
+        1067,
+        476
+      ],
+      [
+        1746,
+        464
+      ],
+      [
+        1301,
+        536
+      ],
+      [
+        404,
+        666
+      ],
+      [
+        1499,
+        1184
+      ],
+      [
+        1675,
+        342
+      ]
+    ],
+    "client": [
+      1280,
+      720
+    ],
+    "layout": {
+      "viewport": {
+        "w": 1280,
+        "h": 720,
+        "dpr": 1,
+        "clientW": 1280,
+        "clientH": 720,
+        "scrollW": 1280,
+        "scrollH": 720
+      },
+      "screen": {
+        "c": "loginScreen screen",
+        "r": [
+          0,
+          0,
+          1280,
+          729
+        ],
+        "text": null,
+        "via": "hit"
+      },
+      "counts": {
+        "scanned": 589,
+        "visible": 77,
+        "text": 19,
+        "clipped": 0,
+        "edge": 0,
+        "zero": 0,
+        "overlaps": 0
+      },
+      "gaps": {
+        "n": 10,
+        "min": 0,
+        "med": 10,
+        "max": 430
+      },
+      "worst": []
+    },
+    "failures": [],
+    "warnings": [
+      "screen h 729 > viewport 720 (async full-screen resize)"
+    ]
+  },
+  "autozoom_errors": {
+    "before": 0,
+    "after": 0,
+    "new": 0
+  },
+  "verdict": "PASS"
+}
