@@ -84,6 +84,21 @@ def _run(tmp: Path) -> list[str]:
     if m2.get("end_reason") is not None:
         failures.append(f"end_reason was invented without a close record: {m2.get('end_reason')!r}")
 
+    # build stamps fall back to capture/version.json, never to "unknown"
+    with contextlib.redirect_stdout(io.StringIO()):
+        sdv, errsv = finalize_session.finalize(
+            _args(tmp, session_id="s5-test", build=None, client_build_version=None))
+    failures.extend(f"s5: {e}" for e in errsv)
+    if not errsv:
+        mv = json.loads((sdv / "meta.json").read_text(encoding="utf-8"))
+        version = json.loads((ROOT / "capture" / "version.json").read_text(encoding="utf-8"))
+        if mv.get("build") != version.get("buildVersion"):
+            failures.append(f"build not resolved from version.json: {mv.get('build')!r}")
+        if mv.get("clientBuildVersion") != version.get("appVersion"):
+            failures.append(f"clientBuildVersion not resolved: {mv.get('clientBuildVersion')!r}")
+        if not mv.get("client_version_id"):
+            failures.append("client_version_id not recorded")
+
     # frozen manifest disagreement is refused, not reconciled
     man = tmp / "manifest.json"
     man.write_text(json.dumps({"pilot_maps": [147062786], "picker_seed": 7}), encoding="utf-8")

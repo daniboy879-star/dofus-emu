@@ -38,6 +38,26 @@ import check_session_bundle  # noqa: E402
 import export_wire  # noqa: E402
 
 
+def resolve_build(args: argparse.Namespace) -> tuple[str, str, dict[str, Any]]:
+    """Build stamps: the flags win, else the version.json run.py wrote at capture start.
+
+    Stamping a bundle with a build that did not produce the frames is worse than
+    refusing, so there is no "unknown" fallback here.
+    """
+    version: dict[str, Any] = {}
+    vpath = ROOT / "capture" / "version.json"
+    try:
+        version = json.loads(vpath.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        version = {}
+    build = args.build or version.get("buildVersion")
+    client_build = args.client_build_version or version.get("appVersion")
+    if not build or not client_build:
+        raise SystemExit("FAIL: --build and --client-build-version are required "
+                         f"(capture/version.json is missing or incomplete: {vpath})")
+    return build, client_build, version
+
+
 def load_rows(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
@@ -77,6 +97,7 @@ def copy_if_dir(src: Path | None, dst: Path) -> int:
 
 
 def finalize(args: argparse.Namespace) -> tuple[Path, list[str]]:
+    build, client_build, version = resolve_build(args)
     session_dir = args.session_dir
     session_dir.mkdir(parents=True, exist_ok=True)
 
@@ -92,8 +113,10 @@ def finalize(args: argparse.Namespace) -> tuple[Path, list[str]]:
     meta.update({
         "session_id": args.session_id,
         "instance": args.instance,
-        "build": args.build,
-        "clientBuildVersion": args.client_build_version,
+        "build": build,
+        "clientBuildVersion": client_build,
+        "client_version_id": version.get("version_id"),
+        "client_bundle_sha256": version.get("bundle_sha256"),
         "connect_mode": "browser_replay",
         "end_reason": end_reason,
         "end_reason_basis": why,
@@ -160,8 +183,10 @@ def main() -> int:
     ap.add_argument("--instance", required=True, help="wire/<instance> to export")
     ap.add_argument("--session-id", required=True)
     ap.add_argument("--sessions-root", type=Path, default=ROOT / "recon" / "sessions")
-    ap.add_argument("--build", required=True)
-    ap.add_argument("--client-build-version", required=True)
+    ap.add_argument("--build", default=None,
+                    help="client buildVersion (default: capture/version.json)")
+    ap.add_argument("--client-build-version", default=None,
+                    help="client appVersion (default: capture/version.json)")
     ap.add_argument("--manifest", type=Path, default=None,
                     help="frozen session manifest (pilot_maps/picker_seed) to merge and enforce")
     ap.add_argument("--pilot-map", action="append", type=int, default=[],

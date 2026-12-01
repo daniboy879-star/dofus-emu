@@ -161,7 +161,6 @@ Assemble and preflight the bundle:
 ```bash
 python3 tools/finalize_session.py \
   --instance <name> --session-id <sid> \
-  --build <build> --client-build-version <clientBuildVersion> \
   --manifest recon/session.json \
   --decisions <measured_decisions.jsonl> \
   --maps <dir with complementary JSON> --fights <dir with fight logs>
@@ -170,6 +169,8 @@ python3 tools/ingest_session.py recon/sessions/<sid> --out recon/sessions/<sid>/
 python3 tools/verify_corpus.py --session-dir recon/sessions/<sid>/measured
 ```
 
+Build stamps default to `capture/version.json` (what `run.py` recorded at capture start); pass
+`--build/--client-build-version` only to override, and there is no "unknown" fallback.
 `finalize_session.py` exits nonzero if the bundle fails preflight; the captured data is kept either way.
 `verify_corpus.py --session-dir` refuses a raw bundle (ingest must run first) and requires the
 farm-control outcome (a miss is a recorded result; "never checked" is not).
