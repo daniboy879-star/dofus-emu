@@ -50,7 +50,7 @@ STATE_NAMES = ("schedule_state.json", "economy_state.json", "traces.jsonl",
                "decision_graph.json", "thinking_cache.json")
 
 # Which posterior family a tool's outcome is evidence about. This is deliberately
-# narrow: the 28-tool vocabulary has no crafting tool, and a `state.snapshot` is not
+# narrow: the tool vocabulary has no crafting tool, and a `state.snapshot` is not
 # a farm run. Unmapped tools still get a trace and a graph edge, just no posterior
 # update, because `_ingest` only learns when `action in ARMS`.
 ARM_BY_TOOL: Dict[str, str] = {

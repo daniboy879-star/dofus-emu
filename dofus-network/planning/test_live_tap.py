@@ -51,13 +51,16 @@ class VocabularyTests(unittest.TestCase):
         self.assertTrue(set(ARM_BY_TOOL.values()) <= set(ARMS),
                         "a mapped tool would silently never learn")
 
-    def test_every_mapped_tool_is_in_the_28_tool_vocabulary(self):
+    def test_every_mapped_tool_is_in_the_tool_vocabulary(self):
         caps = json.loads((Path(__file__).resolve().parents[1] / "data" /
                            "capabilities.json").read_text(encoding="utf-8"))
         ids = {c["id"] for c in caps["capabilities"]}
-        self.assertEqual(len(ids), 28)
         self.assertEqual(set(ARM_BY_TOOL) - ids, set(),
                          "the tap names a tool the harness cannot execute")
+        # G123 pins the policy/vocabulary split in agent.regression; here we only
+        # require the tap to name executable tools. Keep a floor so a truncated
+        # capabilities file cannot satisfy the subset check vacuously.
+        self.assertGreaterEqual(len(ids), 28)
 
     def test_read_only_and_navigation_tools_are_not_claimed_as_evidence(self):
         for tool in ("state.snapshot", "nav.goto", "quest.list", "knowledge.search",

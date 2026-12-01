@@ -129,7 +129,7 @@ def main() -> None:
         sys.exit(1)
     if WARNINGS:
         print(f"{len(WARNINGS)} warning(s) — gate green, but the learned head does not "
-              "yet cover the full 28-tool vocabulary")
+              "yet cover the full tool vocabulary")
         return
     print("tool registry consistent; learned-head gap documented as a warning")
 

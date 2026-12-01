@@ -77,13 +77,13 @@ _RETIRED_SUITES = {
         "2026-11-12 by test_mutation_targets_have_witnesses, which measures (G114)",
 }
 
-# The seven tools the learned tool policy has no logit for. Measured 2026-11-13:
-# `models/tool_policy.json` names 21 tools, `data/capabilities.json` names 28, and the
-# difference is exactly this list -- so `tap.interactive` (the free-form branch),
-# `inv.equip` (the equip path), `shop.buy`/`hdv.buy`/`hdv.prices` (the economy objective
-# that ARCH_REASSESSMENT N.13 already calls ungroundable) and both `ui.*` taps can only be
-# chosen by the rule. Recorded as KNOWN_GAPS G123; the check exists so the set cannot grow
-# without somebody deciding to grow it.
+# Tools the learned tool policy has no logit for. Measured 2026-11-13: the policy names
+# 21 tools and capabilities named 28; the vocabulary has since grown to 31 while the
+# 21-logit head stayed the same, so the unemittable set is now 10. `tap.interactive`
+# (free-form branch), `inv.equip` (equip path), `shop.buy`/`hdv.buy`/`hdv.prices`
+# (economy objective ARCH_REASSESSMENT N.13 calls ungroundable) and the `ui.*` primitives
+# can only be chosen by the rule. Recorded as KNOWN_GAPS G123; the check exists so the set
+# cannot grow without somebody deciding to grow it.
 POLICY_UNEMITTABLE = sorted(["hdv.buy", "hdv.prices", "inv.equip", "shop.buy",
                              "tap.interactive", "ui.icons", "ui.tap",
                              "ui.close_window", "ui.accept_window", "ui.press_escape"])
@@ -3728,6 +3728,15 @@ def test_combined_objectives() -> None:
           call is not None and call.tool == "fight.join"
           and call.args.get("group_id") == -34016,
           "the live loop spent 54 steps asking NPCs about a level gate")
+
+    dead = scene(groups=[twin, other])
+    dead["lifePoints"] = 0
+    dead["effectiveMaxLifePoints"] = 100
+    call = QuestPlanner().choose("do all the quests", dead)
+    check("a 0-HP character does not fight a level gate (G73)",
+          call is not None and call.tool == "state.snapshot"
+          and "0 HP" in str(getattr(call, "why", "") or (call.args or {}).get("why", "")),
+          call)
 
     combined = scene(groups=[twin, other, wanted],
                      estimates=[{"group_id": -34017, "allowed": True, "count": 3}])
