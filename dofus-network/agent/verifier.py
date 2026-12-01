@@ -111,9 +111,10 @@ _ATTRIBUTION_OVERRIDES: Dict[str, frozenset] = {
     "quest.advance": frozenset({
         "ready_objectives", "objectives_completed", "quests_active",
         "quests_finished", "quest_steps", "in_dialog", "dialog_message",
-        "dialog_replies",
+        "dialog_replies", "in_fight", "hp",
     }),
-    "farm.start": frozenset({"xp", "inventory_size", "kamas"}),
+    # The farm loop fights and loots: xp/loot/kamas and the fight state it enters.
+    "farm.start": frozenset({"xp", "inventory_size", "kamas", "hp", "in_fight"}),
     "tap.interactive": frozenset({"xp", "inventory_size", "kamas"}),
     "farm.stop": frozenset({"in_fight"}),
     "fight.join": frozenset({"in_fight"}),

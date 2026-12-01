@@ -76,6 +76,12 @@ GOLDEN: list[tuple] = [
      {"xp": 100, "inventory_size": 5}, {"xp": 120, "inventory_size": 6}, "advanced", "xp/inv changed"),
     ("farm_start_no_change", "farm.start", {"skill_id": 1}, True, None,
      {"xp": 100}, {"xp": 100}, "noop", "farm no change"),
+    ("farm_start_entered_fight", "farm.start", {"skill_id": 1}, True, None,
+     {"in_fight": False, "hp": 100}, {"in_fight": True, "hp": 100}, "advanced",
+     "the farm loop entered a fight it caused"),
+    ("quest_advance_fight_step", "quest.advance", {"quest_id": 1}, True, None,
+     {"in_fight": False}, {"in_fight": True}, "advanced",
+     "a quest step that fights can claim in_fight"),
 
     # --- failures ---
     ("nav_goto_failed", "nav.goto", {"map_id": 200}, False, "path not found",
