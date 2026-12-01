@@ -27,10 +27,11 @@ def mine(records_path: Path, threshold: float = 0.70, min_n: int = 10) -> dict:
                 continue
             r = json.loads(line)
             prob = r.get("pred_prob", 0.0)
-            verdict = r.get("verifier_verdict", r.get("verdict"))
+            verdict_obj = r.get("verdict") if isinstance(r.get("verdict"), dict) else {}
+            verdict = verdict_obj.get("label", r.get("verifier_verdict", r.get("verdict")))
             if prob >= threshold and verdict not in ("world_changed", "moved"):
-                tool = r["candidate"]["tool"] if "candidate" in r else r["tool"]
-                fclass = r.get("failure_class", "unclassified")
+                tool = (r.get("decision") or {}).get("tool") or (r.get("candidate") or {}).get("tool") or r.get("tool")
+                fclass = verdict_obj.get("failure_class", r.get("failure_class", "unclassified"))
                 buckets[(tool, fclass)] += 1
                 hard_negs.append(r)
 

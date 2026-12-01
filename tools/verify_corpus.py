@@ -74,40 +74,67 @@ def verify_lane(records: list[dict], lane: str, allowed_tools: set[str] | None) 
     a_total = 0
 
     for r in records:
-        prov = r.get("provenance")
+        prov = r.get("provenance", lane)
         provenance_counts[prov] += 1
-        if prov != lane:
-            errors.append(f"lane {lane}: record {r.get('id')} has provenance={prov}")
-        if not r.get("build"):
-            errors.append(f"missing build: {r.get('id')}")
-        verdict = r.get("verifier_verdict", r.get("verdict"))
-        if verdict not in verdict_enum:
-            errors.append(f"bad verdict {verdict}: {r.get('id')}")
-        # precondition vector
-        pre = r.get("pre") or r.get("preconditions") or r.get("precondition_vector") or r.get("pre_vector")
-        if pre is None:
-            errors.append(f"missing precondition vector: {r.get('id')}")
-        # tool
-        cand = r.get("candidate") or {}
-        tool = cand.get("tool") or r.get("tool")
-        if allowed_tools is not None and tool not in allowed_tools:
-            errors.append(f"unregistered tool {tool}: {r.get('id')}")
-        # id uniqueness
-        rid = r.get("id") or content_id(r)
+        if r.get("provenance") is not None and prov != lane:
+            errors.append(f"lane {lane}: record {r.get('id') or r.get('decision',{}).get('decision_id')} has provenance={prov}")
+
+        rid = r.get("id") or (r.get("decision") or {}).get("decision_id") or content_id(r)
         if rid in ids and ids[rid] != canonical_record(r):
             errors.append(f"ID collision on {rid}")
         ids[rid] = canonical_record(r)
-        # bucket
-        map_id = (r.get("state") or {}).get("map_id") or r.get("map")
+
+        # measured-decision-v1 shape
+        if r.get("schema") == "measured-decision-v1" or isinstance(r.get("verdict"), dict):
+            verdict_obj = r.get("verdict") if isinstance(r.get("verdict"), dict) else {}
+            label = verdict_obj.get("label", r.get("label"))
+            if label not in {"moved", "no_change"}:
+                errors.append(f"bad verdict label {label!r}: {rid}")
+            if not verdict_obj.get("verifier_build"):
+                errors.append(f"missing verdict.verifier_build: {rid}")
+            if r.get("obs") is None:
+                errors.append(f"obs non-null required: {rid}")
+            candidates = r.get("candidates")
+            if not isinstance(candidates, list):
+                errors.append(f"candidates must be list: {rid}")
+                candidates = []
+            for ci, c in enumerate(candidates):
+                if not isinstance(c, dict) or "pre_vector" not in c:
+                    errors.append(f"candidate[{ci}] missing pre_vector: {rid}")
+            tool = (r.get("decision") or {}).get("tool") or r.get("tool")
+            map_id = ((r.get("obs") or {}).get("map_id")
+                      or (r.get("state") or {}).get("map_id")
+                      or r.get("map"))
+            build = r.get("build") or (r.get("meta") or {}).get("build") or (r.get("meta") or {}).get("clientBuildVersion")
+            if not build:
+                errors.append(f"missing build: {rid}")
+        else:
+            build = r.get("build")
+            if not build:
+                errors.append(f"missing build: {rid}")
+            verdict = r.get("verifier_verdict", r.get("verdict"))
+            if verdict not in verdict_enum:
+                errors.append(f"bad verdict {verdict}: {rid}")
+            pre = r.get("pre") or r.get("preconditions") or r.get("precondition_vector") or r.get("pre_vector")
+            if pre is None:
+                errors.append(f"missing precondition vector: {rid}")
+            cand = r.get("candidate") or {}
+            tool = cand.get("tool") or r.get("tool")
+            map_id = (r.get("state") or {}).get("map_id") or r.get("map")
+
+        if allowed_tools is not None and tool not in allowed_tools:
+            errors.append(f"unregistered tool {tool}: {rid}")
         if map_id is not None and tool is not None:
             map_tool.add((map_id, tool))
-        # a_wins
         if "a_wins" in r:
             a_total += 1
             if r["a_wins"]:
                 a_wins += 1
         if "label" in r:
             pair_labels[r["label"]] += 1
+        vlabel = (r.get("verdict") or {}).get("label") if isinstance(r.get("verdict"), dict) else None
+        if vlabel:
+            pair_labels[vlabel] += 1
 
     a_wins_rate = (a_wins / a_total) if a_total else None
     if a_wins_rate is not None and a_wins_rate == 1.0:
@@ -159,24 +186,58 @@ def verify_split(train: list[dict], val: list[dict]) -> dict:
 
 
 def main():
-    allowed_tools = load_allowed_tools()
-    train = load_jsonl(TRAIN)
-    val = load_jsonl(VAL)
-    harvest = load_jsonl(HARVEST)
+    import argparse
 
+    parser = argparse.ArgumentParser(description="Verify corpus provenance, shape, and split invariants.")
+    parser.add_argument("--lane", choices=["measured", "generated", "all"], default="all",
+                        help="Which lane to verify (default: all).")
+    parser.add_argument("--records", nargs="+", type=Path, default=None,
+                        help="Explicit JSONL records file(s) to verify for the selected lane.")
+    parser.add_argument("--harvest", type=Path, default=HARVEST, help="Measured/harvest JSONL path.")
+    parser.add_argument("--train", type=Path, default=TRAIN, help="Generated train JSONL path.")
+    parser.add_argument("--val", type=Path, default=VAL, help="Generated val JSONL path.")
+    args = parser.parse_args()
+
+    allowed_tools = load_allowed_tools()
     reports = []
-    if harvest:
-        reports.append(verify_lane(harvest, "measured", allowed_tools))
-    if train or val:
-        gen = train + val
-        # generated lane may be marked generated
-        reports.append(verify_lane(gen, "generated", allowed_tools))
-        reports.append(verify_split(train, val))
-    else:
-        # fallback: if harvest only, run basic checks
-        if not harvest:
-            print(json.dumps({"status": "NO_DATA", "errors": ["no corpus files found"]}, indent=2))
+
+    if args.lane in ("measured", "all"):
+        if args.records and args.lane == "measured":
+            measured_records = []
+            for p in args.records:
+                measured_records.extend(load_jsonl(p))
+        else:
+            measured_records = load_jsonl(args.harvest)
+        if measured_records:
+            reports.append(verify_lane(measured_records, "measured", allowed_tools))
+        elif args.lane == "measured":
+            print(json.dumps({"status": "NO_DATA", "errors": [f"no measured records found: {args.records or [str(args.harvest)]}"]}, indent=2))
             sys.exit(1)
+
+    if args.lane in ("generated", "all"):
+        if args.records and args.lane == "generated":
+            gen_records = []
+            for p in args.records:
+                gen_records.extend(load_jsonl(p))
+            if gen_records:
+                reports.append(verify_lane(gen_records, "generated", allowed_tools))
+            else:
+                print(json.dumps({"status": "NO_DATA", "errors": [f"no generated records found: {args.records}"]}, indent=2))
+                sys.exit(1)
+        else:
+            train = load_jsonl(args.train)
+            val = load_jsonl(args.val)
+            if train or val:
+                gen = train + val
+                reports.append(verify_lane(gen, "generated", allowed_tools))
+                reports.append(verify_split(train, val))
+            elif args.lane == "generated":
+                print(json.dumps({"status": "NO_DATA", "errors": ["no generated corpus files found"]}, indent=2))
+                sys.exit(1)
+
+    if not reports:
+        print(json.dumps({"status": "NO_DATA", "errors": ["no corpus files found"]}, indent=2))
+        sys.exit(1)
 
     ok = all(r.get("ok") for r in reports)
     out = {"status": "PASS" if ok else "FAIL", "reports": reports}

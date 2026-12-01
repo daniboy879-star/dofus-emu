@@ -7,28 +7,35 @@ Input contract (recon/sessions/<session_id>/):
   decisions.jsonl     measured_logger records; frame_range [a,b]
   map_complementary/<map_id>.json
   fights/<fight_id>.jsonl
-  session.local.json  gitignored, full ticket
+  session.local.json  gitignored, full ticket / access_token
 
 Output (default: <session_dir>/measured/):
-  manifest.json           session metadata + file inventory + redaction status
-  frames.jsonl            normalized frame copy (raw untouched)
-  decisions.jsonl         normalized decisions (frame_range validated)
-  decision_windows.jsonl  one row per decision with resolved frame slice metadata
-  fights/<fight_id>.jsonl copied/normalized fight bundles
+  manifest.json
+  frames.jsonl            scrubbed frame copy (raw kept, ticket/token redacted)
+  decisions.jsonl         normalized decisions
+  fights/<fight_id>.jsonl copied (scrubbed)
   map_complementary/*.json copied
-  dataset.jsonl           flat rows for build_measured_dataset.py ingestion
+  dataset.jsonl           flat rows for measured training/verify
 
-Redaction: ticket_redacted kept, full ticket never written outside session.local.json.
+Scrubbing: ticket and access_token are redacted in measured/ outputs only.
+Ingest asserts the full ticket is absent from measured/frames.jsonl.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
+import re
 import shutil
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+
+ROOT = Path(__file__).resolve().parent.parent
+TICKET_RE = re.compile(r'("ticket"\s*:\s*")([^"]+)(")')
+ACCESS_TOKEN_RE = re.compile(r'("access_token"\s*:\s*")([^"]+)(")')
 
 
 def load_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -56,19 +63,96 @@ def sha256_text(path: Path) -> str:
 
 def redact_meta(meta: dict[str, Any]) -> dict[str, Any]:
     out = dict(meta)
-    # Never leak full ticket in measured outputs.
     if "ticket" in out and "ticket_redacted" not in out:
         t = str(out.pop("ticket"))
         out["ticket_redacted"] = f"{t[:6]}...({len(t)})"
     out.pop("ticket", None)
+    out.pop("access_token", None)
     return out
+
+
+def _scrub_query_tokens(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+    except Exception:
+        return url
+    if not parts.query:
+        return url
+    q = []
+    changed = False
+    for k, v in parse_qsl(parts.query, keep_blank_values=True):
+        lk = k.lower()
+        if lk in {"ticket", "access_token", "token", "sessionid", "sid"} or "token" in lk:
+            q.append((k, f"<redacted:{len(v)}>"))
+            changed = True
+        else:
+            q.append((k, v))
+    if not changed:
+        return url
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(q), parts.fragment))
+
+
+def _secret_variants(secret: str) -> list[str]:
+    # raw, url-encoded, json-escaped, double-url-encoded common forms
+    variants = {secret, quote(secret, safe=""), quote(secret, safe=""), json.dumps(secret)[1:-1]}
+    variants.add(quote(quote(secret, safe=""), safe=""))
+    # also backslash-escaped slashes common in JSON-in-JSON
+    variants.add(secret.replace("/", "\\/"))
+    return [v for v in variants if v]
+
+
+def scrub_text(text: str, ticket: str | None, access_token: str | None = None) -> str:
+    if ticket:
+        repl = f"<ticket:{ticket[:6]}:{len(ticket)}>"
+        for v in _secret_variants(ticket):
+            if v in text:
+                text = text.replace(v, repl)
+        text = TICKET_RE.sub(lambda m: m.group(1) + f"<ticket:{len(m.group(2))}>" + m.group(3), text)
+    if access_token:
+        repl_at = "<access_token:redacted>"
+        for v in _secret_variants(access_token):
+            if v in text:
+                text = text.replace(v, repl_at)
+        text = ACCESS_TOKEN_RE.sub(lambda m: m.group(1) + "<access_token:redacted>" + m.group(3), text)
+    def repl_url(m: re.Match[str]) -> str:
+        return _scrub_query_tokens(m.group(0))
+    text = re.sub(r'https?://[^\s"\'<>]+', repl_url, text)
+    return text
+
+
+def scrub_obj(obj: Any, ticket: str | None, access_token: str | None) -> Any:
+    if isinstance(obj, str):
+        return scrub_text(obj, ticket, access_token)
+    if isinstance(obj, list):
+        return [scrub_obj(x, ticket, access_token) for x in obj]
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            lk = k.lower()
+            if lk == "ticket" and isinstance(v, str) and ticket and v == ticket:
+                out[k] = f"<ticket:{ticket[:6]}:{len(ticket)}>"
+            elif lk in {"access_token", "refreshtoken", "refresh_token"} and isinstance(v, str) and v:
+                out[k] = "<access_token:redacted>" if (access_token and v == access_token) else f"<redacted:{len(v)}>"
+            else:
+                out[k] = scrub_obj(v, ticket, access_token)
+        return out
+    return obj
+
+
+def assert_scrubbed(path: Path, ticket: str | None, access_token: str | None) -> None:
+    txt = path.read_text(encoding="utf-8", errors="replace")
+    for secret, label in ((ticket, "ticket"), (access_token, "access_token")):
+        if not secret:
+            continue
+        for v in _secret_variants(secret):
+            if v and v in txt:
+                raise AssertionError(f"full {label} still present in {path} (variant match)")
 
 
 def resolve_window(frames: list[dict[str, Any]], frame_range: list[int] | None) -> dict[str, Any]:
     if not frame_range:
-        return {"frame_range": None, "frame_count": 0, "types": [], "seq_start": None, "seq_end": None}
+        return {"frame_range": None, "frame_count": 0, "missing_seq": [], "types": []}
     a, b = frame_range
-    # frames are 1-indexed by seq in contract; build index
     by_seq = {int(f["seq"]): f for f in frames if "seq" in f}
     slice_rows = [by_seq[s] for s in range(a, b + 1) if s in by_seq]
     return {
@@ -76,12 +160,24 @@ def resolve_window(frames: list[dict[str, Any]], frame_range: list[int] | None) 
         "frame_count": len(slice_rows),
         "missing_seq": [s for s in range(a, b + 1) if s not in by_seq],
         "types": [r.get("type") for r in slice_rows],
-        "dirs": [r.get("dir") for r in slice_rows],
-        "t_recv_start": slice_rows[0].get("t_recv") if slice_rows else None,
-        "t_recv_end": slice_rows[-1].get("t_recv") if slice_rows else None,
-        "seq_start": a,
-        "seq_end": b,
     }
+
+
+def load_secrets(session_dir: Path, meta: dict[str, Any]) -> tuple[str | None, str | None]:
+    ticket = None
+    access_token = None
+    local = session_dir / "session.local.json"
+    if local.exists():
+        try:
+            obj = json.loads(local.read_text(encoding="utf-8"))
+            ticket = obj.get("ticket") or ticket
+            access_token = obj.get("access_token") or access_token
+        except Exception:
+            pass
+    # meta should not have full ticket, but check defensively
+    if isinstance(meta.get("ticket"), str):
+        ticket = ticket or meta["ticket"]
+    return ticket, access_token
 
 
 def ingest(session_dir: Path, out_dir: Path) -> dict[str, Any]:
@@ -92,36 +188,78 @@ def ingest(session_dir: Path, out_dir: Path) -> dict[str, Any]:
         if not p.exists():
             raise FileNotFoundError(f"missing required file: {p}")
 
-    meta = redact_meta(json.loads(meta_path.read_text(encoding="utf-8")))
+    raw_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    ticket, access_token = load_secrets(session_dir, raw_meta)
+    meta = redact_meta(raw_meta)
     frames = load_jsonl(frames_path)
     decisions = load_jsonl(decisions_path)
 
-    # basic contract checks (non-exhaustive; check_session_bundle.py is authoritative)
     seqs = [f.get("seq") for f in frames]
     if seqs != list(range(1, len(frames) + 1)):
         raise ValueError(f"frames seq not monotonic 1..n: first10={seqs[:10]}")
-    for d in decisions:
-        fr = d.get("frame_range")
-        if fr is not None:
-            if not (isinstance(fr, list) and len(fr) == 2 and fr[0] <= fr[1]):
-                raise ValueError(f"invalid frame_range: {fr!r}")
-            if d.get("tool") == "quest.advance" and not fr and d.get("socket_live") is not False:
-                raise ValueError(f"unattributed quest.advance: {d.get('decision_id')}")
+
+    # Assert presence first: if we know a secret, it must appear somewhere in source.
+    source_blob = "\n".join([
+        frames_path.read_text(encoding="utf-8", errors="replace"),
+        decisions_path.read_text(encoding="utf-8", errors="replace"),
+        meta_path.read_text(encoding="utf-8", errors="replace"),
+    ])
+    for extra_dir in ("fights", "map_complementary"):
+        pdir = session_dir / extra_dir
+        if pdir.exists():
+            for p in pdir.rglob("*"):
+                if p.is_file():
+                    source_blob += "\n" + p.read_text(encoding="utf-8", errors="replace")
+    local = session_dir / "session.local.json"
+    if local.exists():
+        source_blob += "\n" + local.read_text(encoding="utf-8", errors="replace")
+    for secret, label in ((ticket, "ticket"), (access_token, "access_token")):
+        if secret and not any(v in source_blob for v in _secret_variants(secret)):
+            raise AssertionError(f"known {label} not found in source bundle; refusing to pass scrub silently")
 
     if out_dir.exists():
+        # measured copies may be chmod 0444; make writable before removal
+        for root, dirs, files in os.walk(out_dir):
+            for d in dirs:
+                try: os.chmod(os.path.join(root, d), 0o755)
+                except OSError: pass
+            for f in files:
+                try: os.chmod(os.path.join(root, f), 0o644)
+                except OSError: pass
         shutil.rmtree(out_dir)
     (out_dir / "fights").mkdir(parents=True, exist_ok=True)
     (out_dir / "map_complementary").mkdir(parents=True, exist_ok=True)
 
-    write_jsonl(out_dir / "frames.jsonl", frames)
-    write_jsonl(out_dir / "decisions.jsonl", decisions)
+    scrubbed_frames = [scrub_obj(f, ticket, access_token) for f in frames]
+    scrubbed_decisions = [scrub_obj(d, ticket, access_token) for d in decisions]
+    write_jsonl(out_dir / "frames.jsonl", scrubbed_frames)
+    write_jsonl(out_dir / "decisions.jsonl", scrubbed_decisions)
+    assert_scrubbed(out_dir / "frames.jsonl", ticket, access_token)
+    assert_scrubbed(out_dir / "decisions.jsonl", ticket, access_token)
 
-    windows = []
     dataset_rows = []
-    for d in decisions:
-        win = resolve_window(frames, d.get("frame_range"))
-        win_row = {"decision_id": d.get("decision_id"), **win}
-        windows.append(win_row)
+    for d in scrubbed_decisions:
+        frng = d.get("frame_range")
+        win = resolve_window(scrubbed_frames, frng if isinstance(frng, list) else None)
+        verdict = d.get("verdict") if isinstance(d.get("verdict"), dict) else {}
+        # normalize verdict to required nested shape
+        verdict_out = {
+            "label": verdict.get("label", d.get("label")),
+            "delta": verdict.get("delta", d.get("delta", {})),
+            "failure_class": verdict.get("failure_class", d.get("failure_class")),
+            "verifier": verdict.get("verifier", d.get("verifier")),
+            "verifier_build": verdict.get("verifier_build", d.get("verifier_build")),
+        }
+        decision_out = {
+            "decision_id": d.get("decision_id"),
+            "t_dispatch": d.get("t_dispatch"),
+            "tool": d.get("tool"),
+            "args": d.get("args", {}),
+            "executed": d.get("executed"),
+            "source": d.get("source"),
+        }
+        obs = d.get("obs") if isinstance(d.get("obs"), dict) else None
+        candidates = d.get("candidates") if isinstance(d.get("candidates"), list) else []
         dataset_rows.append({
             "schema": "measured-decision-v1",
             "session_id": session_dir.name,
@@ -133,55 +271,75 @@ def ingest(session_dir: Path, out_dir: Path) -> dict[str, Any]:
                 "proxy_host": meta.get("proxy_host"),
                 "connect_mode": meta.get("connect_mode"),
             },
-            "decision": d,
+            "decision": decision_out,
+            "obs": obs,
+            "candidates": candidates,
+            "verdict": verdict_out,
             "window": win,
         })
-    write_jsonl(out_dir / "decision_windows.jsonl", windows)
     write_jsonl(out_dir / "dataset.jsonl", dataset_rows)
+    assert_scrubbed(out_dir / "dataset.jsonl", ticket, access_token)
 
     fight_files = []
     fights_dir = session_dir / "fights"
     if fights_dir.exists():
         for p in sorted(fights_dir.glob("*.jsonl")):
+            rows = [scrub_obj(r, ticket, access_token) for r in load_jsonl(p)]
             dst = out_dir / "fights" / p.name
-            shutil.copy2(p, dst)
-            fight_files.append({"name": p.name, "sha256": sha256_text(p), "rows": len(load_jsonl(p))})
+            write_jsonl(dst, rows)
+            assert_scrubbed(dst, ticket, access_token)
+            fight_files.append({"name": p.name, "sha256": sha256_text(dst), "rows": len(rows)})
 
     map_files = []
     map_dir = session_dir / "map_complementary"
     if map_dir.exists():
         for p in sorted(map_dir.glob("*.json")):
+            obj = scrub_obj(json.loads(p.read_text(encoding="utf-8")), ticket, access_token)
             dst = out_dir / "map_complementary" / p.name
-            shutil.copy2(p, dst)
-            obj = json.loads(p.read_text(encoding="utf-8"))
-            map_files.append({"name": p.name, "sha256": sha256_text(p), "bytes": p.stat().st_size, "top_level_keys": list(obj.keys())[:20] if isinstance(obj, dict) else None})
+            dst.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            assert_scrubbed(dst, ticket, access_token)
+            map_files.append({"name": p.name, "sha256": sha256_text(dst), "bytes": dst.stat().st_size, "top_level_keys": list(obj.keys())[:20] if isinstance(obj, dict) else None})
 
+    ticket_form = f"<ticket:{ticket[:6]}:{len(ticket)}>" if ticket else None
     manifest = {
         "schema": "measured-session-ingest-v1",
         "session_id": session_dir.name,
         "source_dir": str(session_dir),
         "meta": meta,
         "counts": {
-            "frames": len(frames),
-            "decisions": len(decisions),
+            "frames": len(scrubbed_frames),
+            "decisions": len(scrubbed_decisions),
             "fights": len(fight_files),
             "map_complementary": len(map_files),
         },
         "files": {
             "frames": "frames.jsonl",
             "decisions": "decisions.jsonl",
-            "decision_windows": "decision_windows.jsonl",
             "dataset": "dataset.jsonl",
             "fights": fight_files,
             "map_complementary": map_files,
         },
         "redaction": {
             "ticket_redacted": meta.get("ticket_redacted"),
+            "redaction_form": ticket_form,
             "session_local_present": (session_dir / "session.local.json").exists(),
             "full_ticket_copied": False,
+            "scrubbed": True,
         },
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    # chmod 0444 measured copy after all scrub asserts pass
+    for root, dirs, files in os.walk(out_dir):
+        for d in dirs:
+            try:
+                os.chmod(os.path.join(root, d), 0o555)
+            except OSError:
+                pass
+        for f in files:
+            try:
+                os.chmod(os.path.join(root, f), 0o444)
+            except OSError:
+                pass
     return manifest
 
 
