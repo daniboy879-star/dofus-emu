@@ -76,7 +76,7 @@ from agent.thinking import ThinkingLayer
 from agent.knowledge_context import enrich_observation, load_default_store
 from agent.controller import Controller, Decision
 from agent.verifier import (LISTING_TOOLS, READ_ONLY_TOOLS, Verdict, Verifier, changed_keys,
-                            promise_state)
+                            promise_state, split_attribution)
 from agent.gate import RuleGate
 from agent.action_memory import (ActionMemory, context_signature, label_call,
                                 call_signature as _mem_sig)
@@ -2827,7 +2827,10 @@ class Autopilot:
                 verdict = v.verdict
                 if getattr(self, "_gate3_measured", False):
                     try:
-                        delta = {"changed_keys": changed_keys(before, after)}
+                        moved = changed_keys(before, after)
+                        attributed, ambient = split_attribution(call.tool, moved)
+                        delta = {"changed_keys": moved, "attributed_keys": attributed,
+                                 "ambient_keys": ambient}
                         self._measured_flush(measured_decision_id, verdict, delta, activity=str(goal)[:80] if goal else "default")
                         # Flush any other probes that completed due to inbound messages.
                         for did in list(getattr(self, "_measured_pending", {}).keys()):

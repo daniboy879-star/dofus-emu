@@ -154,9 +154,14 @@ def test_verifier_rules() -> None:
     def lab(*a, **k):
         return v.label(*a, **k).verdict
 
-    # a query that returned ok is success by definition
-    check("read-only ok => advanced",
-          lab("state.snapshot", {}, True, None, {}, {}) == "advanced")
+    # a plain query that returned ok is success by definition
+    check("read-only query ok => advanced",
+          lab("quest.list", {}, True, None, {}, {}) == "advanced")
+    # a snapshot is a read of our own state, not an action: it changes nothing, so it
+    # must not label itself `moved` (that made it 900/900 moved in a corpus where
+    # nothing moved, i.e. a control tool that was never a control).
+    check("state.snapshot read => noop",
+          lab("state.snapshot", {}, True, None, {}, {}) == "noop")
 
     # a call that moved the cell is progress
     check("cell change => advanced",
@@ -175,6 +180,20 @@ def test_verifier_rules() -> None:
     check("ready_objectives emptied => advanced",
           lab("quest.advance", {"objective_id": 14070}, True, None,
               {"ready_objectives": [14070]}, {"ready_objectives": []}) == "advanced")
+
+    # attribution: ambient drift (another actor, a delayed frame) must not count as
+    # this decision's progress. Otherwise legal==moved regenerates on live data and a
+    # true no-op becomes indistinguishable from noise.
+    amb = v.label("quest.advance", {"npc_id": 1}, True, None,
+                  {"map_id": 100, "in_dialog": False},
+                  {"map_id": 101, "in_dialog": False})
+    check("ambient map drift on a non-movement tool => noop",
+          amb.verdict == "noop" and amb.ambient == ("map_id",), amb.as_dict())
+    check("ambient drift is recorded, not swallowed",
+          set(verifier.split_attribution("quest.advance", ["map_id", "in_dialog"])[0]) == {"in_dialog"})
+    check("every schema tool is claimed or derived (no silent legacy fallback)",
+          all(verifier.attributed_keys(spec.name) != frozenset(verifier.STATE_KEYS)
+              for spec in verifier.TOOLS))
 
     # failures and the not_mapped veto
     check("not-ok => failed",
@@ -216,7 +235,7 @@ def test_verifier_model_contract() -> None:
     vbad = Verifier(model_path=bad, human_path=none_human)
     check("a non-baseline json degrades to rules",
           vbad._session is None
-          and vbad.label("state.snapshot", {}, True, None, {}, {}).verdict == "advanced",
+          and vbad.label("state.snapshot", {}, True, None, {}, {}).verdict == "noop",
           vbad.model_note)
 
     # (c) THE GUARD: a read-only query is labelled by rules even when a confident
@@ -225,7 +244,7 @@ def test_verifier_model_contract() -> None:
     vfail = Verifier(model_path=write_baseline("failed"), human_path=none_human)
     got = vfail.label("state.snapshot", {}, True, None, {}, {})
     check("a read-only query is never model-labelled (stale-head guard)",
-          got.verdict == "advanced" and got.source == "rule", (got.verdict, got.source))
+          got.verdict == "noop" and got.source == "rule", (got.verdict, got.source))
 
     # (d) but an ACTION does defer to a confident model: the head is live for
     #     non-read-only tools, so its accuracy matters — and that accuracy is

@@ -84,6 +84,109 @@ READ_ONLY_TOOLS = frozenset(spec.name for spec in TOOLS if spec.read_only)
 # Tools that are *supposed* to change the map / the cell. Used by drift only.
 MOVE_TOOLS = tuple(spec.name for spec in TOOLS if spec.moves)
 
+# A snapshot reads the agent's own state; it is not an action and it changes nothing.
+# Labelling it `advanced` (as read-only queries are) made it 900/900 moved in a corpus
+# where nothing moved -- a "control" tool that was never a control. It reports no
+# change, and anything that drifted between the two reads is ambient, not progress.
+SNAPSHOT_TOOLS = frozenset({"state.snapshot"})
+
+# Which state keys a decision may claim as its own effect. Everything outside the
+# claim is *ambient*: in a live map other actors move, dialogs open, mobs path every
+# tick. Counting any observable change as progress regenerates legal==moved, makes the
+# mask degenerate again, and makes a true no-op indistinguishable from noise -- which
+# is exactly what hard-negative mining has to separate. Attribution, not thresholding.
+#
+# Derived from `agent/schema.py` (moves/read_only) with the narrow per-tool claims
+# spelled out here, so a renamed tool cannot leave a stale copy behind.
+_ATTRIBUTION_OVERRIDES: Dict[str, frozenset] = {
+    "nav.goto": frozenset({"cell", "map_id", "mapId"}),
+    "nav.follow": frozenset({"cell", "map_id", "mapId"}),
+    "quest.advance": frozenset({
+        "ready_objectives", "objectives_completed", "quests_active",
+        "quests_finished", "quest_steps", "in_dialog", "dialog_message",
+        "dialog_replies",
+    }),
+    "farm.start": frozenset({"xp", "inventory_size", "kamas"}),
+    "tap.interactive": frozenset({"xp", "inventory_size", "kamas"}),
+    "farm.stop": frozenset({"in_fight"}),
+    "fight.join": frozenset({"in_fight"}),
+    "fight.pass": frozenset({"hp", "in_fight", "xp"}),
+    "inv.sell": frozenset({"kamas", "inventory_size"}),
+    "hdv.list": frozenset({"kamas", "inventory_size"}),
+    "hdv.buy": frozenset({"kamas", "inventory_size"}),
+    "inv.equip": frozenset({"hp", "inventory_size"}),
+    "chat.say": frozenset(),
+    "safe.stop": frozenset(),
+}
+
+
+def attributed_keys(tool: str) -> frozenset:
+    """State keys `tool` may attribute to itself. Empty for a pure query."""
+    claimed = _ATTRIBUTION_OVERRIDES.get(tool)
+    if claimed is not None:
+        return claimed
+    spec = next((s for s in TOOLS if s.name == tool), None)
+    if spec is not None:
+        if spec.read_only:
+            return frozenset()
+        if spec.moves:
+            return frozenset({"cell", "map_id", "mapId"})
+        return frozenset()
+    # Tool outside the action space (a client-specific name): keep the old
+    # "any observable change" behaviour rather than silently labelling it noop.
+    return frozenset(STATE_KEYS)
+
+
+def split_attribution(tool: str, changed: Iterable[str]) -> Tuple[list[str], list[str]]:
+    """Split changed keys into (attributable to this decision, ambient)."""
+    claim = attributed_keys(tool)
+    attributed = [k for k in changed if k in claim]
+    ambient = [k for k in changed if k not in claim]
+    return attributed, ambient
+
+
+# Doctrine 4: the verifier is the labeler, so the verdict -> training-label mapping
+# lives here, once. It used to be implicit in five tools, and none of them knew the
+# rule verdicts (`advanced`/`noop`), so a measured row logged with `failed` fell out
+# of the corpus instead of becoming a hard negative. `failure_class` is what makes
+# the difference between "nothing happened" and "it was refused" survive.
+VERDICT_TO_LABEL: Dict[str, Tuple[str, Optional[str]]] = {
+    "advanced": ("moved", None),
+    "noop": ("no_change", None),
+    "failed": ("no_change", "failed"),
+    "blocked": ("no_change", "blocked"),
+}
+# Labels already in training form (what the corpus stores).
+_LABEL_TO_LABEL: Dict[str, Tuple[str, Optional[str]]] = {
+    "moved": ("moved", None),
+    "world_changed": ("moved", None),
+    "no_change": ("no_change", None),
+    "rejected": ("no_change", "rejected"),
+    "blocked": ("no_change", "blocked"),
+    "failed": ("no_change", "failed"),
+    "timeout": ("no_change", "timeout"),
+}
+
+
+def verdict_to_label(verdict: Any) -> Dict[str, Optional[str]]:
+    """Map a verdict (or an already-normalised label) to `{label, failure_class}`.
+
+    Unknown values raise: a labeler that guesses is how an unlabelled row silently
+    becomes a negative.
+    """
+    if isinstance(verdict, dict):
+        base = verdict_to_label(verdict.get("verdict") or verdict.get("label"))
+        cls = verdict.get("failure_class")
+        return {"label": base["label"], "failure_class": cls or base["failure_class"]}
+    key = str(verdict or "").strip().lower()
+    if key in VERDICT_TO_LABEL:
+        label, failure_class = VERDICT_TO_LABEL[key]
+        return {"label": label, "failure_class": failure_class}
+    if key in _LABEL_TO_LABEL:
+        label, failure_class = _LABEL_TO_LABEL[key]
+        return {"label": label, "failure_class": failure_class}
+    raise ValueError(f"unknown verdict/label: {verdict!r}")
+
 # Listing tools: allowed, but only with an explicit price the caller supplied.
 LISTING_TOOLS = frozenset(spec.name for spec in TOOLS if spec.lists)
 
@@ -172,6 +275,10 @@ class Verdict:
     drift: bool = False
     source: str = "rule"
     reasons: Tuple[str, ...] = ()
+    # Changed keys this decision cannot claim: other actors, ambient map churn. Kept
+    # separate from the label so the per-map ambient rate is measurable instead of
+    # silently inflating `moved`.
+    ambient: Tuple[str, ...] = ()
 
     def as_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -490,16 +597,30 @@ class Verifier:
             return Verdict("failed", 0.85, residual, False, "rule",
                            (err[:120] or "call returned not-ok",))
 
+        if tool in SNAPSHOT_TOOLS:
+            # A read changes nothing. If something drifted between the two reads it is
+            # ambient (another actor, a delayed frame), not this decision's work.
+            changed = _changed(before, after)
+            reasons = ("snapshot read: no attributable state change",)
+            return Verdict("noop", 0.9, residual, bool(changed), "rule", reasons,
+                           tuple(changed))
+
         if tool in READ_ONLY_TOOLS:
             # The call returned without error: for a query that is the whole job.
             return Verdict("advanced", 0.9, residual, False, "rule",
                            ("query answered: " + tool,))
 
         changed = _changed(before, after)
+        attributed, ambient = split_attribution(tool, changed)
         drift, why = self._drift(tool, before, after, changed)
-        if changed:
+        if attributed:
             return Verdict("advanced", 0.8, residual, drift, "rule",
-                           ("changed: " + ", ".join(changed),) + why)
+                           ("changed: " + ", ".join(attributed),) + why,
+                           tuple(ambient))
+        if ambient:
+            return Verdict("noop", 0.7, residual, True, "rule",
+                           ("ambient-only change: " + ", ".join(ambient),) + why,
+                           tuple(ambient))
         return Verdict("noop", 0.6, residual, drift, "rule",
                        ("call succeeded but no observable state changed",) + why)
 

@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from agent.verifier import verdict_to_label
+
 VOLATILE_KEYS = {"t_dispatch", "t_recv", "session_id", "timestamp"}
 
 
@@ -33,6 +35,13 @@ class MeasuredTrajectoryLogger:
         """Emit 1 executed record + N masked-out near-miss records for the same state."""
         written = []
         chosen = decision_result.chosen
+        # Normalise here, not downstream: the log is the label source, and a raw
+        # `advanced` under a field the corpus reads as `moved` made every successful
+        # step a near-miss (and every `failed` row an unlabelled negative).
+        mapped = verdict_to_label(verifier_verdict)
+        label = mapped["label"]
+        if failure_class in ("", "none") and mapped["failure_class"]:
+            failure_class = mapped["failure_class"]
 
         exec_rec = {
             "decision_id": decision_id,
@@ -48,11 +57,12 @@ class MeasuredTrajectoryLogger:
             "executed": True,
             "source": decision_result.source,
             "pred_prob": decision_result.confidence,
-            "verifier_verdict": verifier_verdict,
+            "verifier_verdict": label,
+            "verifier_verdict_raw": str(verifier_verdict),
             "delta": delta,
             "failure_class": failure_class,
             "inbound_replies": inbound_replies or [],
-            "near_miss": verifier_verdict != "world_changed",
+            "near_miss": label != "moved",
         }
         exec_rec["id"] = canonical_id(exec_rec)
         written.append(exec_rec)

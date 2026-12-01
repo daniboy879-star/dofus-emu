@@ -51,13 +51,25 @@ def main() -> None:
         ranker_fn=ranker_fn,
         fallback_fn=state_seeking_fallback,
     )
-    has_eff = "effective_disabled" in meta or "effective_disabled" in (meta.get("metrics") or {})
-    has_old = "ranker_disabled" in meta or "ranker_disabled" in (meta.get("metrics") or {})
-    if has_eff and has_old:
-        eff = bool(meta.get("effective_disabled", (meta.get("metrics") or {}).get("effective_disabled")))
-        oldv = bool(meta.get("ranker_disabled", (meta.get("metrics") or {}).get("ranker_disabled")))
-        assert eff == oldv, f"effective_disabled/ranker_disabled disagree: {eff} vs {oldv}"
-    ranker_disabled = bool(meta.get("effective_disabled", meta.get("ranker_disabled", (meta.get("metrics") or {}).get("effective_disabled", (meta.get("metrics") or {}).get("ranker_disabled", False)))))
+    metrics = meta.get("metrics") or {}
+    has_eff = "effective_disabled" in meta or "effective_disabled" in metrics
+    has_old = "ranker_disabled" in meta or "ranker_disabled" in metrics
+    # The compat key retires on a dated condition, not "later": the first measured
+    # artifact. From then on a missing effective_disabled is a hard failure, because
+    # the fallback would let a disagreeing artifact pass silently.
+    measured_exists = (ROOT / "corpus" / "measured" / "train.jsonl").exists() or (
+        ROOT / "models" / "ranker_measured.pkl").exists()
+    if measured_exists:
+        assert has_eff, ("measured artifact exists but effective_disabled is missing; "
+                         "the ranker_disabled fallback is retired at first measured artifact")
+    elif has_eff and has_old:
+        eff_v = bool(meta.get("effective_disabled", metrics.get("effective_disabled")))
+        old_v = bool(meta.get("ranker_disabled", metrics.get("ranker_disabled")))
+        assert eff_v == old_v, f"effective_disabled/ranker_disabled disagree: {eff_v} vs {old_v}"
+    if has_eff:
+        ranker_disabled = bool(meta.get("effective_disabled", metrics.get("effective_disabled")))
+    else:
+        ranker_disabled = bool(meta.get("ranker_disabled", metrics.get("ranker_disabled", False)))
     disabled_tools = set(meta.get("ranker_disabled_tools", meta.get("metrics", {}).get("ranker_disabled_tools", [])) or [])
     if ranker_disabled:
         assert res1.source == "state_seeking_fallback"

@@ -13,9 +13,15 @@ import argparse
 import hashlib
 import json
 import random
+import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "dofus-network"))
+
+from agent.verifier import verdict_to_label  # noqa: E402
 
 
 VOLATILE_KEYS = {"ts", "timestamp", "session", "session_id", "wall_time", "t_recv", "t_dispatch"}
@@ -66,13 +72,21 @@ def normalize(rec: dict[str, Any]) -> dict[str, Any]:
     build = out.get("build") or (out.get("meta") or {}).get("build") or (out.get("meta") or {}).get("clientBuildVersion")
     if build:
         out["build"] = build
-    # verdict
+    # verdict -> training label, via the one table in agent/verifier.py. Without this
+    # the raw rule verdicts (`advanced`/`noop`/`failed`/`blocked`) reached the corpus,
+    # where only `moved`/`world_changed` count as positive: every failed row silently
+    # became a negative instead of a labelled hard negative.
     verdict = out.get("verifier_verdict", out.get("verdict"))
-    if isinstance(verdict, dict):
-        verdict = verdict.get("label")
     if verdict is not None:
-        out["verifier_verdict"] = verdict
-        out.setdefault("verdict", verdict)
+        mapped = verdict_to_label(verdict)
+        out["verifier_verdict"] = mapped["label"]
+        out["verdict"] = mapped["label"]
+        if mapped["failure_class"]:
+            out.setdefault("failure_class", mapped["failure_class"])
+        elif isinstance(verdict, dict) and verdict.get("failure_class"):
+            out.setdefault("failure_class", verdict["failure_class"])
+        if not out.get("failure_class"):
+            out["failure_class"] = "none"
     # pre/pre_vector
     pre = out.get("pre") or out.get("precondition_vector") or out.get("pre_vector")
     if pre is None and isinstance(out.get("candidate"), dict):
