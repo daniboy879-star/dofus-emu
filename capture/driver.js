@@ -60,14 +60,14 @@ async function waitForCdp() {
 
 async function main() {
   fs.mkdirSync(PROFILE, { recursive: true });
+  const headed = /^(0|false|no)$/i.test(process.env.DOFUS_HEADLESS || '') || /^(1|true|yes)$/i.test(process.env.DOFUS_HEADED || '');
   const args = [
-    '--headless=new',
+    ...(headed ? [] : ['--headless=new']),
     `--remote-debugging-port=${CDP_PORT}`,
     `--user-data-dir=${PROFILE}`,
     '--no-sandbox',
     '--disable-dev-shm-usage',
-    '--disable-gpu',
-    '--use-gl=swiftshader',
+    ...(headed ? [] : ['--disable-gpu', '--use-gl=swiftshader']),
     '--window-size=1280,720',
     '--autoplay-policy=no-user-gesture-required',
     '--no-first-run',

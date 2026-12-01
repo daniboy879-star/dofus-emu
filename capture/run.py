@@ -24,11 +24,32 @@ CAPTURE = ROOT / "capture"
 
 def client_version() -> dict:
     bundle = ROOT / "client" / "www" / "build" / "script.js"
-    digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    raw = bundle.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    text = raw.decode("utf-8", errors="ignore")
+    import re
+    def grab(patterns, default=""):
+        for pat in patterns:
+            m = re.search(pat, text)
+            if m:
+                return m.group(1)
+        return default
+    build_version = os.environ.get("DOFUS_BUILD_VERSION") or grab([
+        r'window\.buildVersion\s*=\s*["\']([0-9.]+)["\']',
+        r'buildVersion["\']?\s*[:=]\s*["\']([0-9.]+)["\']',
+    ], "unknown")
+    app_version = os.environ.get("DOFUS_APP_VERSION") or grab([
+        r'window\.appVersion\s*=\s*["\']([0-9.]+)["\']',
+        r'appVersion["\']?\s*[:=]\s*["\']([0-9.]+)["\']',
+    ], "3.14.3")
+    version_code = os.environ.get("DOFUS_VERSION_CODE") or grab([
+        r'window\.versionCode\s*=\s*["\']([0-9]+)["\']',
+        r'versionCode["\']?\s*[:=]\s*["\']([0-9]+)["\']',
+    ], "3014003")
     return {
-        "appVersion": "3.14.3",
-        "buildVersion": "1.74.8",
-        "versionCode": "3014003",
+        "appVersion": app_version,
+        "buildVersion": build_version,
+        "versionCode": version_code,
         "bundle_sha256": digest,
         "bundle_bytes": bundle.stat().st_size,
         "version_id": digest[:12],
@@ -51,6 +72,131 @@ def healthy(url: str) -> bool:
         return False
 
 
+def _parse_sync_report(stdout: str) -> dict | None:
+    text = (stdout or "").strip()
+    if not text:
+        return None
+    try:
+        obj = json.loads(text)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        pass
+    # Fallback: try last JSON-looking line/object.
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            continue
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        try:
+            obj = json.loads(text[start:end + 1])
+            return obj if isinstance(obj, dict) else None
+        except Exception:
+            return None
+    return None
+
+
+def _static_drift_detected(report: dict | None) -> bool:
+    if not isinstance(report, dict):
+        return False
+    for key in ("staticDataVersion_drift", "static_drift", "static_changed", "staticDataChanged"):
+        v = report.get(key)
+        if v is True:
+            return True
+        if isinstance(v, str) and v.lower() in ("true", "1", "yes", "changed", "drift"):
+            return True
+    # Heuristic: compare old/new fields if present.
+    for key in ("staticDataVersion", "static_data_version"):
+        cur = report.get(key)
+        old = report.get(f"old_{key}") or report.get(f"expected_{key}")
+        new = report.get(f"new_{key}") or report.get(f"current_{key}")
+        if cur is not None and old is not None and cur != old:
+            return True
+        if old is not None and new is not None and old != new:
+            return True
+    changed = report.get("changed")
+    if isinstance(changed, (list, tuple, set)):
+        if any("static" in str(x).lower() for x in changed):
+            return True
+    return False
+
+
+def _assets_drift_detected(report: dict | None) -> bool:
+    if not isinstance(report, dict):
+        return False
+    for key in ("assetsVersion_drift", "assets_drift", "assets_changed", "assetsVersionChanged"):
+        v = report.get(key)
+        if v is True:
+            return True
+        if isinstance(v, str) and v.lower() in ("true", "1", "yes", "changed", "drift"):
+            return True
+    for key in ("assetsVersion", "assets_version"):
+        cur = report.get(key)
+        old = report.get(f"old_{key}") or report.get(f"expected_{key}")
+        new = report.get(f"new_{key}") or report.get(f"current_{key}")
+        if cur is not None and old is not None and cur != old:
+            return True
+        if old is not None and new is not None and old != new:
+            return True
+    changed = report.get("changed")
+    if isinstance(changed, (list, tuple, set)):
+        if any("assets" in str(x).lower() for x in changed):
+            return True
+    return False
+
+
+def run_preflight(args: argparse.Namespace) -> int:
+    sync_script = ROOT / "tools" / "sync_client_build.py"
+    cmd = [sys.executable, str(sync_script.relative_to(ROOT))]
+    if not args.auto_sync:
+        cmd.append("--check-only")
+    if not sync_script.exists():
+        print(f"[run] preflight failed: missing {sync_script}", file=sys.stderr, flush=True)
+        return 1
+    print(f"[run] preflight: {' '.join(cmd)}", flush=True)
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    if proc.stdout:
+        print(proc.stdout.rstrip(), flush=True)
+    if proc.stderr:
+        print(proc.stderr.rstrip(), file=sys.stderr, flush=True)
+    report = _parse_sync_report(proc.stdout)
+
+    if proc.returncode == 2:
+        print("[run] Client build drift detected. Re-run with --auto-sync (or run tools/sync_client_build.py)", file=sys.stderr, flush=True)
+        return 2
+    if proc.returncode == 3:
+        print("[run] ALERT: cell_bits changed (sync_client_build.py exit 3). Capture refused; review/rebuild cell_bits before proceeding.", file=sys.stderr, flush=True)
+        return 3
+    if proc.returncode != 0:
+        print(f"[run] preflight failed: tools/sync_client_build.py exited {proc.returncode}", file=sys.stderr, flush=True)
+        return proc.returncode
+
+    if _static_drift_detected(report) and not args.allow_stale_static:
+        print(
+            "[run] staticDataVersion drift detected. Refusing capture with stale static data. "
+            "Run dump_static.py + build_text_join.py + build_static_dbs.py, "
+            "or pass --allow-stale-static to proceed anyway.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 1
+    if _static_drift_detected(report) and args.allow_stale_static:
+        print("[run] WARNING: staticDataVersion drift detected but continuing due to --allow-stale-static", flush=True)
+
+    if _assets_drift_detected(report):
+        print("[run] WARNING: assetsVersion drift detected; capture will continue but assets may be stale.", flush=True)
+
+    print("[run] preflight ok", flush=True)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--instance", default="default")
@@ -59,6 +205,10 @@ def main() -> int:
     ap.add_argument("--cdp-port", type=int, default=9223)
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--duration", type=int, default=0, help="seconds; 0 = forever")
+    ap.add_argument("--auto-sync", action="store_true", help="run tools/sync_client_build.py without --check-only before capture")
+    ap.add_argument("--allow-stale-static", action="store_true", help="allow capture to continue when staticDataVersion drift is detected")
+    ap.add_argument("--autopilot", action="store_true", help="launch dofus-network autopilot alongside capture (also auto-enabled by RANKER_DISABLED=1 or GATE3_MEASURED=1)")
+    ap.add_argument("--headed", action="store_true", help="set DOFUS_HEADED=1 for driver.js")
     args = ap.parse_args()
 
     import shutil
@@ -136,6 +286,34 @@ def main() -> int:
             print(f"[run] web server failed to become healthy: {web_url}", file=sys.stderr)
             stop_children()
             return 1
+
+    if args.headed:
+        env["DOFUS_HEADED"] = "1"
+
+    preflight_rc = run_preflight(args)
+    if preflight_rc != 0:
+        stop_children()
+        return preflight_rc
+
+    autopilot_enabled = bool(args.autopilot or os.environ.get("RANKER_DISABLED") == "1" or os.environ.get("GATE3_MEASURED") == "1")
+    if autopilot_enabled:
+        autopilot_log = CAPTURE / "logs" / f"autopilot-{args.instance}.log"
+        autopilot_log.parent.mkdir(parents=True, exist_ok=True)
+        autopilot_cmd = [
+            sys.executable,
+            str(ROOT / "dofus-network" / "run_autopilot.py"),
+            "--instance", args.instance,
+            "--log", str(autopilot_log),
+        ]
+        autopilot_env = env.copy()
+        autopilot_env["RANKER_DISABLED"] = os.environ.get("RANKER_DISABLED", "1")
+        if os.environ.get("GATE3_MEASURED") == "1":
+            autopilot_env["GATE3_MEASURED"] = "1"
+        children.append(subprocess.Popen(autopilot_cmd, cwd=ROOT, env=autopilot_env))
+        print(f"[run] autopilot enabled: {' '.join(autopilot_cmd)}", flush=True)
+        print(f"[run] autopilot log: {autopilot_log}", flush=True)
+        print("[run] autopilot attached: policy loop (agent.autopilot) with state_seeker+predicates as provided by autopilot; RANKER_DISABLED=" + autopilot_env.get("RANKER_DISABLED", "1"), flush=True)
+        print("[run] autopilot status: MeasuredTrajectoryLogger/QuestAdvanceProbe CLI flags not present in agent.autopilot; not faked. Wire them via autopilot/runtime integration if available.", flush=True)
 
     children.append(subprocess.Popen(
         [sys.executable, str(CAPTURE / "decode_loop.py"), "--instance", args.instance],
