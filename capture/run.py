@@ -299,6 +299,9 @@ def main() -> int:
     if autopilot_enabled:
         autopilot_log = CAPTURE / "logs" / f"autopilot-{args.instance}.log"
         autopilot_log.parent.mkdir(parents=True, exist_ok=True)
+        gate3_measured = os.environ.get("GATE3_MEASURED") == "1" or os.environ.get("RANKER_DISABLED") == "1" or bool(args.autopilot)
+        measured_out = ROOT / "corpus" / "measured" / "transitions.jsonl"
+        measured_out.parent.mkdir(parents=True, exist_ok=True)
         autopilot_cmd = [
             sys.executable,
             str(ROOT / "dofus-network" / "run_autopilot.py"),
@@ -307,13 +310,18 @@ def main() -> int:
         ]
         autopilot_env = env.copy()
         autopilot_env["RANKER_DISABLED"] = os.environ.get("RANKER_DISABLED", "1")
-        if os.environ.get("GATE3_MEASURED") == "1":
+        if gate3_measured:
             autopilot_env["GATE3_MEASURED"] = "1"
+            autopilot_cmd += ["--gate3-measured", "--ranker-disabled", "--measured-out", str(measured_out)]
         children.append(subprocess.Popen(autopilot_cmd, cwd=ROOT, env=autopilot_env))
         print(f"[run] autopilot enabled: {' '.join(autopilot_cmd)}", flush=True)
         print(f"[run] autopilot log: {autopilot_log}", flush=True)
-        print("[run] autopilot attached: policy loop (agent.autopilot) with state_seeker+predicates as provided by autopilot; RANKER_DISABLED=" + autopilot_env.get("RANKER_DISABLED", "1"), flush=True)
-        print("[run] autopilot status: MeasuredTrajectoryLogger/QuestAdvanceProbe CLI flags not present in agent.autopilot; not faked. Wire them via autopilot/runtime integration if available.", flush=True)
+        print("[run] autopilot attached: agent.autopilot; RANKER_DISABLED=" + autopilot_env.get("RANKER_DISABLED", "1"), flush=True)
+        if gate3_measured:
+            print(f"[run] gate3 measured: --gate3-measured --ranker-disabled --measured-out {measured_out}", flush=True)
+            print("[run] measured hooks: MeasuredTrajectoryLogger + QuestAdvanceProbe + TargetEnricher + select_action(ranker_disabled=True) (autopilot CLI-wired; verify offline replay before live).", flush=True)
+        else:
+            print("[run] gate3 measured hooks not enabled; set GATE3_MEASURED=1 or pass --autopilot for measured capture.", flush=True)
 
     children.append(subprocess.Popen(
         [sys.executable, str(CAPTURE / "decode_loop.py"), "--instance", args.instance],

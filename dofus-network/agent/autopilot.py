@@ -49,6 +49,7 @@ import argparse
 
 import inspect
 
+import hashlib
 import json
 
 import os
@@ -641,6 +642,15 @@ class Autopilot:
         # store keeps recording either way, so the two arms differ in exactly one
         # behaviour and a session can be run under either without losing data.
         memory_replay: bool = True,
+        # Gate 3 measured capture: log executed+masked decisions through
+        # MeasuredTrajectoryLogger and drive via state_seeker+predicates when enabled.
+        measured_out: Optional[Path] = None,
+        ranker_disabled: bool = False,
+        gate3_measured: bool = False,
+        quest_db: Optional[Path] = None,
+        world_db: Optional[Path] = None,
+        text_db: Optional[Path] = None,
+        measured_build_hash: Optional[str] = None,
     ) -> None:
         self.runtime = runtime
         self.fight_boards = fight_boards
@@ -758,6 +768,51 @@ class Autopilot:
         # recent call, and it yields back to the controller when exhausted.
         self.thinking = ThinkingLayer()
         self.on_replan = None            # set by the host: (reason, decision) -> None
+        # -- Gate 3 measured capture -----------------------------------------
+        self._gate3_measured = bool(gate3_measured or measured_out or ranker_disabled
+                                     or os.environ.get("GATE3_MEASURED", "").lower() in ("1", "true", "yes", "on")
+                                     or os.environ.get("RANKER_DISABLED", "").lower() in ("1", "true", "yes", "on"))
+        self._ranker_disabled = bool(ranker_disabled
+                                      or os.environ.get("RANKER_DISABLED", "").lower() in ("1", "true", "yes", "on"))
+        self._measured_out = Path(measured_out) if measured_out else None
+        self._measured_logger = None
+        self._target_enricher = None
+        self._measured_probes: Dict[str, Any] = {}
+        self._measured_pending: Dict[str, Dict[str, Any]] = {}
+        self._measured_build_hash = measured_build_hash
+        if self._gate3_measured and self._measured_out is not None:
+            try:
+                from agent.measured_logger import MeasuredTrajectoryLogger
+
+                build_hash = self._measured_build_hash or _resolve_build_hash()
+                self._measured_build_hash = build_hash
+                self._measured_logger = MeasuredTrajectoryLogger(self._measured_out, build_hash=build_hash)
+            except Exception as exc:  # noqa: BLE001 - measured capture must not break default run
+                logger.warning("[autopilot] measured logger unavailable: %s: %s", type(exc).__name__, exc)
+        if self._gate3_measured:
+            try:
+                from agent.target_enricher import TargetEnricher
+
+                qdb = quest_db or _default_measured_db("quest.db")
+                wdb = world_db or _default_measured_db("world.db")
+                tdb = text_db or _default_measured_db("text.db")
+                self._target_enricher = TargetEnricher(qdb, wdb, tdb)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[autopilot] target enricher unavailable: %s: %s", type(exc).__name__, exc)
+            # Inbound Primus hook: wrap observation ingestion so open probes see messages before routing.
+            try:
+                _orig_note = self.runtime.note_observation
+
+                def _note_obs_with_measured(observation: Dict[str, Any]) -> bool:
+                    try:
+                        self._measured_scan_inbound(observation)
+                    except Exception:
+                        pass
+                    return _orig_note(observation)
+
+                self.runtime.note_observation = _note_obs_with_measured  # type: ignore[assignment]
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("[autopilot] measured note_observation wrap skipped: %s", exc)
         self._forced_call: Optional[ToolCall] = None
         self._hinted = False
         self._pending: Optional[Decision] = None
@@ -1620,10 +1675,12 @@ class Autopilot:
         if (isinstance(current, dict) and current and age_ms is not None
                 and age_ms <= max_age_ms):
             if current is self._prepared_obs:
+                self._measured_scan_inbound(current)
                 self._last_obs = current
                 self._obs_age_ms, self._obs_source = age_ms, source
                 return current
             current = self._prepare_obs(current)
+            self._measured_scan_inbound(current)
             self._last_obs = current
             self._obs_age_ms, self._obs_source = age_ms, source
             return current
@@ -1647,6 +1704,7 @@ class Autopilot:
                 snap = result.data.get("snapshot") or result.data
         if isinstance(snap, dict) and snap:
             snap = self._prepare_obs(snap)
+            self._measured_scan_inbound(snap)
             note = getattr(self.runtime, "note_observation", None)
             if callable(note) and note(snap) is False:
                 self._sync_evidence_credit()
@@ -2236,6 +2294,8 @@ class Autopilot:
             taken = 0
             while budget is None or taken < budget:
                 taken += 1
+                measured_decision_id = None
+                measured_decision_result = None
                 reason = self._should_stop()
                 if reason:
                     logger.debug(f"[autopilot] stopping: {reason}")
@@ -2337,6 +2397,8 @@ class Autopilot:
                             logger.warning("[autopilot] schedule context skipped: %s: %s",
                                            type(exc).__name__, exc)
                     call = self._policy_choose(goal, before or {}, tools, objective)
+                    if getattr(self, "_gate3_measured", False):
+                        call, measured_decision_result, measured_decision_id = self._measured_decision(before or {}, goal, call)
                     # The reason a no-call carries goes on the blocked row below, read
                     # from `last_no_call` at the one place that writes it. It used to be
                     # copied into `_forced_reason` here as well, which could never reach
@@ -2635,6 +2697,7 @@ class Autopilot:
                     observation_age_ms=self._obs_age_ms,
                     observation_source=self._obs_source,
                     meta=_meta or None)
+                self._measured_scan_inbound(getattr(result, "data", None))
                 # Stop the clock before observing. `observe()` can cost seconds when
                 # it has to ask a dead bridge, and counting that as the action's
                 # latency made every step look slow for the wrong reason.
@@ -2762,6 +2825,17 @@ class Autopilot:
                 v = self._verdict(result, before, after, call=call, latency_ms=latency_ms,
                                   completion_error=completion_error)
                 verdict = v.verdict
+                if getattr(self, "_gate3_measured", False):
+                    try:
+                        delta = {"changed_keys": changed_keys(before, after)}
+                        self._measured_flush(measured_decision_id, verdict, delta, activity=str(goal)[:80] if goal else "default")
+                        # Flush any other probes that completed due to inbound messages.
+                        for did in list(getattr(self, "_measured_pending", {}).keys()):
+                            probe = getattr(self, "_measured_probes", {}).get(did)
+                            if probe is not None and probe.is_complete():
+                                self._measured_flush(did, verdict, delta, activity=str(goal)[:80] if goal else "default")
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("[autopilot] measured flush skipped: %s", exc)
                 self._gate.observe(call.tool, call.args, verdict)
                 # One settled transition -> at most one credited commitment.
                 self._commit_resolve(before, after, verdict, result)
@@ -4462,6 +4536,219 @@ class Autopilot:
         self.commitments = ledger
         return ledger
 
+    # -- Gate 3 measured capture --------------------------------------------
+
+    def _measured_enabled(self) -> bool:
+        return bool(getattr(self, "_gate3_measured", False) and getattr(self, "_measured_logger", None) is not None)
+
+    def _measured_ingest_inbound(self, msg: Any, t_recv: Optional[float] = None) -> None:
+        """Inbound Primus/message hook: feed all open QuestAdvanceProbes."""
+        if not getattr(self, "_gate3_measured", False):
+            return
+        probes = getattr(self, "_measured_probes", None)
+        if not probes or not isinstance(msg, dict):
+            return
+        now = t_recv if t_recv is not None else time.monotonic()
+        for probe in list(probes.values()):
+            try:
+                if probe.is_complete(now):
+                    continue
+                probe.on_message(msg, t_recv=now)
+            except Exception as exc:  # noqa: BLE001 - probe hook must not break routing
+                logger.debug("[autopilot] measured probe ingest skipped: %s", exc)
+
+    def _measured_scan_inbound(self, obj: Any, t_recv: Optional[float] = None, _depth: int = 0) -> None:
+        """Defensively scan observation/result payloads for inbound game messages."""
+        if not getattr(self, "_gate3_measured", False) or obj is None or _depth > 6:
+            return
+        if isinstance(obj, dict):
+            if "_messageType" in obj:
+                self._measured_ingest_inbound(obj, t_recv=t_recv)
+            for v in obj.values():
+                if isinstance(v, (dict, list)):
+                    self._measured_scan_inbound(v, t_recv=t_recv, _depth=_depth + 1)
+        elif isinstance(obj, list):
+            for v in obj:
+                if isinstance(v, (dict, list)):
+                    self._measured_scan_inbound(v, t_recv=t_recv, _depth=_depth + 1)
+        if _depth == 0:
+            self._measured_flush_completed()
+
+    def _measured_build_target(self, obs: Dict[str, Any], goal: Any, call: Any) -> Dict[str, Any]:
+        target: Dict[str, Any] = {}
+        if isinstance(goal, dict):
+            target.update(goal)
+        elif isinstance(goal, str) and goal:
+            target["goal"] = goal
+        if isinstance(call, ToolCall):
+            target.setdefault("action", call.tool)
+            target.setdefault("tool", call.tool)
+            args = dict(call.args or {})
+            for k in ("quest_id", "questId", "step_id", "stepId", "objective_id", "objectiveId",
+                      "npc_id", "npcId", "map_id", "mapId", "cell_id", "cellId", "expected_reply_ids"):
+                if k in args and args[k] is not None:
+                    target.setdefault(k, args[k])
+        if isinstance(obs, dict):
+            for k in ("quest_id", "questId", "step_id", "stepId", "objective_id", "objectiveId",
+                      "map_id", "mapId"):
+                if target.get(k) is None and obs.get(k) is not None:
+                    target[k] = obs.get(k)
+            cur = obs.get("current_objective")
+            if isinstance(cur, dict):
+                for k in ("quest_id", "questId", "step_id", "stepId", "objective_id", "objectiveId",
+                          "npc_id", "npcId", "map_id", "mapId"):
+                    if target.get(k) is None and cur.get(k) is not None:
+                        target[k] = cur.get(k)
+        return target
+
+    def _measured_open_probe(self, decision_id: str, obs: Dict[str, Any], target: Dict[str, Any]) -> None:
+        if not getattr(self, "_gate3_measured", False):
+            return
+        try:
+            from agent.quest_probe import QuestAdvanceProbe
+
+            pre = target if isinstance(target, dict) else {}
+            dialog_open = None
+            if isinstance(obs, dict):
+                d = obs.get("dialog")
+                if isinstance(d, dict):
+                    dialog_open = bool(d.get("open"))
+                elif "in_dialog" in obs:
+                    dialog_open = bool(obs.get("in_dialog"))
+            probe = QuestAdvanceProbe(
+                decision_id=decision_id,
+                t_dispatch=time.monotonic(),
+                expected_quest_id=self._coerce_int(pre.get("quest_id") or pre.get("questId")),
+                expected_objective_id=self._coerce_int(pre.get("objective_id") or pre.get("objectiveId")),
+                pre_dialog_open=dialog_open,
+                pre_npc_in_area=pre.get("npc_in_area") if isinstance(pre.get("npc_in_area"), bool) else None,
+                pre_objective_done=pre.get("objective_done") if isinstance(pre.get("objective_done"), bool) else None,
+            )
+            self._measured_probes[decision_id] = probe
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[autopilot] measured probe open skipped: %s", exc)
+
+    @staticmethod
+    def _coerce_int(value: Any) -> Optional[int]:
+        try:
+            if value is None or value == "":
+                return None
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    def _measured_decision(self, obs: Dict[str, Any], goal: Any, call: Optional[ToolCall]) -> tuple[Optional[ToolCall], Optional[Any], str]:
+        """Gate 3 measured decision: enrich target, select_action(ranker_disabled=True), open probe."""
+        decision_id = uuid.uuid4().hex[:16]
+        base_call = call if isinstance(call, ToolCall) else ToolCall("state.snapshot", {}, goal=str(goal) if goal is not None else None)
+        target = self._measured_build_target(obs, goal, base_call)
+        enricher = getattr(self, "_target_enricher", None)
+        if enricher is not None:
+            try:
+                enricher.enrich(target)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("[autopilot] target enrich skipped: %s", exc)
+
+        try:
+            from agent.policy_loop import select_action
+            from agent.state_seeker import state_seeking_fallback
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[autopilot] measured policy modules unavailable: %s", exc)
+            return call, None, decision_id
+
+        candidates: List[Dict[str, Any]] = []
+        if isinstance(call, ToolCall):
+            candidates.append({"tool": call.tool, "args": dict(call.args or {})})
+        for alt in ({"tool": "state.snapshot", "args": {}},
+                    {"tool": "ui.close_window", "args": {}},
+                    {"tool": "quest.advance", "args": dict(base_call.args or {}) if base_call.tool == "quest.advance" else {}}):
+            if not any(a.get("tool") == alt.get("tool") and a.get("args") == alt.get("args") for a in candidates):
+                candidates.append(alt)
+
+        def _ranker_fn(_rel_feats: Dict[str, Any], legal: List[Dict[str, Any]]) -> List[tuple[Dict[str, Any], float]]:
+            return [(c, 0.0) for c in legal]
+
+        try:
+            decision_result = select_action(
+                obs=obs or {},
+                target=target,
+                candidates=candidates,
+                ranker_fn=_ranker_fn,
+                fallback_fn=state_seeking_fallback,
+                ranker_disabled=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[autopilot] measured select_action failed: %s", exc)
+            return call, None, decision_id
+
+        chosen = decision_result.chosen if isinstance(getattr(decision_result, "chosen", None), dict) else {}
+        tool = str(chosen.get("tool") or base_call.tool)
+        args = dict(chosen.get("args") or {}) if isinstance(chosen.get("args"), dict) else dict(base_call.args or {})
+        measured_call = ToolCall(tool=tool, args=args, goal=getattr(base_call, "goal", goal), meta=getattr(base_call, "meta", None), why=getattr(base_call, "why", None))
+
+        if tool == "quest.advance":
+            self._measured_open_probe(decision_id, obs or {}, target)
+
+        self._measured_pending[decision_id] = {
+            "decision_id": decision_id,
+            "state": obs or {},
+            "target": target,
+            "decision_result": decision_result,
+            "call": measured_call,
+            "goal": goal,
+            "opened_at": time.time(),
+        }
+        return measured_call, decision_result, decision_id
+
+    def _measured_flush(self, decision_id: Optional[str], verdict: str, delta: Dict[str, Any], activity: str = "default") -> None:
+        if not self._measured_enabled() or not decision_id:
+            return
+        pending = getattr(self, "_measured_pending", {}).pop(decision_id, None)
+        probe = getattr(self, "_measured_probes", {}).get(decision_id)
+        if pending is None:
+            return
+        if probe is not None and not probe.is_complete():
+            # Keep pending until probe completes; requeue.
+            self._measured_pending[decision_id] = pending
+            return
+        probe = getattr(self, "_measured_probes", {}).pop(decision_id, None)
+        inbound_replies = []
+        failure_class = "none"
+        verifier_verdict = verdict
+        if probe is not None:
+            try:
+                failure_class = probe.classify()
+                inbound_replies = [
+                    {"dt": f.t_recv - probe.t_dispatch, "type": f.message_type, "summary": f.summary}
+                    for f in probe.frames
+                ]
+                if failure_class in ("objective_validated", "objective_already_done"):
+                    verifier_verdict = "world_changed" if failure_class == "objective_validated" else verifier_verdict
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("[autopilot] measured probe classify skipped: %s", exc)
+        try:
+            self._measured_logger.log_step(
+                decision_id=decision_id,
+                state=pending.get("state", {}),
+                decision_result=pending["decision_result"],
+                verifier_verdict=verifier_verdict,
+                delta=delta or {},
+                failure_class=failure_class,
+                inbound_replies=inbound_replies,
+                activity=activity,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[autopilot] measured log_step failed: %s", exc)
+
+    def _measured_flush_completed(self, fallback_verdict: str = "noop", fallback_delta: Optional[Dict[str, Any]] = None) -> None:
+        if not self._measured_enabled():
+            return
+        delta = fallback_delta or {}
+        for did in list(getattr(self, "_measured_pending", {}).keys()):
+            probe = getattr(self, "_measured_probes", {}).get(did)
+            if probe is None or probe.is_complete():
+                self._measured_flush(did, fallback_verdict, delta, activity="default")
+
     def _commit_dispatch(self, call: Any, before: Any, goal: Any) -> None:
         """Record what this action promises, before the world answers."""
         tool = str(getattr(call, "tool", "") or "")
@@ -5269,6 +5556,53 @@ def _map_of(obs: Optional[Dict[str, Any]]) -> Optional[int]:
 # -- CLI ---------------------------------------------------------------------
 
 
+def _resolve_build_hash() -> str:
+    """Resolve build hash for Gate 3 measured capture."""
+    root = REPO_ROOT
+    candidates = [
+        root / "capture" / "version.json",
+        root / "client" / "www" / "build_stamp.json",
+        root / "dofus-network" / "capture" / "version.json",
+    ]
+    for path in candidates:
+        try:
+            if not path.exists():
+                continue
+            obj = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(obj, dict):
+                for key in ("buildVersion", "build_version", "build_hash", "version_id", "bundle_sha256"):
+                    val = obj.get(key)
+                    if val:
+                        return str(val)
+        except Exception:
+            continue
+    try:
+        stamp = root / "client" / "www" / "build_stamp.json"
+        if stamp.exists():
+            return hashlib.sha256(stamp.read_bytes()).hexdigest()[:16]
+    except Exception:
+        pass
+    return "unknown"
+
+
+def _default_measured_db(name: str) -> Optional[Path]:
+    """Best-effort default DB path for TargetEnricher."""
+    root = REPO_ROOT
+    candidates = [
+        root / "data" / name,
+        root / "dofus-network" / "data" / name,
+        root / "capture" / name,
+        root / name,
+    ]
+    for path in candidates:
+        try:
+            if path.exists():
+                return path
+        except Exception:
+            continue
+    return None
+
+
 def _load_goals(args: argparse.Namespace) -> List[str]:
     goals: List[str] = list(args.goal or [])
     if args.goals_file:
@@ -5419,6 +5753,18 @@ def build_parser() -> argparse.ArgumentParser:
                         help="keep recording dead ends and solutions but never dispatch a "
                              "remembered call: the control arm of the replay A/B "
                              "(also settable as AUTOPILOT_MEMORY_REPLAY=off for the app)")
+    parser.add_argument("--measured-out", default=os.environ.get("MEASURED_OUT"),
+                        help="Gate 3 measured corpus JSONL path; enables measured capture when set "
+                             "(also settable as MEASURED_OUT)")
+    parser.add_argument("--ranker-disabled", action="store_true",
+                        default=os.environ.get("RANKER_DISABLED", "").lower() in ("1", "true", "yes", "on"),
+                        help="Gate 3 measured mode: disable ranker/model selection and drive via "
+                             "state_seeker+predicates while logging masked candidates "
+                             "(also settable as RANKER_DISABLED=1)")
+    parser.add_argument("--gate3-measured", action="store_true",
+                        default=os.environ.get("GATE3_MEASURED", "").lower() in ("1", "true", "yes", "on"),
+                        help="Enable Gate 3 measured capture hooks "
+                             "(also settable as GATE3_MEASURED=1)")
     return parser
 
 
@@ -5441,6 +5787,12 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     # the next session.
     if hasattr(runtime.policy, "store") and runtime.policy.store is None:
         runtime.policy.store = runtime.executor.store
+    measured_out = Path(args.measured_out) if getattr(args, "measured_out", None) else None
+    ranker_disabled = bool(getattr(args, "ranker_disabled", False)
+                           or os.environ.get("RANKER_DISABLED", "").lower() in ("1", "true", "yes", "on"))
+    gate3_measured = bool(getattr(args, "gate3_measured", False)
+                          or measured_out is not None
+                          or os.environ.get("GATE3_MEASURED", "").lower() in ("1", "true", "yes", "on"))
     pilot = Autopilot(
         runtime=runtime,
         goals=goals,
@@ -5461,6 +5813,10 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         command_shadow_model=args.command_shadow_model,
         memory_path="" if args.no_memory else args.memory,
         memory_replay=not args.no_memory_replay,
+        measured_out=measured_out,
+        ranker_disabled=ranker_disabled,
+        gate3_measured=gate3_measured,
+        measured_build_hash=_resolve_build_hash() if gate3_measured else None,
     )
     # Per-instance objective belief, so a rethink survives a restart. It is only consulted when the
     # policy has nothing to say, which is the state that used to become a 40-pass wait.
