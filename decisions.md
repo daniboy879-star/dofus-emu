@@ -64,3 +64,24 @@
 - Generated-lane `last_failure_class` is a known-unvalidated feature (constant "none" in generated, no t-1 state). Generated conclusions about it are void; measured ablation must re-run with t-1 populated.
 - Constant-label tools excluded from training fit (kept as gate controls). Per-tool counts in decisions.md previously mixed legal/total denominators; corpus total is 4050 rows: farm.start 900, fight.join 400, nav.goto 450, quest.advance 500, state.snapshot 900, ui.close_window 900.
 - Non-vacuous fight (Gate 3 runbook definition): both sides land damage, >=3 turns, no one-shot, no turn where all actors are null; actor resolution floor >=90% per validator.
+
+## 2026-12-01 - Verifier attribution (labels stop absorbing ambient churn)
+
+- `agent/verifier.py`: `advanced` now requires a change the decision can claim. Per-tool
+  claim table (`attributed_keys`, derived from `agent/schema.py` moves/read_only plus
+  narrow per-tool entries); `split_attribution` returns (attributed, ambient). Ambient-only
+  change => `noop` with `Verdict.ambient` populated; `ambient_keys` is written into the
+  measured delta so the per-map ambient rate is measurable. Rationale: on live data other
+  actors move every tick, so "any observable change" re-creates legal==moved, a degenerate
+  mask, and unmineable hard negatives.
+- `state.snapshot` is a read, not an action: it labels `no_change` (the corpus already
+  reported 0/900 moved; now the verifier agrees for the right reason instead of the
+  builder special-casing it).
+- `agent/verifier.py:verdict_to_label` is the single verdict->label table (advanced->moved,
+  noop->no_change, failed/blocked->no_change+failure_class). `measured_logger` normalises at
+  write time and `tools/build_measured_dataset.py` maps on ingest, so a `failed` row becomes
+  a labelled hard negative instead of an unlabelled one. Unknown verdicts raise.
+- `tools/test_verifier_golden.py`: 42 fixtures with `expected_verdict` (locked) and
+  `expected_verdict_desired`; `--strict` fails on either; bidirectional mutations (ambient
+  drift into a no-op, small real change, dict reorder incl. failure_class); `verifier_build`
+  = sha256(verifier.py)[:12], fails on a dirty verifier.py unless `--allow-dirty`.

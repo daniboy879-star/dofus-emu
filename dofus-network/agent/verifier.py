@@ -16,9 +16,16 @@ more useful than one that waits for a dataset.
 
 Labels emitted per step (the schema the training data will use):
 
-    verdict   advanced | noop | failed | blocked   did the world change?
+    verdict   advanced | noop | failed | blocked   did *this decision* change anything?
     residual  seconds late vs the tool's own estimate, when it has one
     drift     the observation contradicts what the step assumed
+    ambient   changed keys this decision cannot claim (other actors, delayed frames)
+
+`advanced` is attributed, not thresholded: a tool only claims the state keys its own
+action can cause (see `attributed_keys`). A live map churns every tick — other actors
+move, dialogs appear, frames land late — and counting that as progress regenerated
+legal==moved, a degenerate mask, and unmineable hard negatives. Ambient-only change is
+`noop` with the keys recorded, so the ambient rate is measurable instead of silent.
 
 Human-in-the-loop:
 
