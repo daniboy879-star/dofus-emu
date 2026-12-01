@@ -226,6 +226,10 @@ def per_tool_auc(train_rows, val_rows, *, bootstrap_seed: int = 20261201,
             # negative by construction and are never promoted.
             "promotion_eligible": bool(eligible),
             "promote": bool(eligible and not control and ci_low < cb - PROMOTION_MARGIN),
+            # literal reading of "CI lower bound above const-0.01", reported
+            # separately: it is NOT the promotion criterion, because a lower bound
+            # above const-0.01 does not show the model beats const
+            "ci_low_above_const_minus_margin": bool(ci_low > cb - PROMOTION_MARGIN),
             "promotion_margin": PROMOTION_MARGIN,
             "promotion_rule": "n_val>=100 and brier_ci_low < constant_brier - 0.01",
         }
