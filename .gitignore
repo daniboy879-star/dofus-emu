@@ -128,3 +128,8 @@ proxies.txt.pre-pool.bak
 
 # Live capture session secrets (tickets/tokens)
 /recon/sessions/*/session.local.json
+/recon/sessions/**/session.local.json
+/recon/session.json
+/recon/auth_ok.md
+*.ticket
+*.token
