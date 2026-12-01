@@ -45,35 +45,50 @@ def _parse_skill_ids(raw: str) -> list[int]:
     return ids
 
 
-def _stamp_world_db(db_path: Path, *, dry_run: bool) -> dict[str, Any]:
+def _stamp_world_db(db_path: Path, *, map_id: int, dry_run: bool) -> dict[str, Any]:
     if not db_path.exists():
         return {"path": str(db_path), "updated": False, "error": "missing"}
     con = sqlite3.connect(str(db_path))
     try:
         cur = con.cursor()
-        cur.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='_meta'"
-        )
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='_meta'")
         if cur.fetchone() is None:
             cur.execute("CREATE TABLE _meta(key TEXT PRIMARY KEY, value TEXT)")
+        # per-map column migration
+        cur.execute("PRAGMA table_info(maps)")
+        cols = {r[1] for r in cur.fetchall()}
+        if "farm_bit_verified" not in cols:
+            cur.execute("ALTER TABLE maps ADD COLUMN farm_bit_verified INTEGER NOT NULL DEFAULT 0")
         cur.execute("SELECT value FROM _meta WHERE key='farm_bit_verified'")
         row = cur.fetchone()
         before = row[0] if row else None
         if not dry_run:
+            cur.execute("UPDATE maps SET farm_bit_verified=1 WHERE map_id=?", (int(map_id),))
+            # global rollup: true only if all farm-candidate maps (farm_cell_count>0) verified
+            cur.execute("SELECT COUNT(*), SUM(CASE WHEN farm_bit_verified=1 THEN 1 ELSE 0 END) FROM maps WHERE farm_cell_count>0")
+            total, verified = cur.fetchone()
+            total = int(total or 0)
+            verified = int(verified or 0)
+            rollup = "true" if total > 0 and verified == total else "false"
             cur.execute(
-                "INSERT INTO _meta(key,value) VALUES('farm_bit_verified','true') "
-                "ON CONFLICT(key) DO UPDATE SET value='true'"
+                "INSERT INTO _meta(key,value) VALUES('farm_bit_verified',?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (rollup,),
             )
             con.commit()
         cur.execute("SELECT value FROM _meta WHERE key='farm_bit_verified'")
         after_row = cur.fetchone()
         after = after_row[0] if after_row else None
+        cur.execute("SELECT farm_bit_verified FROM maps WHERE map_id=?", (int(map_id),))
+        mrow = cur.fetchone()
         return {
             "path": str(db_path),
             "updated": not dry_run,
             "dry_run": dry_run,
             "before": before,
             "after": after,
+            "map_id": int(map_id),
+            "map_farm_bit_verified": bool(mrow[0]) if mrow else None,
         }
     finally:
         con.close()
@@ -135,7 +150,7 @@ def main() -> int:
         tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         tmp.replace(cell_bits_path)
 
-    db_result = _stamp_world_db(args.world_db, dry_run=args.dry_run)
+    db_result = _stamp_world_db(args.world_db, map_id=args.map_id, dry_run=args.dry_run)
     if db_result.get("error") == "missing":
         print(f"FAIL: world db missing: {args.world_db}", file=sys.stderr)
         # cell_bits may already be written; report clearly

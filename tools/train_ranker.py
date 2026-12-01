@@ -182,7 +182,9 @@ def save_artifact(
         "failure_class_vocab": LOADER_FAILURE_MAP,
         "feature_names": FEATURE_NAMES,
         "feature_order_hash": FEATURE_ORDER_HASH,
-        "ranker_disabled": bool(metrics.get("ranker_disabled", False)),
+        "ranker_disabled": bool(metrics.get("effective_disabled", metrics.get("ranker_disabled", False))),
+        "effective_disabled": bool(metrics.get("effective_disabled", metrics.get("ranker_disabled", False))),
+        "effective_disabled_reason": str(metrics.get("effective_disabled_reason", "none")),
         "ranker_disabled_tools": ranker_disabled_tools,
         "metrics": metrics,
         "model": model,
@@ -209,7 +211,7 @@ def _eval_subset(model: object, tool_vocab: dict[str, int], records: list[dict])
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--lane", choices=["generated", "measured"], default="generated")
-    parser.add_argument("--label-task", choices=["legal_only", "all"], default="legal_only")
+    parser.add_argument("--label-task", choices=["legal_only", "all"], default="legal_only", help="legacy name: means slice=legal + target=moved (not an is_legal target). Kept for artifact compat; rename to slice/target in next schema bump.")
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--force-disable", action="store_true", default=False)
     parser.add_argument("--allow-generated-live", action="store_true", default=False)
@@ -223,11 +225,18 @@ def main() -> None:
         train_recs = [r for r in train_recs if _is_legal(r)]
         val_recs = [r for r in val_recs if _is_legal(r)]
 
+    # Exclude constant-label tools from training rows (keep as controls in val/gates).
+    train_label_by_tool: dict[str, set[int]] = defaultdict(set)
+    for r in train_recs:
+        train_label_by_tool[_tool_name(r)].add(_is_positive(r))
+    constant_label_tools = sorted([t for t, ys in train_label_by_tool.items() if len(ys) < 2])
+    train_fit_recs = [r for r in train_recs if _tool_name(r) not in set(constant_label_tools)]
+
     tools = sorted({_tool_name(r) for r in train_recs + val_recs})
     tool_vocab = {t: i for i, t in enumerate(tools)}
 
-    X_train = np.array([featurize(r, tool_vocab) for r in train_recs])
-    y_train = np.array([_is_positive(r) for r in train_recs])
+    X_train = np.array([featurize(r, tool_vocab) for r in train_fit_recs])
+    y_train = np.array([_is_positive(r) for r in train_fit_recs])
     X_val = np.array([featurize(r, tool_vocab) for r in val_recs])
     y_val = np.array([_is_positive(r) for r in val_recs])
 
@@ -290,7 +299,8 @@ def main() -> None:
         "multi_legal_ge_0_40": multi_legal_share >= 0.40,
         "auc_excl_observation_ge_0_65_or_E_active_legal_ge_0_65": (auc_excl_observation.get("auc", 0.0) >= 0.65) or (e_active_legal.get("auc", 0.0) >= 0.65),
         "E_active_legal_brier_le_active_constant_brier_minus_0_015": e_active_legal.get("brier", 1.0) <= (e_active_legal.get("constant_brier", 0.0) - 0.015),
-        "E_active_legal_brier_lt_mask_only_minus_0_01": e_active_legal.get("brier", 1.0) < mask_only_brier_active - 0.01,
+        # mask_only is diagnostic (constant-1.0 predictor on legal slices; structurally weak baseline)
+        "E_active_legal_brier_lt_mask_only_minus_0_01_diagnostic": e_active_legal.get("brier", 1.0) < mask_only_brier_active - 0.01,
         "weak_tools_not_all": weak_tools_not_all,
         # Backward-compatible gates
         "C_auc_ge_0_60": float(auc) >= 0.60,
@@ -304,7 +314,18 @@ def main() -> None:
         "E_active_legal_brier_lt_mask_only_minus_0_01",
         "weak_tools_not_all",
     ]
-    ranker_disabled = (not all(gates[k] for k in primary_gate_names)) or bool(args.force_disable)
+    gate_failed = not all(gates[k] for k in primary_gate_names)
+    lane_eligible = not (args.lane == "generated" and not args.allow_generated_live)
+    force_disable = bool(args.force_disable)
+    effective_disabled = force_disable or gate_failed or (not lane_eligible)
+    if force_disable:
+        effective_disabled_reason = "force"
+    elif not lane_eligible:
+        effective_disabled_reason = "lane_generated"
+    elif gate_failed:
+        effective_disabled_reason = "gate"
+    else:
+        effective_disabled_reason = "none"
 
     weak_non_control = sorted([t for t, m in per_tool_auc.items() if m.get("weak") and not m.get("control") and not is_control_tool(t)])
     gate_tool_auc_for_disable = {t: m for t, m in per_tool_auc.items() if not m.get("control") and not is_control_tool(t)}
@@ -313,14 +334,19 @@ def main() -> None:
     else:
         ranker_disabled_tools = weak_non_control
 
-    if args.lane == "generated" and not args.allow_generated_live:
-        ranker_disabled = True
+    if not lane_eligible:
         # Global/lane disable; control tools must never be weak-disabled.
         ranker_disabled_tools = sorted([t for t in tools if not is_control_tool(t)])
 
     # Control tools can only be disabled by global/lane disable, never as weak tools.
     ranker_disabled_tools = sorted({str(t) for t in ranker_disabled_tools if not is_control_tool(t)})
 
+    # Backward compat: ranker_disabled mirrors effective_disabled.
+    ranker_disabled = effective_disabled
+
+    known_unvalidated = ["last_failure_class"] if args.lane == "generated" else []
+    if args.lane == "measured" and known_unvalidated:
+        raise SystemExit(f"measured lane has known_unvalidated_features={known_unvalidated}; populate t-1 state before training")
     metrics = {
         "lane": args.lane,
         "backend": "sklearn" if HAS_SKLEARN else "numpy_logreg",
@@ -342,9 +368,15 @@ def main() -> None:
         "mask_brier_delta_active": round(mask_only_brier_active - float(e_active_legal.get("brier", 0.0)), 4),
         "weak_tools": weak_tools,
         "weak_tools_not_all": weak_tools_not_all,
+        "constant_label_tools_excluded_from_train": constant_label_tools,
+        "known_unvalidated_features": known_unvalidated,
         "ranker_disabled_tools": ranker_disabled_tools,
         "gates": gates,
         "ranker_disabled": ranker_disabled,
+        "effective_disabled": effective_disabled,
+        "effective_disabled_reason": effective_disabled_reason,
+        "gate_failed": gate_failed,
+        "lane_eligible": lane_eligible,
         "force_disable": bool(args.force_disable),
         "allow_generated_live": bool(args.allow_generated_live),
     }

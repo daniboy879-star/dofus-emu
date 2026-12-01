@@ -199,6 +199,7 @@ def main() -> None:
     out = {
         "A_all_full": eval_condition(tr_rows, va_rows, True),
         "B_all_no_pre": eval_condition(tr_rows, va_rows, False),
+        "F_all_no_mask": eval_condition(tr_rows, va_rows, False),  # in this schema mask==pre_vector features (7,8,15)
         "C_legal_full": eval_condition(tr_leg, va_leg, True),
         "D_legal_no_pre": eval_condition(tr_leg, va_leg, False),
         "auc_excl_observation": eval_condition(tr_leg_no_obs, va_leg_no_obs, True),
@@ -213,6 +214,21 @@ def main() -> None:
     out["multi_legal_share"] = round(multi / max(n, 1), 4)
     out["multi_legal_n"] = multi
     out["decisions"] = n
+
+    # per-tool row accounting
+    tool_rows = defaultdict(lambda: {"total":0,"legal":0,"no_legal":0})
+    for r in va_rows:
+        t = tr._tool_name(r)
+        tool_rows[t]["total"] += 1
+        if tr._is_legal(r):
+            tool_rows[t]["legal"] += 1
+        else:
+            tool_rows[t]["no_legal"] += 1
+    out["per_tool_rows_val"] = dict(sorted(tool_rows.items()))
+
+    # pooled excluding controls (headline should not be flattered by always-negative controls)
+    excl_ctrl = [r for r in va_rows if not is_control_tool(tr._tool_name(r))]
+    out["A_all_full_excl_controls"] = eval_condition([r for r in tr_rows if not is_control_tool(tr._tool_name(r))], excl_ctrl, True)
 
     pta = per_tool_auc(tr_leg, va_leg)
     out["per_tool_auc"] = pta
@@ -233,7 +249,8 @@ def main() -> None:
         "multi_legal_ge_0_40": out["multi_legal_share"] >= 0.40,
         "auc_excl_observation_ge_0_65_or_E_active_legal_ge_0_65": (auc_excl >= 0.65) or (active_auc >= 0.65),
         "E_active_legal_brier_le_active_constant_brier_minus_0_015": active_brier <= (active_cb - 0.015),
-        "E_active_legal_brier_lt_mask_only_minus_0_01": active_brier < (active_mb - 0.01),
+        # mask_only is diagnostic (constant-1.0 predictor on legal slices; structurally weak baseline)
+        "E_active_legal_brier_lt_mask_only_minus_0_01_diagnostic": active_brier < (active_mb - 0.01),
         "weak_tools_not_all": out["weak_tools_not_all"],
         # Backward-compatible gate names
         "C_auc_ge_0_60": (out.get("C_legal_full") or {}).get("auc", 0.0) >= 0.60,
@@ -246,15 +263,19 @@ def main() -> None:
             "multi_legal_ge_0_40",
             "auc_excl_observation_ge_0_65_or_E_active_legal_ge_0_65",
             "E_active_legal_brier_le_active_constant_brier_minus_0_015",
-            "E_active_legal_brier_lt_mask_only_minus_0_01",
             "weak_tools_not_all",
         )
     )
 
     print(json.dumps(out, indent=2))
     if out["A_all_full"] and out["B_all_no_pre"]:
-        gap = out["A_all_full"]["auc"] - out["B_all_no_pre"]["auc"]
-        print(f"mask_gap={gap:.4f}", "LEAKY" if gap > 0.05 else "ok")
+        auc_pre_gap = out["A_all_full"]["auc"] - out["B_all_no_pre"]["auc"]
+        auc_mask_gap = out["A_all_full"]["auc"] - out["F_all_no_mask"]["auc"]
+        out["auc_pre_gap"] = round(auc_pre_gap, 4)
+        out["auc_mask_gap"] = round(auc_mask_gap, 4)
+        out["auc_mask_gap_leaky"] = bool(auc_mask_gap > 0.05)
+        print(f"auc_pre_gap={auc_pre_gap:.4f} (A-B, pre_vector contribution)")
+        print(f"auc_mask_gap={auc_mask_gap:.4f} (A-F, mask/pre features in this schema)", "LEAKY" if auc_mask_gap > 0.05 else "ok")
     print("per_tool_auc=" + json.dumps({k: v["auc"] for k, v in pta.items()}, sort_keys=True))
     print(f"ranker_disabled_recommended={out['ranker_disabled_recommended']}")
 

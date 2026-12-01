@@ -58,7 +58,7 @@ def main():
 
     cur.execute("CREATE TABLE _meta(key TEXT PRIMARY KEY, value TEXT)")
     meta = {
-        "farm_bit_verified": "false",
+        "farm_bit_verified": "false",  # global rollup: min() over farm-candidate maps; per-map in maps.farm_bit_verified
         "build": detect_build(),
         "source": "recon/static/raw + dofus-network/data/maps",
         "builder": "tools/build_world_db.py",
@@ -206,7 +206,8 @@ def main():
             bottomNeighbourId INTEGER,
             leftNeighbourId INTEGER,
             rightNeighbourId INTEGER,
-            shadowBonusOnEntities INTEGER
+            shadowBonusOnEntities INTEGER,
+            farm_bit_verified INTEGER NOT NULL DEFAULT 0
         )
         """
     )
@@ -254,8 +255,8 @@ def main():
             )
         )
     cur.executemany(
-        "INSERT OR REPLACE INTO maps VALUES (?,?,?,?,?,?,?,?,?,?)",
-        map_rows,
+        "INSERT OR REPLACE INTO maps VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        [r + (0,) for r in map_rows],
     )
     cur.execute("CREATE INDEX idx_maps_farm ON maps(farm_cell_count)")
     cur.execute("CREATE INDEX idx_maps_has_mid ON maps(has_midgroundLayer)")

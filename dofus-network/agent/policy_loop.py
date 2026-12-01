@@ -55,7 +55,8 @@ def select_action(
     mask_only_top = max(legal_mask_scored, key=lambda s: s["mask_only_score"]) if legal_mask_scored else None
 
     if ranker_disabled is None:
-        ranker_disabled = bool(getattr(ranker_fn, "ranker_disabled", False))
+        # Single canonical field; ranker_disabled kept for backward compat.
+        ranker_disabled = bool(getattr(ranker_fn, "effective_disabled", getattr(ranker_fn, "ranker_disabled", False)))
     if ranker_disabled_tools is None:
         ranker_disabled_tools = getattr(ranker_fn, "ranker_disabled_tools", [])
     # Control tools (state.snapshot, ui.*) can never be weak-disabled; only global/lane disable applies.

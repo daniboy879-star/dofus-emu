@@ -61,13 +61,17 @@ def load_ranker(
     model = payload["model"]
     tool_vocab = payload["tool_vocab"]
     metrics = payload.get("metrics", {}) if isinstance(payload.get("metrics", {}), dict) else {}
-    ranker_disabled = bool(payload.get("ranker_disabled", metrics.get("ranker_disabled", False)))
+    effective_disabled = bool(payload.get("effective_disabled", payload.get("ranker_disabled", metrics.get("effective_disabled", metrics.get("ranker_disabled", False)))))
+    effective_disabled_reason = str(payload.get("effective_disabled_reason", metrics.get("effective_disabled_reason", "none")))
     raw_disabled_tools = payload.get("ranker_disabled_tools", metrics.get("ranker_disabled_tools", []))
     # Control tools (state.snapshot, ui.*) can only be disabled by global/lane disable.
     ranker_disabled_tools = sorted({str(t) for t in (raw_disabled_tools or []) if t and not is_control_tool(t)})
     meta = {k: payload[k] for k in ("model_id", "schema_version", "lane", "label_task", "build", "trained_at", "metrics") if k in payload}
-    meta["ranker_disabled"] = ranker_disabled
+    meta["ranker_disabled"] = effective_disabled  # backward compat
+    meta["effective_disabled"] = effective_disabled
+    meta["effective_disabled_reason"] = effective_disabled_reason
     meta["ranker_disabled_tools"] = ranker_disabled_tools
+    meta["known_unvalidated_features"] = list(payload.get("known_unvalidated_features", metrics.get("known_unvalidated_features", [])))
 
     def ranker_fn(
         rel_feats: dict[str, Any],
@@ -83,6 +87,9 @@ def load_ranker(
         probs = model.predict_proba(X)[:, 1]
         return [(cand, float(p)) for cand, p in zip(legal_candidates, probs)]
 
-    ranker_fn.ranker_disabled = ranker_disabled  # type: ignore[attr-defined]
+    ranker_fn.ranker_disabled = effective_disabled  # type: ignore[attr-defined]
+    ranker_fn.effective_disabled = effective_disabled  # type: ignore[attr-defined]
+    ranker_fn.effective_disabled_reason = effective_disabled_reason  # type: ignore[attr-defined]
     ranker_fn.ranker_disabled_tools = ranker_disabled_tools  # type: ignore[attr-defined]
+    ranker_fn.known_unvalidated_features = meta["known_unvalidated_features"]  # type: ignore[attr-defined]
     return ranker_fn, meta
