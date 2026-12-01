@@ -11,143 +11,122 @@
   "buildVersion": "1.74.14",
   "c_field": {
     "bit_mapping": {
+      "directions": {
+        "bottom": {
+          "bits": [
+            2,
+            4,
+            8
+          ],
+          "helper": "r"
+        },
+        "left": {
+          "bits": [
+            8,
+            16,
+            32
+          ],
+          "helper": "s"
+        },
+        "right": {
+          "bits": [
+            1,
+            2,
+            128
+          ],
+          "helper": "a"
+        },
+        "top": {
+          "bits": [
+            32,
+            64,
+            128
+          ],
+          "helper": "o"
+        }
+      },
       "helpers": {
         "bottom_r": {
+          "bits": [
+            2,
+            4,
+            8
+          ],
           "checks": [
             {
               "bits": [
                 4
               ],
-              "condition": "e >= NB_CELLS - 2 * MAP_WIDTH",
-              "meaning": "bottom edge band -> bottom change-map flag"
-            },
-            {
-              "bits": [
-                2,
-                8
-              ],
-              "condition": "e >= NB_CELLS - MAP_WIDTH (very bottom row, only when not primary bottom bit set)",
-              "meaning": "very bottom row -> bottom change-map flag via bit 2 or 8"
+              "meaning": "primary edge bit"
             }
           ],
-          "direction": "bottom",
-          "line": 164643,
-          "offset": 7470286,
-          "snippet": "n = e >= c.NB_CELLS - 2 * c.MAP_WIDTH; if (n) if (4 & t) i = !0; else { var o = e >= c.NB_CELLS - c.MAP_WIDTH; o && (2 & t || 8 & t) && (i = !0); }"
+          "direction": "r",
+          "offset": 7472816,
+          "snippet": "function r(e, t) {\n        var i = !1,\n            n = e >= c.NB_CELLS - 2 * c.MAP_WIDTH;\n        if (n)\n            if (4 & t) i = !0;\n            else {\n                var o = e >= c.NB_CELLS - c.MAP_WIDTH;\n          "
         },
         "left_s": {
+          "bits": [
+            8,
+            16,
+            32
+          ],
           "checks": [
             {
               "bits": [
                 16
               ],
-              "condition": "e % MAP_WIDTH === 0",
-              "meaning": "left edge column -> left change-map flag"
-            },
-            {
-              "bits": [
-                8,
-                32
-              ],
-              "condition": "e % (2 * MAP_WIDTH) === 0 (inner left edge row, only when not primary left edge)",
-              "meaning": "inner left edge row -> left change-map flag via bit 8 or 32"
+              "meaning": "primary edge bit"
             }
           ],
-          "direction": "left",
-          "line": 164654,
-          "offset": 7470564,
-          "snippet": "n = e % c.MAP_WIDTH === 0; if (n) if (16 & t) i = !0; else { var o = e % (2 * c.MAP_WIDTH) === 0; o && (8 & t || 32 & t) && (i = !0); }"
+          "direction": "s",
+          "offset": 7473119,
+          "snippet": "function s(e, t) {\n        var i = !1,\n            n = e % c.MAP_WIDTH === 0;\n        if (n)\n            if (16 & t) i = !0;\n            else {\n                var o = e % (2 * c.MAP_WIDTH) === 0;\n                o && (8"
         },
         "right_a": {
+          "bits": [
+            1,
+            2,
+            128
+          ],
           "checks": [
             {
               "bits": [
                 1
               ],
-              "condition": "e % MAP_WIDTH === MAP_WIDTH - 1",
-              "meaning": "right edge column -> right change-map flag"
-            },
-            {
-              "bits": [
-                2,
-                128
-              ],
-              "condition": "(e + 1) % (2 * MAP_WIDTH) === 0 (inner right edge row, only when not primary right edge)",
-              "meaning": "inner right edge row -> right change-map flag via bit 2 or 128"
+              "meaning": "primary edge bit"
             }
           ],
-          "direction": "right",
-          "line": 164632,
-          "offset": 7470000,
-          "snippet": "n = e % c.MAP_WIDTH === c.MAP_WIDTH - 1; if (n) if (1 & t) i = !0; else { var o = (e + 1) % (2 * c.MAP_WIDTH) === 0; o && (2 & t || 128 & t) && (i = !0); }"
+          "direction": "a",
+          "offset": 7472505,
+          "snippet": "function a(e, t) {\n        var i = !1,\n            n = e % c.MAP_WIDTH === c.MAP_WIDTH - 1;\n        if (n)\n            if (1 & t) i = !0;\n            else {\n                var o = (e + 1) % (2 * c.MAP_WIDTH) === 0;\n    "
         },
         "top_o": {
+          "bits": [
+            32,
+            64,
+            128
+          ],
           "checks": [
             {
               "bits": [
                 64
               ],
-              "condition": "e <= 2 * MAP_WIDTH",
-              "meaning": "top edge band -> top change-map flag"
-            },
-            {
-              "bits": [
-                32,
-                128
-              ],
-              "condition": "e < MAP_WIDTH (very top row, only when not primary top bit set)",
-              "meaning": "very top row -> top change-map flag via bit 32 or 128"
+              "meaning": "primary edge bit"
             }
           ],
-          "direction": "top",
-          "line": 164621,
-          "offset": 7469745,
-          "snippet": "n = e <= 2 * c.MAP_WIDTH; if (n) if (64 & t) i = !0; else { var o = e < c.MAP_WIDTH; o && (32 & t || 128 & t) && (i = !0); }"
+          "direction": "o",
+          "offset": 7472225,
+          "snippet": "function o(e, t) {\n        var i = !1,\n            n = e <= 2 * c.MAP_WIDTH;\n        if (n)\n            if (64 & t) i = !0;\n            else {\n                var o = e < c.MAP_WIDTH;\n                o && (32 & t || 128 "
         }
       },
-      "literal_to_direction": {
-        "1": [
-          "right (primary edge column, a)"
-        ],
-        "128": [
-          "right (inner right edge row, a)",
-          "top (very top row, o)"
-        ],
-        "16": [
-          "left (primary left edge column, s)"
-        ],
-        "2": [
-          "right (inner right edge row, a)",
-          "bottom (very bottom row, r)"
-        ],
-        "32": [
-          "left (inner left edge row, s)",
-          "top (very top row, o)"
-        ],
-        "4": [
-          "bottom (primary bottom edge band, r)"
-        ],
-        "64": [
-          "top (primary top edge band, o)"
-        ],
-        "8": [
-          "bottom (very bottom row, r)",
-          "left (inner left edge row, s)"
-        ]
-      },
-      "notes": [
-        "Mapping is from code evidence in getChangeMapFlags and helpers s(left), a(right), o(top), r(bottom).",
-        "Bits 2,8,32,128 are reused across directions but gated by different edge-row/col conditions; do not interpret as direction-exclusive without position context."
-      ],
       "reader": {
-        "function": "n.prototype.getChangeMapFlags",
-        "line": 164667,
-        "offset": 7470874,
-        "snippet": "var n = e[i] || {}, c = n.c || 0; return 0 === c ? { left: !1, right: !1, top: !1, bottom: !1 } : { left: s(i, c), right: a(i, c), top: o(i, c), bottom: r(i, c) };"
+        "function": "getChangeMapFlags",
+        "offset": 7473455,
+        "snippet": "getChangeMapFlags = function(e, t, i) {\n        e[i] || this._logger.error(new Error('Cannot find cell data for \"' + t + '\" on cell \"' + i + '\"'));\n        var n = e[i] || {},\n            c = n.c || 0;\n        return 0 === c ? {\n           "
       },
       "source": "client/beautified/script.js"
     },
-    "bit_mapping_preserved_reason": "extractor does not derive rich bit_mapping; preserved existing mapping",
+    "bit_mapping_parsed": true,
     "evidence_offset": 7473647,
     "name": "border_change_map_mask",
     "observed_values_sample": [

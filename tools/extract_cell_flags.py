@@ -47,7 +47,107 @@ c_evidence = []
 for m in re.finditer(r'n\.c\s*\|\|\s*0;[\s\S]{0,260}?left:[\s\S]*?right:[\s\S]*?top:[\s\S]*?bottom:', src):
     c_evidence.append({"offset": m.start(), "snippet": src[m.start():m.start()+220]})
 
-# preserve rich hand-curated/previous bit_mapping when extractor cannot derive it
+def _parse_change_map_bits(src: str) -> dict | None:
+    """Parse getChangeMapFlags + its 4 direction helpers directly from source.
+    Minified-safe (regex on raw text, no newline dependence)."""
+    # Find main getChangeMapFlags that returns {left:..., right:..., top:..., bottom:...}
+    m = re.search(
+        r'getChangeMapFlags\s*=\s*function\s*\(([^)]*)\)\s*\{[\s\S]{0,500}?'
+        r'left\s*:\s*([A-Za-z_$][\w$]*)\s*\(([^)]*)\)[\s\S]{0,80}?'
+        r'right\s*:\s*([A-Za-z_$][\w$]*)\s*\(([^)]*)\)[\s\S]{0,80}?'
+        r'top\s*:\s*([A-Za-z_$][\w$]*)\s*\(([^)]*)\)[\s\S]{0,80}?'
+        r'bottom\s*:\s*([A-Za-z_$][\w$]*)\s*\(([^)]*)\)',
+        src)
+    if not m:
+        return None
+    reader_off = m.start()
+    dirs = {
+        'left': m.group(2),
+        'right': m.group(4),
+        'top': m.group(6),
+        'bottom': m.group(8),
+    }
+    # also capture the reader snippet
+    reader_snippet = src[m.start():m.start()+400]
+
+    def parse_helper(name: str) -> dict | None:
+        window_start = max(0, reader_off - 6000)
+        window = src[window_start:reader_off + 500]
+        found = None
+        abs_off = None
+        for cand in re.finditer(
+            rf'function\s+{re.escape(name)}\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*\)\s*\{{',
+            window):
+            found = cand
+            abs_off = window_start + cand.start()
+        if found is None:
+            for cand in re.finditer(
+                rf'function\s+{re.escape(name)}\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*\)\s*\{{',
+                src[:reader_off+500]):
+                found = cand
+                abs_off = cand.start()
+        if found is None or abs_off is None:
+            return None
+        raw_body = src[abs_off:abs_off+600]
+        # cut at next function definition or end of helper
+        cut = len(raw_body)
+        m_end = re.search(r'\n\s*function\s+[A-Za-z_$]', raw_body[20:])
+        if m_end:
+            cut = min(cut, 20 + m_end.start())
+        m_ret = re.search(r'return\s+Boolean\(i\)', raw_body)
+        if m_ret:
+            cut = min(cut, m_ret.end() + 5)
+        body = raw_body[:cut]
+        cell_param, mask_param = found.group(1), found.group(2)
+        bits = []
+        for a,b in re.findall(rf'\b(\d+)\s*&\s*{re.escape(mask_param)}\b|{re.escape(mask_param)}\s*&\s*\b(\d+)\b', body):
+            bits.append(int(a or b))
+        # derive conditions by looking at if-structure roughly
+        # primary: first if has single bit; else branch may have secondary bits
+        conditions = []
+        # split on first if
+        # heuristic: find "if (NUM & mask) i = !0" patterns
+        primary = re.findall(rf'if\s*\(\s*(?:{re.escape(mask_param)}\s*&\s*(\d+)|(\d+)\s*&\s*{re.escape(mask_param)})\s*\)', body)
+        primary_bits = [int(a or b) for a,b in primary[:1]] if primary else []
+        secondary_bits = [int(a or b) for a,b in primary[1:]] if len(primary) > 1 else []
+        if primary_bits:
+            conditions.append({"bits": primary_bits, "meaning": "primary edge bit"})
+        if secondary_bits:
+            conditions.append({"bits": secondary_bits, "meaning": "secondary/inner edge bits"})
+        if not conditions and bits:
+            conditions.append({"bits": sorted(set(bits)), "meaning": "bit checks (unparsed structure)"})
+        return {
+            "offset": abs_off,
+            "direction": name,
+            "bits": sorted(set(bits)),
+            "checks": conditions,
+            "snippet": body[:220],
+        }
+
+    helpers = {}
+    bit_mapping = {
+        "source": str(SRC.relative_to(ROOT)),
+        "reader": {
+            "function": "getChangeMapFlags",
+            "offset": reader_off,
+            "snippet": reader_snippet[:240],
+        },
+        "helpers": {},
+        "directions": {},
+    }
+    for direction, fn in dirs.items():
+        h = parse_helper(fn)
+        if h is None:
+            return None
+        helpers[direction] = h
+        bit_mapping["helpers"][f"{direction}_{fn}"] = h
+        bit_mapping["directions"][direction] = {
+            "helper": fn,
+            "bits": h["bits"],
+        }
+
+    return bit_mapping
+
 prev = {}
 if OUT.exists():
     try:
@@ -55,6 +155,32 @@ if OUT.exists():
     except Exception:
         prev = {}
 prev_bm = (prev.get("c_field") or {}).get("bit_mapping")
+
+parsed_bm = _parse_change_map_bits(src)
+
+# compare parsed vs previous on semantic fields only (direction bits)
+def _bm_semantic(bm):
+    if not bm:
+        return None
+    dirs = bm.get("directions")
+    if isinstance(dirs, dict):
+        return {k: sorted(v.get("bits", [])) for k, v in dirs.items()}
+    # fallback for old rich format: extract from helpers checks
+    helpers = bm.get("helpers", {})
+    out_dirs = {}
+    for k, h in helpers.items():
+        d = h.get("direction")
+        bits = h.get("bits") or []
+        if not bits:
+            for c in h.get("checks", []):
+                bits.extend(c.get("bits", []))
+        if d:
+            out_dirs[d] = sorted(set(bits))
+    return out_dirs or None
+
+parsed_sem = _bm_semantic(parsed_bm)
+prev_sem = _bm_semantic(prev_bm)
+bm_mismatch = bool(parsed_sem and prev_sem and parsed_sem != prev_sem)
 
 out = {
     "build": hashlib.sha256(src.encode()).hexdigest()[:12],
@@ -86,13 +212,22 @@ out = {
         "Farm bit (32) unobserved in sample map 147062786; requires farm-bearing map spot-check.",
     ]
 }
-if prev_bm:
+if parsed_bm:
+    out["c_field"]["bit_mapping"] = parsed_bm
+    out["c_field"]["bit_mapping_parsed"] = True
+elif prev_bm:
     out["c_field"]["bit_mapping"] = prev_bm
-    out["c_field"].setdefault("bit_mapping_preserved_reason", "extractor does not derive rich bit_mapping; preserved existing mapping")
-if c_evidence and not out["c_field"].get("bit_mapping"):
-    out["warnings"].append("c_evidence found but no rich c_field.bit_mapping present; review getChangeMapFlags")
+    out["c_field"]["bit_mapping_preserved_reason"] = "parser failed; preserved existing mapping - REVIEW REQUIRED"
+    out["warnings"].append("getChangeMapFlags bit_mapping parser failed; preserved previous mapping")
+
+if bm_mismatch:
+    out["warnings"].append(f"c_field.bit_mapping semantic mismatch: prev={prev_sem} parsed={parsed_sem}")
+    print(f"ERROR: c_field.bit_mapping semantic mismatch: prev={prev_sem} parsed={parsed_sem}", file=sys.stderr)
 OUT.parent.mkdir(parents=True, exist_ok=True)
 OUT.write_text(json.dumps(out, indent=2, sort_keys=True))
-print(json.dumps({"buildVersion": out["buildVersion"], "cell_prop_readers": prop_readers, "evidence": len(evidence), "c_evidence": len(c_evidence)}, indent=2))
+parsed_bits = (out.get("c_field") or {}).get("bit_mapping", {}).get("directions")
+print(json.dumps({"buildVersion": out["buildVersion"], "cell_prop_readers": prop_readers, "evidence": len(evidence), "c_evidence": len(c_evidence), "c_bits_parsed": bool(parsed_bits)}, indent=2))
 if not evidence:
     print("WARNING: no literal evidence found", file=sys.stderr)
+if bm_mismatch:
+    sys.exit(3)
