@@ -106,7 +106,7 @@ class TutorialDialogReply(unittest.TestCase):
                          "an open bag must be equipped, not re-pressed")
         self.assertEqual(call.args.get("object_uid"), 158323186,
                          "the quest object was chosen over the weapon")
-        self.assertEqual(call.args.get("slot"), 1,
+        self.assertEqual(call.args.get("slot"), "1",
                          "the template's own possiblePositions names the slot")
 
     def test_an_open_window_with_nothing_to_wear_is_closed(self):

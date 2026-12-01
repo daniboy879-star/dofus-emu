@@ -41,6 +41,11 @@ def worn_slot_for(obs: Dict[str, Any], uid: Any) -> Optional[str]:
     slot; the worn copy's gid is the client's own answer for where that
     template goes.
 
+    When no worn sibling is visible, fall back to the item's own
+    `possible_positions` (G99.3): the template names the slot even when nothing
+    of that type is worn yet, and the planner can pass it instead of relying on
+    the client's fallback chain.
+
     Returns the wire form, not the number: `inv.equip.slot` is declared `str`
     ("'weapon' or 0-16") and `validate_call` rejects an int, so a producer that
     returned an int was refused at the executor no matter how right the slot
@@ -51,7 +56,7 @@ def worn_slot_for(obs: Dict[str, Any], uid: Any) -> Optional[str]:
     if not isinstance(bag, dict):
         return None
     gid = None
-    declared: List[int] = []
+    possible_positions: List[Any] = []
     for row in bag.get("items") or []:
         if not isinstance(row, dict):
             continue
@@ -61,10 +66,10 @@ def worn_slot_for(obs: Dict[str, Any], uid: Any) -> Optional[str]:
         except (TypeError, ValueError):
             continue
         gid = row.get("gid")
-        try:
-            declared.append(int(row.get("gid")))
-        except (TypeError, ValueError) as exc:
-            logger.warning("[equipment_utils] gid append failed: %s", exc)
+        raw_positions = row.get("possible_positions")
+        if isinstance(raw_positions, list):
+            possible_positions = list(raw_positions)
+        break
     if gid is None:
         return None
     block = obs.get("map") if isinstance(obs.get("map"), dict) else {}
@@ -85,7 +90,14 @@ def worn_slot_for(obs: Dict[str, Any], uid: Any) -> Optional[str]:
                 break
         except (TypeError, ValueError):
             continue
-    return str(worn_slot) if worn_slot is not None else None
+    if worn_slot is not None:
+        return str(worn_slot)
+    for pos in possible_positions:
+        try:
+            return str(int(pos))
+        except (TypeError, ValueError):
+            continue
+    return None
 
 def element_named_by(obj: Dict[str, Any], row: Dict[str, Any]) -> bool:
     """Whether the objective's parameter is this element's type."""
