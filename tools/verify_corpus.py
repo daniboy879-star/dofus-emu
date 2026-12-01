@@ -84,7 +84,7 @@ def verify_lane(records: list[dict], lane: str, allowed_tools: set[str] | None) 
         if verdict not in verdict_enum:
             errors.append(f"bad verdict {verdict}: {r.get('id')}")
         # precondition vector
-        pre = r.get("pre") or r.get("preconditions") or r.get("precondition_vector")
+        pre = r.get("pre") or r.get("preconditions") or r.get("precondition_vector") or r.get("pre_vector")
         if pre is None:
             errors.append(f"missing precondition vector: {r.get('id')}")
         # tool
