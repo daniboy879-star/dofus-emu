@@ -2,10 +2,10 @@
    Replacements are performed by capture/run.py before injection. */
 (function () {
   'use strict';
-  var INSTANCE = '__INSTANCE__';
-  var GENERATION = '__GENERATION__';
-  var CLIENT_VERSION = '__CLIENT_VERSION__';
-  var COLLECTOR = '__COLLECTOR__';
+  var INSTANCE = "__INSTANCE__";
+  var GENERATION = "__GENERATION__";
+  var CLIENT_VERSION = "__CLIENT_VERSION__";
+  var COLLECTOR = "__COLLECTOR__";
   var pageSeq = __PAGE_FROM__;
   var queue = Promise.resolve();
   var dropped = 0;
@@ -71,10 +71,22 @@
   if (typeof NativeWebSocket !== 'function') return;
 
   var protoSend = NativeWebSocket.prototype.send;
+  var protoClose = NativeWebSocket.prototype.close;
 
   function tag(socket) {
     try { return socket && socket.url ? String(socket.url) : null; } catch (e) { return null; }
   }
+
+  // Who closed the socket is the difference between `end_reason=client_close`
+  // and `server_close`. A close() call while the socket is still OPEN is the
+  // client initiating; a redundant close() during teardown is not. Recorded on
+  // the instance and read back by the close listener below.
+  NativeWebSocket.prototype.close = function () {
+    try {
+      if (this.readyState === 1) this.__captureClientClose = true;
+    } catch (e) {}
+    return protoClose.apply(this, arguments);
+  };
 
   // Outbound: wrap the prototype once. Any client that calls send() on a real
   // WebSocket goes through this boundary before TLS framing.
@@ -102,7 +114,8 @@
             body: JSON.stringify({
               instance: INSTANCE, generation: GENERATION, direction: 'server',
               kind: 'text', encoding: 'utf8', payload: '',
-              socket: tag(ws), message: { type: 'socket_close', code: e.code, reason: String(e.reason || '') },
+              socket: tag(ws), message: { type: 'socket_close', code: e.code, reason: String(e.reason || ''),
+                                           client_close: !!ws.__captureClientClose },
               ts: new Date().toISOString(), tsMs: Date.now(), client_version: CLIENT_VERSION
             })
           }).catch(function () {});

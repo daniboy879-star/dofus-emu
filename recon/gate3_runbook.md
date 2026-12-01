@@ -133,6 +133,47 @@ python3 tools/gate3_capture.py validate-pilot --records <measured_all.jsonl> --v
 python3 tools/verify_corpus.py --lane measured --records <measured_all.jsonl>
 ```
 
+## Step 0 — Start the capture rig and assemble the bundle
+
+The primary capture route is the page hook (`browser_replay`): `capture/driver.js` injects
+`capture/inject.template.js` at document start, frames go to `wire/<instance>/`, and
+`tools/export_wire.py` turns that into the bundle's `frames.jsonl`. mitmproxy is only needed for
+`wss_direct`.
+
+Pre-flight order (do not reorder):
+
+1. Self-check the rig first: `node capture/smoke_rig.js` must print `"failures": []` (it runs
+   Chromium + collector + driver against a local WebSocket and asserts both directions landed).
+   Then start the rig: `./capture/supervise.sh` (or `python3 capture/run.py --instance <name>`). The
+   driver logs `hook verified: {...}`; if it logs `hook never installed`, stop — nothing is recorded.
+2. If using the TLS route, start `mitmdump` and smoke one decrypt through it before login.
+3. Declare `picker_seed` and the `pilot_maps` superset (quest map + farm candidate map + fight map) in
+   `recon/session.json` **before** the first `quest.advance`; the capture cannot change them afterwards.
+4. Log in, then open `MapComplementaryInformationsDataMessage` on each pilot map — the farm map before
+   stepping on the cell.
+5. 15–20 `quest.advance` with the ranker suppressed.
+6. Farm walk: record harvest `elementId`, `(map_id, cell_id)`, and the complementary frame seq.
+7. One non-vacuous fight.
+8. Log out through the in-game menu only (this is what makes `end_reason=client_close` true).
+
+Assemble and preflight the bundle:
+
+```bash
+python3 tools/finalize_session.py \
+  --instance <name> --session-id <sid> \
+  --build <build> --client-build-version <clientBuildVersion> \
+  --manifest recon/session.json \
+  --decisions <measured_decisions.jsonl> \
+  --maps <dir with complementary JSON> --fights <dir with fight logs>
+python3 tools/check_session_bundle.py recon/sessions/<sid>
+python3 tools/ingest_session.py recon/sessions/<sid> --out recon/sessions/<sid>/measured
+python3 tools/verify_corpus.py --session-dir recon/sessions/<sid>/measured
+```
+
+`finalize_session.py` exits nonzero if the bundle fails preflight; the captured data is kept either way.
+`verify_corpus.py --session-dir` refuses a raw bundle (ingest must run first) and requires the
+farm-control outcome (a miss is a recorded result; "never checked" is not).
+
 ## Session bundle hygiene (if using capture bundles)
 
 For `recon/sessions/<session_id>/` bundles, run:
@@ -141,7 +182,10 @@ For `recon/sessions/<session_id>/` bundles, run:
 python3 tools/check_session_bundle.py recon/sessions/<session_id>
 ```
 
-Bundle checks include required files, seq monotonicity, frame_range sanity, no unattributed `quest.advance`, unknown tools, partial-capture open window guard, and farm-control candidate warning.
+Bundle checks include required files, per-connection seq contiguity and boundaries, header/t0_wall/clock_source,
+frame_range scoped to its own connection with no overlaps, one redaction per connection with no full-ticket leak,
+`end_reason` corroborated by the close record, `connect_mode` backed by the evidence that mode produces, no
+unattributed `quest.advance`, unknown tools, partial-capture open window guard, and the farm-control outcome.
 
 ## Artifacts / evidence to keep
 

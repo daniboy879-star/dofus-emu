@@ -3,7 +3,9 @@
 
 Input contract (recon/sessions/<session_id>/):
   meta.json
-  frames.jsonl        {"seq","dir":"in|out","t_recv","raw","type"}
+  frames.jsonl        session_header + connection_boundary records, then
+                      {"seq","connection_id","dir":"in|out","t_recv","raw","type"}
+                      (seq is 0..n-1 per connection; a reconnect restarts at 0)
   decisions.jsonl     measured_logger records; frame_range [a,b]
   map_complementary/<map_id>.json
   fights/<fight_id>.jsonl
@@ -202,9 +204,26 @@ def ingest(session_dir: Path, out_dir: Path) -> dict[str, Any]:
     frames = load_jsonl(frames_path)
     decisions = load_jsonl(decisions_path)
 
-    seqs = [f.get("seq") for f in frames]
-    if seqs != list(range(1, len(frames) + 1)):
-        raise ValueError(f"frames seq not monotonic 1..n: first10={seqs[:10]}")
+    # frames.jsonl is header + boundaries + frames, and seq restarts per connection.
+    by_conn: dict[str, list[dict[str, Any]]] = {}
+    header = None
+    for r in frames:
+        kind = r.get("kind")
+        if kind == "session_header":
+            header = r
+        elif kind == "connection_boundary":
+            continue
+        else:
+            by_conn.setdefault(r.get("connection_id", "c1"), []).append(r)
+    if not by_conn:
+        raise ValueError("frames.jsonl has no frame records")
+    for cid, rows_ in by_conn.items():
+        seqs = [f.get("seq") for f in rows_]
+        if seqs != list(range(len(rows_))):
+            raise ValueError(f"{cid}: frames seq not contiguous 0..{len(rows_) - 1}: "
+                             f"first10={seqs[:10]}")
+    if header is not None and not header.get("t0_wall"):
+        raise ValueError("session_header has no t0_wall")
 
     # Assert presence first: if we know a secret, it must appear somewhere in source.
     source_blob = "\n".join([
@@ -311,6 +330,16 @@ def ingest(session_dir: Path, out_dir: Path) -> dict[str, Any]:
             assert_scrubbed(dst, ticket, access_token)
             map_files.append({"name": p.name, "sha256": sha256_text(dst), "bytes": dst.stat().st_size, "top_level_keys": list(obj.keys())[:20] if isinstance(obj, dict) else None})
 
+    # The farm-control outcome is a measurement, not a bundle-only artifact: carry it
+    # into measured/ so verify_corpus can require it instead of trusting that a run
+    # that found nothing looked the same as a run that never checked.
+    farm_check = None
+    farm_src = session_dir / "farm_control_check.json"
+    if farm_src.exists():
+        farm_check = json.loads(farm_src.read_text(encoding="utf-8"))
+        (tmp_dir / "farm_control_check.json").write_text(
+            json.dumps(farm_check, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
     ticket_form = (f"<ticket:{ticket[:6]}:{len(ticket)}>" if ticket and len(ticket) > 6 else (f"<ticket:redacted:{len(ticket)}>" if ticket else None))
     manifest = {
         "schema": "measured-session-ingest-v1",
@@ -330,6 +359,7 @@ def ingest(session_dir: Path, out_dir: Path) -> dict[str, Any]:
             "fights": fight_files,
             "map_complementary": map_files,
         },
+        "farm_control": farm_check,
         "redaction": {
             "ticket_redacted": meta.get("ticket_redacted"),
             "redaction_form": ticket_form,

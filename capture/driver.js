@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 'use strict';
 
-// Chromium launcher + CDP observer. It never injects game commands; it only
-// navigates, watches console/exceptions and reports the hook's status.
+// Chromium launcher + CDP observer. It never injects game commands; it installs
+// the passive capture hook at document start, then only navigates, watches
+// console/exceptions and reports the hook's status.
 
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const { render: renderInject } = require('./inject.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const INSTANCE = process.env.DOFUS_INSTANCE || 'default';
@@ -129,8 +131,45 @@ async function main() {
   await cmd('Runtime.enable');
   await cmd('Page.enable');
   await cmd('Log.enable');
+
+  // The hook has to exist before any page script runs: the game captures its
+  // WebSocket reference at bundle evaluation time. Injecting after navigate (or
+  // with Runtime.evaluate) misses the first connection and every early frame.
+  const hookSource = renderInject({
+    instance: INSTANCE,
+    generation: process.env.DOFUS_GENERATION || 'g0',
+    clientVersion: process.env.DOFUS_CLIENT_VERSION || 'unknown',
+    collector: process.env.DOFUS_CAPTURE_URL || 'http://127.0.0.1:8766',
+    pageFrom: process.env.DOFUS_PAGE_FROM || '0',
+  });
+  await cmd('Page.addScriptToEvaluateOnNewDocument', { source: hookSource });
+  log(`hook installed at document start (${hookSource.length} bytes)`);
+
   log('navigating to ' + PAGE_URL);
   await cmd('Page.navigate', { url: PAGE_URL });
+
+  // Prove the hook is live before pretending to capture. A page that never ran
+  // the script is indistinguishable from a quiet session in the wire files.
+  let hooked = false;
+  for (let i = 0; i < 75; i++) {
+    try {
+      const r = await cmd('Runtime.evaluate', {
+        expression: 'typeof window.__captureStatus === "function" ? window.__captureStatus() : null',
+        returnByValue: true,
+      });
+      const v = r.result && r.result.value;
+      if (v && v.instance) {
+        hooked = true;
+        log('hook verified: ' + JSON.stringify(v));
+        break;
+      }
+    } catch (e) { /* context not ready yet */ }
+    await sleep(200);
+  }
+  if (!hooked) {
+    throw new Error('capture hook never installed in the page (window.__captureStatus missing); '
+      + 'refusing to run a capture that records nothing');
+  }
 
   const statusTimer = setInterval(async () => {
     try {

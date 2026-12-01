@@ -181,6 +181,71 @@ def verify_lane(records: list[dict], lane: str, allowed_tools: set[str] | None,
     }
 
 
+def verify_session_dir(d: Path) -> dict:
+    """Guards for an ingested measured session.
+
+    Refuses a raw capture dir: a bundle is pre-label input, and validating it as a
+    dataset silently accepts rows no scrub and no window check ever touched.
+    Requires the farm-control outcome to exist (a run that found nothing and a run
+    that never checked are not the same result), and the export evidence that makes
+    the timestamps and connect_mode meaningful.
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+    manifest_path = d / "manifest.json"
+    if not manifest_path.exists():
+        hint = ""
+        if (d / "frames.jsonl").exists():
+            hint = " (this looks like a raw capture bundle; run tools/ingest_session.py first)"
+        return {
+            "lane": "session", "dir": str(d), "ok": False,
+            "errors": [f"raw session dir refused: no manifest.json in {d}{hint}"],
+            "warnings": [],
+        }
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        return {"lane": "session", "dir": str(d), "ok": False,
+                "errors": [f"manifest.json invalid: {e}"], "warnings": []}
+    if manifest.get("schema") != "measured-session-ingest-v1":
+        errors.append(f"manifest.schema {manifest.get('schema')!r} is not measured-session-ingest-v1")
+
+    fc = manifest.get("farm_control")
+    fc_file = d / "farm_control_check.json"
+    if not fc and not fc_file.exists():
+        errors.append("farm_control_check.json missing: the farm-control outcome was never recorded")
+    else:
+        try:
+            doc = fc if isinstance(fc, dict) else json.loads(fc_file.read_text(encoding="utf-8"))
+        except Exception as e:
+            doc = None
+            errors.append(f"farm_control_check.json invalid: {e}")
+        if isinstance(doc, dict):
+            if doc.get("checked") is not True:
+                errors.append("farm_control_check.json: checked is not true")
+            if "hit" not in doc:
+                errors.append("farm_control_check.json: hit missing (hit/miss must be explicit)")
+            else:
+                warnings.append(f"farm_control hit={doc.get('hit')}")
+
+    meta = manifest.get("meta") or {}
+    if not meta.get("t0_wall"):
+        errors.append("manifest.meta.t0_wall missing: frames were not exported with a clock origin")
+    clock_modes = {"mitmproxy_wallclock": "wss_direct", "page_wallclock": "browser_replay"}
+    cs = meta.get("clock_source")
+    if cs not in clock_modes:
+        errors.append(f"manifest.meta.clock_source {cs!r} is not one of {sorted(clock_modes)}")
+    else:
+        declared_mode = meta.get("connect_mode")
+        if declared_mode is not None and clock_modes[cs] != declared_mode:
+            errors.append(f"manifest.meta.clock_source {cs!r} cannot come from "
+                          f"connect_mode {declared_mode!r}")
+    if meta.get("connect_mode") and not (meta.get("frames_export") or {}).get("connections"):
+        errors.append("connect_mode declared but manifest.meta.frames_export has no connection evidence")
+
+    return {"lane": "session", "dir": str(d), "ok": not errors, "errors": errors, "warnings": warnings}
+
+
 def verify_split(train: list[dict], val: list[dict]) -> dict:
     errors = []
     train_ids = {r.get("id") or content_id(r) for r in train}
@@ -213,6 +278,8 @@ def main():
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument("--allow-legacy", action="store_true", help="explicitly allow legacy non-measured-decision-v1 rows (migration only)")
+    ap.add_argument("--session-dir", type=Path, default=None,
+                    help="ingested measured session dir to guard-check (refuses a raw capture bundle)")
     args = ap.parse_args()
     allowed_tools = load_allowed_tools()
     train = load_jsonl(TRAIN)
@@ -220,14 +287,18 @@ def main():
     harvest = load_jsonl(HARVEST)
 
     reports = []
-    if harvest:
-        reports.append(verify_lane(harvest, "measured", allowed_tools, allow_legacy=args.allow_legacy))
-    if train or val:
-        gen = train + val
-        reports.append(verify_lane(gen, "generated", allowed_tools, allow_legacy=args.allow_legacy))
-        reports.append(verify_split(train, val))
+    if args.session_dir is not None:
+        # Session guards only: a targeted check must not be drowned by the corpus
+        # lanes' unrelated state (e.g. a generated harvest staging file).
+        reports.append(verify_session_dir(args.session_dir))
     else:
-        if not harvest:
+        if harvest:
+            reports.append(verify_lane(harvest, "measured", allowed_tools, allow_legacy=args.allow_legacy))
+        if train or val:
+            gen = train + val
+            reports.append(verify_lane(gen, "generated", allowed_tools, allow_legacy=args.allow_legacy))
+            reports.append(verify_split(train, val))
+        else:
             print(json.dumps({"status": "NO_DATA", "errors": ["no corpus files found"]}, indent=2))
             sys.exit(1)
 

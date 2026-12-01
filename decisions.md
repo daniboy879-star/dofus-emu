@@ -85,3 +85,26 @@
   `expected_verdict_desired`; `--strict` fails on either; bidirectional mutations (ambient
   drift into a no-op, small real change, dict reorder incl. failure_class); `verifier_build`
   = sha256(verifier.py)[:12], fails on a dirty verifier.py unless `--allow-dirty`.
+
+## 2026-12-01 — Capture route: the page hook is the primary path, and it now actually runs
+
+- **Primary route is `browser_replay`** (page hook `capture/inject.template.js` → `capture/collector.js` →
+  `wire/<instance>/`), not mitmproxy. The hook sees frames at the JS boundary with no CA install and no
+  pinning fight, which is the only difference that matters on a device we do not control. The mitmproxy
+  route (`tools/export_flows.py`, `SSLKEYLOGFILE`, `--mode regular@8080`) is retained for `wss_direct`
+  and as a cross-check when the hook yields nothing.
+- **The hook was never injected.** `capture/driver.js` only navigated and polled `window.__captureStatus`;
+  `capture/inject.template.js` was dead code. A capture would have produced an empty `wire/` and looked
+  exactly like a quiet session. `driver.js` now renders the template (`capture/inject.js`, JSON-escaped
+  substitution) and installs it with `Page.addScriptToEvaluateOnNewDocument` **before** `Page.navigate`,
+  then refuses to run if the hook never reports in.
+- **Clock source is `page_wallclock`** for this route (`ts_ms` from the hook, ms epoch), versus
+  `mitmproxy_wallclock` for the TLS route. `frames.jsonl`/`meta.json` carry it, and the validators reject
+  a clock source that cannot come from the declared `connect_mode`.
+- **`frames.jsonl` is the same frame/reconnect contract on both routes**: header, `connection_boundary`
+  open/close, per-connection `seq` 0..n-1, `t_recv` relative to `t0_wall`. The wire exporter additionally
+  keeps `wire_seq`, so a decision recorded against the collector's global seq still resolves after
+  per-connection renumbering. `session.local.json` is the only place the full ticket-carrying URL lives.
+- **`end_reason` is derived, not declared**: the hook marks `close()` called while the socket is OPEN as
+  client-initiated, and the bundle preflight fails `client_close`/`server_close` that contradicts the close
+  record. A capture with no close record cannot claim either.
