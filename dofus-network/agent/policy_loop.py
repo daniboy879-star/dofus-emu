@@ -41,6 +41,13 @@ def select_action(
     rel_feats["obs"] = obs
     legal, all_annotated = mask_candidates(candidates, obs)
     rel_feats["legal_alternatives"] = len(legal)
+    planned_tool = target.get("action") or target.get("tool")
+    if planned_tool:
+        planned_args = target.get("args") if isinstance(target.get("args"), dict) else {}
+        rel_feats["target_action_legal"] = any(
+            c.get("tool") == planned_tool and (c.get("args") or {}) == planned_args
+            for c in legal
+        )
 
     mask_only_scores = [
         {

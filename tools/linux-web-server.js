@@ -36,6 +36,7 @@ const server = http.createServer(async (req, res) => {
   const parsedUrl = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
   const urlPath = parsedUrl.pathname;
   const noStore = urlPath.startsWith('/build/') ||
+    urlPath.startsWith('/__agent/') ||
     urlPath === '/manifest.json' ||
     urlPath === '/assetsVersions.json' ||
     urlPath === '/standalone.html' ||
@@ -95,6 +96,25 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // The desktop host normally injects these at document start. Linux capture
+  // serves the same agent bus only when autopilot explicitly requests it.
+  const agentAssets = {
+    '/__agent/contracts.generated.js': path.join(ROOT, 'scripts', 'contracts.generated.js'),
+    '/__agent/mobile-disguise.js': path.join(ROOT, 'scripts', 'mobile-disguise.js'),
+  };
+  if (agentAssets[urlPath]) {
+    fs.readFile(agentAssets[urlPath], (err, data) => {
+      if (err) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(data);
+    });
+    return;
+  }
+
   // The capture rig injects its JS hook before the bundle runs. Constants are
   // substituted server-side from the environment set by capture/run.py.
   if (urlPath === '/__capture/inject.js') {
@@ -148,7 +168,10 @@ const server = http.createServer(async (req, res) => {
       }
       const qs = injectParams.toString();
       const src = '/__capture/inject.js' + (qs ? '?' + qs : '');
-      body = Buffer.from(String(data).replace(/<head>/i, `<head><script src="${src}"></script>`));
+      const agentScripts = parsedUrl.searchParams.get('agent') === '1'
+        ? '<script src="/__agent/contracts.generated.js"></script><script src="/__agent/mobile-disguise.js"></script>'
+        : '';
+      body = Buffer.from(String(data).replace(/<head>/i, `<head><script src="${src}"></script>${agentScripts}`));
     }
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
     res.end(body);

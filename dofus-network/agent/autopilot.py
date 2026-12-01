@@ -3363,23 +3363,29 @@ class Autopilot:
             logger.warning("[autopilot] global lock path unlink failed: %s", exc)
 
     def _warn_if_no_bridge(self) -> None:
-        """Say it once, up front, instead of grinding 6 s per directive."""
-        from agent.bridge import bridge_port, reachable
+        """Wait for the capture browser when requested, then fail closed."""
+        from agent.bridge import bridge_port, reachable, state_dir
 
+        wait_s = max(0.0, float(os.environ.get("AUTOPILOT_BRIDGE_WAIT_S", "0") or 0))
+        deadline = time.monotonic() + wait_s
+        while not reachable():
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
         if reachable():
             return
         port = bridge_port()
         msg = (
             "[autopilot] FATAL: no client bridge answering on 127.0.0.1:%d.\n"
-            "[autopilot]   The app publishes its port to LOCALAPPDATA\\DofusFarm\\bridge_port.txt;\n"
+            "[autopilot]   The app publishes its port to %s;\n"
             "[autopilot]   a stale file means the app is not running, or its bridge never bound.\n"
             "[autopilot]   A port held by another process is the usual cause: the bridge logs\n"
             "[autopilot]   '[AGENT] directive bridge listening on ...' when it binds.\n"
             "[autopilot]   Refusing to run: every directive would fail and the run would look like it finished."
-            % port
+            % (port, state_dir() / "bridge_port.txt")
         )
         print(msg)
-        logger.warning(msg)
+        logger.debug(msg)
         raise SystemExit(3)
     BRAIN_FINAL_STATES = ("reused", "started", "no_interpreter")
 
@@ -4596,6 +4602,13 @@ class Autopilot:
             target.setdefault("action", call.tool)
             target.setdefault("tool", call.tool)
             args = dict(call.args or {})
+            target.setdefault("args", args)
+            target.setdefault("kind", {
+                "quest.advance": "quest",
+                "farm.start": "farm",
+                "fight.join": "fight",
+                "nav.goto": "nav",
+            }.get(call.tool, "action"))
             for k in ("quest_id", "questId", "step_id", "stepId", "objective_id", "objectiveId",
                       "npc_id", "npcId", "map_id", "mapId", "cell_id", "cellId", "expected_reply_ids"):
                 if k in args and args[k] is not None:

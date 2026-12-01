@@ -53,9 +53,17 @@ def state_seeking_fallback(
             tool, args = "ui.close_window", {}
         else:
             tool, args = "state.snapshot", {}
+    elif target.get("action") not in (None, "", "state.snapshot") and rel_feats.get("target_action_legal", True):
+        # The rule/planner candidate remains the primary driver in measured mode.
+        # Predicates have already masked it legal; do not replace every productive
+        # farm/fight/quest action with a read merely because the ranker is off.
+        # An explicitly masked planner action must never bypass the predicate gate.
+        tool = str(target["action"])
+        raw_args = target.get("args")
+        args = dict(raw_args) if isinstance(raw_args, dict) else {}
     elif not rel_feats.get("on_target_map") and target.get("map_id") is not None and target.get("map_id") != obs.get("map_id"):
         tool, args = "nav.goto", {"map_id": target["map_id"]}
-    elif target.get("kind") == "quest":
+    elif target.get("kind") == "quest" and rel_feats.get("target_action_legal", True):
         if rel_feats.get("target_npc_visible") and not rel_feats.get("dialog_open"):
             tool, args = "quest.advance", {"npc_id": target["npc_id"]}
         elif not rel_feats.get("target_npc_visible") and target.get("npc_cell") is not None:

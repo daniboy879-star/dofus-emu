@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 'use strict';
 
-// Chromium launcher + CDP observer. It never injects game commands; it installs
-// the passive capture hook at document start, then only navigates, watches
-// console/exceptions and reports the hook's status.
+// Chromium launcher + CDP observer. Passive by default; when DOFUS_AGENT_BRIDGE=1
+// it also exposes the local directive bridge used by agent.autopilot.
 
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const os = require('os');
+const crypto = require('crypto');
 const { render: renderInject } = require('./inject.js');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -31,6 +32,18 @@ function findChrome() {
 const CHROME = findChrome();
 const PROFILE = process.env.DOFUS_PROFILE || path.join(ROOT, 'capture', 'profile', INSTANCE);
 const DURATION_MS = parseInt(process.env.DOFUS_DURATION_MS || '0', 10);
+const AGENT_BRIDGE = /^(1|true|yes)$/i.test(process.env.DOFUS_AGENT_BRIDGE || '');
+const BRIDGE_STATE_DIR = path.join(process.env.LOCALAPPDATA || os.homedir(), 'DofusFarm');
+const BRIDGE_PORT_FILE = path.join(BRIDGE_STATE_DIR, 'bridge_port.txt');
+const BRIDGE_PORTS = (process.env.DOFUS_BRIDGE_PORTS || '8893-8899').split(/[,:]/).flatMap((part) => {
+  const m = /^(\d+)(?:-(\d+))?$/.exec(part.trim());
+  if (!m) return [];
+  const first = Number(m[1]);
+  const last = m[2] ? Number(m[2]) : first;
+  return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+});
+let bridgeServer = null;
+let bridgePort = null;
 const LOG_DIR = path.join(ROOT, 'capture', 'logs');
 fs.mkdirSync(LOG_DIR, { recursive: true });
 const LOG_FILE = path.join(LOG_DIR, INSTANCE + '.log');
@@ -60,6 +73,128 @@ async function waitForCdp() {
   throw new Error('CDP endpoint never came up on port ' + CDP_PORT);
 }
 
+function runToken() {
+  if (process.env.DOFUS_RUN_TOKEN) return process.env.DOFUS_RUN_TOKEN;
+  fs.mkdirSync(BRIDGE_STATE_DIR, { recursive: true, mode: 0o700 });
+  const secretPath = path.join(BRIDGE_STATE_DIR, 'local_secret');
+  try {
+    const existing = fs.readFileSync(secretPath, 'utf8').trim();
+    if (existing) return existing;
+  } catch (e) {}
+  const token = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.writeFileSync(secretPath, token + '\n', { mode: 0o600, flag: 'wx' });
+    return token;
+  } catch (e) {
+    return fs.readFileSync(secretPath, 'utf8').trim();
+  }
+}
+
+function clearPublishedPort() {
+  if (bridgePort === null) return;
+  try {
+    if (fs.readFileSync(BRIDGE_PORT_FILE, 'utf8').trim() === String(bridgePort)) {
+      fs.unlinkSync(BRIDGE_PORT_FILE);
+    }
+  } catch (e) {}
+}
+
+async function startAgentBridge(cmd) {
+  const token = runToken();
+  const sendJson = (res, code, value) => {
+    const body = JSON.stringify(value);
+    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
+    res.end(body);
+  };
+  const handler = (req, res) => {
+    const host = String(req.headers.host || '').split(':')[0];
+    if (!['127.0.0.1', 'localhost', '::1'].includes(host)) return sendJson(res, 403, { ok: false, error: 'forbidden host' });
+    if (req.headers.authorization !== 'Bearer ' + token) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    if (req.method === 'GET' && url.pathname === '/') {
+      return sendJson(res, 200, { ok: true, service: 'linux-cdp-directive-bridge', instance: INSTANCE, port: bridgePort });
+    }
+    if (req.method === 'GET' && url.pathname === '/agent/health') {
+      return sendJson(res, 200, {
+        instances: 1,
+        port: bridgePort,
+        service: 'linux-cdp-directive-bridge',
+        status: 'ok',
+        time: Math.floor(Date.now() / 1000),
+      });
+    }
+    if (req.method !== 'POST' || url.pathname !== '/directive') {
+      return sendJson(res, 404, { ok: false, error: 'unknown route' });
+    }
+    if (!/^application\/json(?:\s*;|$)/i.test(String(req.headers['content-type'] || ''))) {
+      return sendJson(res, 415, { ok: false, error: 'Content-Type must be application/json' });
+    }
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 1048576) req.destroy();
+    });
+    req.on('end', async () => {
+      let payload;
+      try {
+        payload = JSON.parse(body || '{}');
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, error: 'invalid directive JSON: ' + e.message });
+      }
+      const target = payload.target_instance;
+      if (target && target !== 'default' && target !== 'all' && target !== INSTANCE) {
+        return sendJson(res, 200, { ok: false, id: payload.id || '', error: "instance '" + target + "' is not an active client window (active: " + INSTANCE + ')' });
+      }
+      const expression = 'window.__agentDirectiveWithSnapshot ? window.__agentDirectiveWithSnapshot({payload:'
+        + JSON.stringify(payload) + ',id:' + JSON.stringify(payload.id == null ? '' : String(payload.id))
+        + ',target:' + JSON.stringify(INSTANCE) + '}) : JSON.stringify({ok:false,error:"__agentDirectiveWithSnapshot missing"})';
+      try {
+        const answer = await cmd('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        let value = answer.result && answer.result.value;
+        if (typeof value === 'string') {
+          try { value = JSON.parse(value); } catch (e) { value = { ok: false, error: value }; }
+        }
+        if (!value || typeof value !== 'object') value = { ok: false, error: 'empty directive response' };
+        return sendJson(res, 200, value);
+      } catch (e) {
+        return sendJson(res, 200, { ok: false, id: payload.id || '', error: "directive '" + (payload.tool || payload.directive || '') + "' timed out or the client page is not ready: " + e.message });
+      }
+    });
+  };
+  for (const port of BRIDGE_PORTS) {
+    const server = http.createServer(handler);
+    try {
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, '127.0.0.1', resolve);
+      });
+      bridgeServer = server;
+      bridgePort = port;
+      fs.mkdirSync(BRIDGE_STATE_DIR, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(BRIDGE_PORT_FILE, String(port) + '\n', { mode: 0o600 });
+      log('[AGENT] directive bridge listening on http://127.0.0.1:' + port + '/directive');
+      return;
+    } catch (e) {
+      try { server.close(); } catch (ignored) {}
+    }
+  }
+  throw new Error('no directive bridge port available in ' + BRIDGE_PORTS.join(','));
+}
+
+async function waitForAgentBus(cmd) {
+  for (let i = 0; i < 150; i++) {
+    try {
+      const r = await cmd('Runtime.evaluate', {
+        expression: 'typeof window.__agentDirectiveWithSnapshot === "function" || typeof window.__agentDirective === "function"',
+        returnByValue: true,
+      });
+      if (r.result && r.result.value === true) return;
+    } catch (e) {}
+    await sleep(200);
+  }
+  throw new Error('agent directive bus never installed (mobile-disguise.js missing or failed); refusing a silent autopilot');
+}
+
 async function main() {
   fs.mkdirSync(PROFILE, { recursive: true });
   const headed = /^(0|false|no)$/i.test(process.env.DOFUS_HEADLESS || '') || /^(1|true|yes)$/i.test(process.env.DOFUS_HEADED || '');
@@ -86,6 +221,11 @@ async function main() {
   const child = spawn(CHROME, args, { stdio: ['ignore', 'ignore', 'pipe'] });
   child.stderr.on('data', (c) => log('chrome: ' + String(c).trim()));
   const shutdown = async () => {
+    if (bridgeServer) {
+      try { await new Promise((resolve) => bridgeServer.close(resolve)); } catch (e) {}
+      bridgeServer = null;
+    }
+    clearPublishedPort();
     if (child.exitCode === null) { try { child.kill('SIGTERM'); } catch (e) {} }
     try { fs.closeSync(logFd); } catch (e) {}
   };
@@ -169,6 +309,11 @@ async function main() {
   if (!hooked) {
     throw new Error('capture hook never installed in the page (window.__captureStatus missing); '
       + 'refusing to run a capture that records nothing');
+  }
+
+  if (AGENT_BRIDGE) {
+    await waitForAgentBus(cmd);
+    await startAgentBridge(cmd);
   }
 
   const statusTimer = setInterval(async () => {
