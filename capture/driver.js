@@ -13,7 +13,20 @@ const ROOT = path.resolve(__dirname, '..');
 const INSTANCE = process.env.DOFUS_INSTANCE || 'default';
 const PAGE_URL = process.env.DOFUS_PAGE_URL || 'http://127.0.0.1:8765/standalone.html?capture=1';
 const CDP_PORT = parseInt(process.env.DOFUS_CDP_PORT || '9223', 10);
-const CHROME = process.env.DOFUS_CHROME || '/usr/bin/chromium';
+function findChrome() {
+  if (process.env.DOFUS_CHROME) return process.env.DOFUS_CHROME;
+  const { execSync } = require('child_process');
+  const fs = require('fs');
+  for (const c of ['chromium', 'chromium-browser', 'google-chrome-stable', 'google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome-stable']) {
+    try {
+      if (c.startsWith('/')) { if (fs.existsSync(c)) return c; continue; }
+      const p = execSync(`command -v ${c}`, { encoding: 'utf8', stdio: ['ignore','pipe','ignore'] }).trim();
+      if (p) return p;
+    } catch (e) {}
+  }
+  return null;
+}
+const CHROME = findChrome();
 const PROFILE = process.env.DOFUS_PROFILE || path.join(ROOT, 'capture', 'profile', INSTANCE);
 const DURATION_MS = parseInt(process.env.DOFUS_DURATION_MS || '0', 10);
 const LOG_DIR = path.join(ROOT, 'capture', 'logs');
@@ -64,6 +77,9 @@ async function main() {
     '--force-device-scale-factor=1',
     'about:blank'
   ];
+  if (!CHROME) {
+    throw new Error('No Chromium/Chrome found. Set DOFUS_CHROME or install chromium/google-chrome-stable.');
+  }
   log('launching ' + CHROME + ' ' + args.join(' '));
   const child = spawn(CHROME, args, { stdio: ['ignore', 'ignore', 'pipe'] });
   child.stderr.on('data', (c) => log('chrome: ' + String(c).trim()));

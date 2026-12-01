@@ -61,6 +61,22 @@ def main() -> int:
     ap.add_argument("--duration", type=int, default=0, help="seconds; 0 = forever")
     args = ap.parse_args()
 
+    import shutil
+    for cmd in ["node", sys.executable]:
+        if shutil.which(cmd) is None and not Path(cmd).exists():
+            print(f"[run] missing required command: {cmd}", file=sys.stderr)
+            return 1
+    if not args.no_browser:
+        chrome = os.environ.get("DOFUS_CHROME")
+        if chrome:
+            if not Path(chrome).exists() and shutil.which(chrome) is None:
+                print(f"[run] DOFUS_CHROME not found: {chrome}", file=sys.stderr)
+                return 1
+        else:
+            found = any(shutil.which(c) for c in ["chromium", "chromium-browser", "google-chrome-stable", "google-chrome"])
+            if not found:
+                print("[run] no Chromium/Chrome found; set DOFUS_CHROME or install chromium, or use --no-browser", file=sys.stderr)
+                return 1
     version = client_version()
     (CAPTURE / "version.json").write_text(json.dumps(version, indent=2) + "\n")
     env = os.environ.copy()
@@ -94,16 +110,32 @@ def main() -> int:
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
 
+    def wait_healthy(url: str, timeout_s: float = 15.0) -> bool:
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            if healthy(url):
+                return True
+            time.sleep(0.2)
+        return False
+
     collector_url = f"http://127.0.0.1:{args.collector_port}/__health"
     if not healthy(collector_url):
         env["DOFUS_GENERATION"] = "collector-boot"
         children.append(subprocess.Popen(["node", str(CAPTURE / "collector.js")], cwd=ROOT, env=env))
+        if not wait_healthy(collector_url):
+            print(f"[run] collector failed to become healthy: {collector_url}", file=sys.stderr)
+            stop_children()
+            return 1
 
     web_url = f"http://127.0.0.1:{args.web_port}/standalone.html"
     if not healthy(web_url):
         env["DOFUS_GENERATION"] = "web-boot"
         children.append(subprocess.Popen(
             ["node", str(ROOT / "tools" / "linux-web-server.js")], cwd=ROOT, env=env))
+        if not wait_healthy(web_url):
+            print(f"[run] web server failed to become healthy: {web_url}", file=sys.stderr)
+            stop_children()
+            return 1
 
     children.append(subprocess.Popen(
         [sys.executable, str(CAPTURE / "decode_loop.py"), "--instance", args.instance],
