@@ -1,0 +1,14 @@
+id: VC-011
+name: Stale feature hash recorded for schema file
+category: stale_feature_hashes
+severity: low
+description: Records the current feature schema hash as a verification canary; absence
+  of an expected hash is not a failure in skeleton mode.
+artifacts:
+- dofus-network/agent/feature_schema.py
+check:
+  kind: feature_schema_hash_match
+  schema_file: dofus-network/agent/feature_schema.py
+tags:
+- feature-hash
+- schema

@@ -1,0 +1,18 @@
+id: VC-009
+name: Synthetic shortcut conditioning via activity->verdict purity
+category: synthetic_shortcut_conditioning
+severity: medium
+description: Activity labels can become synthetic shortcuts when data generation couples
+  activity to outcome too tightly.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_tool_outcome_shortcut
+  tool_field: activity
+  label_field: verdict
+  min_rows_per_tool: 20
+  purity_threshold: 0.99
+  limit: 100000
+tags:
+- synthetic-shortcut
+- activity

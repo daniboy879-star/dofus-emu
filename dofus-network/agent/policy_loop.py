@@ -1,0 +1,139 @@
+"""Gated decision loop sitting between observation and execution."""
+from dataclasses import dataclass
+from typing import Any, Callable
+from agent.feature_schema import is_control_tool
+from agent.predicates import mask_candidates
+from agent.relational_features import compute_relational_features
+
+
+@dataclass
+class DecisionResult:
+    chosen: dict[str, Any]
+    confidence: float
+    source: str  # "ranker" | "ranker_suppressed" | "state_seeking_fallback" | "conformal_fallback"
+    relational_features: dict[str, Any]
+    all_annotated: list[dict[str, Any]]
+    conformal: dict[str, Any] | None = None
+    mask_only_top: dict[str, Any] | None = None
+    mask_only_scores: list[dict[str, Any]] | None = None
+
+
+def select_action(
+    obs: dict[str, Any],
+    target: dict[str, Any],
+    candidates: list[dict[str, Any]],
+    ranker_fn: Callable[[dict[str, Any], list[dict[str, Any]]], list[tuple[dict[str, Any], float]]],
+    fallback_fn: Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], dict[str, Any]],
+    last_failure_class: str = "none",
+    steps_since_world_change: int = 0,
+    min_confidence: float = 0.50,
+    ranker_disabled: bool | None = None,
+    ranker_disabled_tools: set[str] | list[str] | tuple[str, ...] | None = None,
+    conformal_gate: Any = None,
+) -> DecisionResult:
+    rel_feats = compute_relational_features(
+        obs=obs,
+        target=target,
+        last_failure_class=last_failure_class,
+        steps_since_world_change=steps_since_world_change,
+    )
+    rel_feats["target"] = target
+    rel_feats["obs"] = obs
+    legal, all_annotated = mask_candidates(candidates, obs)
+    rel_feats["legal_alternatives"] = len(legal)
+
+    mask_only_scores = [
+        {
+            "tool": c.get("tool", ""),
+            "args": c.get("args", {}),
+            "mask_only_score": float(c.get("mask_only_score", 0.0)),
+            "is_legal": bool(c.get("is_legal", False)),
+        }
+        for c in all_annotated
+    ]
+    legal_mask_scored = [s for s in mask_only_scores if s["is_legal"]]
+    mask_only_top = max(legal_mask_scored, key=lambda s: s["mask_only_score"]) if legal_mask_scored else None
+
+    if ranker_disabled is None:
+        ranker_disabled = bool(getattr(ranker_fn, "ranker_disabled", False))
+    if ranker_disabled_tools is None:
+        ranker_disabled_tools = getattr(ranker_fn, "ranker_disabled_tools", [])
+    # Control tools (state.snapshot, ui.*) can never be weak-disabled; only global/lane disable applies.
+    disabled_tools = {str(t) for t in (ranker_disabled_tools or []) if t and not is_control_tool(t)}
+
+    # Explicit guard: when ranker is globally/lane disabled, never call model for scoring.
+    if legal and not ranker_disabled:
+        scored = ranker_fn(rel_feats, legal)
+        ranked = sorted(scored, key=lambda x: x[1], reverse=True)
+        best_cand, best_score = ranked[0]
+        best_tool = str(best_cand.get("tool", ""))
+
+        if best_tool in disabled_tools:
+            fallback_cand = fallback_fn(obs, target, rel_feats)
+            return DecisionResult(
+                chosen=fallback_cand,
+                confidence=float(best_score),
+                source="ranker_suppressed",
+                relational_features=rel_feats,
+                all_annotated=all_annotated,
+                mask_only_top=mask_only_top,
+                mask_only_scores=mask_only_scores,
+            )
+
+        if conformal_gate is not None:
+            if hasattr(conformal_gate, "gate_ranked_candidates"):
+                gate_decision = conformal_gate.gate_ranked_candidates(ranked)
+            else:
+                gate_decision = conformal_gate(ranked)
+            accepted = bool(getattr(gate_decision, "accepted", False))
+            gate_chosen = getattr(gate_decision, "chosen", None)
+            gate_info = {
+                "accepted": accepted,
+                "threshold": float(getattr(gate_decision, "threshold", float("nan"))),
+                "reason": str(getattr(gate_decision, "reason", "")),
+                "prediction_set_size": len(getattr(gate_decision, "prediction_set", []) or []),
+            }
+            if accepted and gate_chosen is not None:
+                return DecisionResult(
+                    chosen=gate_chosen,
+                    confidence=float(best_score),
+                    source="ranker",
+                    relational_features=rel_feats,
+                    all_annotated=all_annotated,
+                    conformal=gate_info,
+                    mask_only_top=mask_only_top,
+                    mask_only_scores=mask_only_scores,
+                )
+            fallback_cand = fallback_fn(obs, target, rel_feats)
+            return DecisionResult(
+                chosen=fallback_cand,
+                confidence=float(best_score),
+                source="conformal_fallback",
+                relational_features=rel_feats,
+                all_annotated=all_annotated,
+                conformal=gate_info,
+                mask_only_top=mask_only_top,
+                mask_only_scores=mask_only_scores,
+            )
+
+        if best_score >= min_confidence:
+            return DecisionResult(
+                chosen=best_cand,
+                confidence=best_score,
+                source="ranker",
+                relational_features=rel_feats,
+                all_annotated=all_annotated,
+                mask_only_top=mask_only_top,
+                mask_only_scores=mask_only_scores,
+            )
+
+    fallback_cand = fallback_fn(obs, target, rel_feats)
+    return DecisionResult(
+        chosen=fallback_cand,
+        confidence=1.0,
+        source="state_seeking_fallback",
+        relational_features=rel_feats,
+        all_annotated=all_annotated,
+        mask_only_top=mask_only_top,
+        mask_only_scores=mask_only_scores,
+    )

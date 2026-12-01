@@ -1,0 +1,16 @@
+id: VC-017
+name: Provenance lane consistency
+category: data_integrity
+severity: high
+description: Generated corpus rows must carry the expected provenance lane; mixed
+  provenance can invalidate measured-vs-generated claims.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_provenance_consistent
+  field: provenance
+  expected: generated
+  limit: 100000
+tags:
+- provenance
+- integrity

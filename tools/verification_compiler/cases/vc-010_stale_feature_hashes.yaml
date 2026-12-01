@@ -1,0 +1,16 @@
+id: VC-010
+name: Stale feature hash vs ranker artifact
+category: stale_feature_hashes
+severity: critical
+description: Model artifacts must record a feature schema hash compatible with current
+  FEATURE_NAMES; stale hashes invalidate training/eval comparability.
+artifacts:
+- models/ranker_generated.pkl
+- dofus-network/agent/feature_schema.py
+check:
+  kind: feature_schema_hash_match
+  schema_file: dofus-network/agent/feature_schema.py
+  artifact_file: models/ranker_generated.pkl
+tags:
+- feature-hash
+- model-artifact

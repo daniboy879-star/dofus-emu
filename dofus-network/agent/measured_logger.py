@@ -1,0 +1,89 @@
+"""Measured-lane trajectory logger joining DecisionResult, QuestAdvanceProbe, and verifier."""
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+VOLATILE_KEYS = {"t_dispatch", "t_recv", "session_id", "timestamp"}
+
+
+def canonical_id(record: dict[str, Any]) -> str:
+    clean = {k: v for k, v in record.items() if k not in VOLATILE_KEYS}
+    blob = json.dumps(clean, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()[:16]
+
+
+class MeasuredTrajectoryLogger:
+    def __init__(self, out_path: Path, build_hash: str) -> None:
+        self.out_path = out_path
+        self.build_hash = build_hash
+        self.out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def log_step(
+        self,
+        decision_id: str,
+        state: dict[str, Any],
+        decision_result: Any,
+        verifier_verdict: str,
+        delta: dict[str, Any],
+        failure_class: str = "none",
+        inbound_replies: list[dict[str, Any]] | None = None,
+        activity: str = "default",
+    ) -> list[dict[str, Any]]:
+        """Emit 1 executed record + N masked-out near-miss records for the same state."""
+        written = []
+        chosen = decision_result.chosen
+
+        exec_rec = {
+            "decision_id": decision_id,
+            "provenance": "measured",
+            "build": self.build_hash,
+            "activity": activity,
+            "state": state,
+            "relational_features": decision_result.relational_features,
+            "candidate": {"tool": chosen["tool"], "args": chosen.get("args", {})},
+            "pre_vector": chosen.get("pre_vector", {}),
+            "is_legal": chosen.get("is_legal", True),
+            "executed": True,
+            "source": decision_result.source,
+            "pred_prob": decision_result.confidence,
+            "verifier_verdict": verifier_verdict,
+            "delta": delta,
+            "failure_class": failure_class,
+            "inbound_replies": inbound_replies or [],
+            "near_miss": verifier_verdict != "world_changed",
+        }
+        exec_rec["id"] = canonical_id(exec_rec)
+        written.append(exec_rec)
+
+        for cand in decision_result.all_annotated:
+            if cand.get("is_legal", True):
+                continue
+            nm_rec = {
+                "decision_id": decision_id,
+                "provenance": "measured",
+                "build": self.build_hash,
+                "activity": activity,
+                "state": state,
+                "relational_features": decision_result.relational_features,
+                "candidate": {"tool": cand["tool"], "args": cand.get("args", {})},
+                "pre_vector": cand.get("pre_vector", {}),
+                "is_legal": False,
+                "blocked": cand.get("blocked"),
+                "executed": False,
+                "source": "masked_out",
+                "pred_prob": 0.0,
+                "verifier_verdict": "masked_illegal",
+                "delta": {},
+                "failure_class": f"blocked:{cand.get('blocked', 'unknown')}",
+                "inbound_replies": [],
+                "near_miss": True,
+            }
+            nm_rec["id"] = canonical_id(nm_rec)
+            written.append(nm_rec)
+
+        with self.out_path.open("a", encoding="utf-8") as f:
+            for rec in written:
+                f.write(json.dumps(rec, sort_keys=True) + "\n")
+
+        return written

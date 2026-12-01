@@ -1,0 +1,14 @@
+{
+ "_header": {
+  "_header": true,
+  "client_version": "e2725d96ce82",
+  "format": "dofus-touch-messages-v1",
+  "extracted_at": "2026-12-01T16:52:49.102Z",
+  "source": "client/beautified/script.js",
+  "source_sha256": "4857da45c05727a466007045eab65ecbd52e9ea7ddc48418e0ee28dcda45d2df",
+  "extractor": "proto/extract_protocol.js @ 8.1.3",
+  "note": "No numeric message registry exists in this build; id is the wire message name. Types are observed, not declared."
+ },
+ "note": "UI/state enums present in the bundle. This build ships no protocol enum table.",
+ "enums": []
+}

@@ -1,0 +1,19 @@
+id: VC-018
+name: Required precondition fields present
+category: schema_completeness
+severity: high
+description: Training/eval rows must include precondition vectors; missing preconditions
+  hide state and create leakage or unusable examples.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_required_fields
+  fields:
+  - pre
+  - pre_vector
+  - candidate
+  - verdict
+  limit: 5000
+tags:
+- schema
+- preconditions

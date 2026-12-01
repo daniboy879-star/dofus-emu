@@ -1,0 +1,18 @@
+id: VC-007
+name: Synthetic shortcut conditioning via tool->verdict purity
+category: synthetic_shortcut_conditioning
+severity: high
+description: If a tool almost always maps to one verdict in synthetic data, models
+  can learn tool shortcuts instead of state reasoning.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_tool_outcome_shortcut
+  tool_field: tool
+  label_field: verdict
+  min_rows_per_tool: 20
+  purity_threshold: 0.99
+  limit: 100000
+tags:
+- synthetic-shortcut
+- corpus

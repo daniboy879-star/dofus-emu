@@ -1,0 +1,16 @@
+id: VC-015
+name: Class imbalance trap on failure_class distribution
+category: class_imbalance_traps
+severity: medium
+description: Failure classes often have long tails; rare classes below threshold indicate
+  evaluation and sampling risk.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_class_imbalance
+  label_field: failure_class
+  min_ratio: 0.005
+  limit: 100000
+tags:
+- class-imbalance
+- failure-class

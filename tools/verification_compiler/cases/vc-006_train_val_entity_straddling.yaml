@@ -1,0 +1,22 @@
+id: VC-006
+name: Train/val near-duplicate leakage by content hash
+category: train_val_entity_straddling
+severity: high
+description: Near-identical rows across train/val can leak labels even when ids differ;
+  content-hash overlap is an adversarial canary.
+artifacts:
+- corpus/generated/train.jsonl
+- corpus/generated/val.jsonl
+check:
+  kind: jsonl_no_content_hash_overlap
+  ignore_fields:
+  - id
+  - decision_id
+  - ts
+  - timestamp
+  - session
+  - session_id
+  limit: 100000
+tags:
+- split
+- near-duplicate

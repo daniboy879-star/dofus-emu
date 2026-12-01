@@ -1,0 +1,15 @@
+id: VC-016
+name: Duplicate id collision in corpus
+category: data_integrity
+severity: high
+description: Duplicate record ids make split auditing and provenance tracking unreliable;
+  collisions are an adversarial integrity failure.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_no_duplicate_ids
+  id_field: id
+  limit: 100000
+tags:
+- integrity
+- ids

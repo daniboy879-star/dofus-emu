@@ -1090,6 +1090,7 @@ python -m advisor selftest
 | `dofus-network/docs/CAPABILITY_REGISTRY.md` | the tools and their contracts as data (live count is 28) |
 | `dofus-network/docs/ARCH_REASSESSMENT.md` | the architectural argument (reasoning; status column superseded) |
 | `dofus-network/docs/README.md` | the docs map with reading order by question |
+| `research/README.md` | 5-year Self-Auditing Execution-Grounding Stack scaffolding (semantic lifter, residual miner, verification compiler, conformal planner, cross-domain benchmark) |
 
 *Deleted 2026-10-26 as obsolete:* `AI_ANALYSIS.md`, `BENCH_30M.md`,
 `PRETRAIN_GAPS.md`, `KAGGLE_RUNS.md`, `MORNING.md`. The one live item from

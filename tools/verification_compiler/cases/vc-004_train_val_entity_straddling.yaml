@@ -1,0 +1,17 @@
+id: VC-004
+name: Train/val entity straddling by decision_id
+category: train_val_entity_straddling
+severity: critical
+description: The same decision/entity must not appear in both train and val splits;
+  straddling inflates validation metrics.
+artifacts:
+- corpus/generated/train.jsonl
+- corpus/generated/val.jsonl
+check:
+  kind: jsonl_no_entity_overlap
+  entity_fields:
+  - decision_id
+  limit: 100000
+tags:
+- split
+- entity-straddling

@@ -1,6 +1,6 @@
 {
  "manifest": {
-  "checked_at": "2026-11-22T21:09:17",
+  "checked_at": "2026-12-01T14:34:04",
   "conflicts": {},
   "fields": {
    "map_id": {
@@ -37,72 +37,72 @@
   "index_sha256": "8aa8346686292f2f01eeba833d048adbd4663aeccc206e4d949fdaf03dd82b6f",
   "logs": [
    {
-    "mtime": 1794171216,
+    "mtime": 1796134830,
     "name": "dofus-01.20261108-205337-063447.jsonl",
     "size": 67134173
    },
    {
-    "mtime": 1795363029,
+    "mtime": 1796134916,
     "name": "dofus-01.jsonl",
     "size": 52613060
    },
    {
-    "mtime": 1793261963,
+    "mtime": 1796134936,
     "name": "dofus-02.20261029-022349-419629.jsonl",
     "size": 67106196
    },
    {
-    "mtime": 1795153844,
+    "mtime": 1796134829,
     "name": "dofus-02.20261120-055047-078382.jsonl",
     "size": 67112791
    },
    {
-    "mtime": 1795221265,
+    "mtime": 1796134830,
     "name": "dofus-02.20261121-003428-605022.jsonl",
     "size": 67109930
    },
    {
-    "mtime": 1795363620,
+    "mtime": 1796134964,
     "name": "dofus-02.jsonl",
     "size": 14027951
    },
    {
-    "mtime": 1795151799,
+    "mtime": 1796134830,
     "name": "dofus-03.20261120-051643-530134.jsonl",
     "size": 67109789
    },
    {
-    "mtime": 1795362692,
+    "mtime": 1796134934,
     "name": "dofus-03.jsonl",
     "size": 64686083
    },
    {
-    "mtime": 1795148227,
+    "mtime": 1796134830,
     "name": "dofus-04.20261120-041710-225470.jsonl",
     "size": 67110264
    },
    {
-    "mtime": 1795363620,
+    "mtime": 1796134921,
     "name": "dofus-04.jsonl",
     "size": 55843812
    },
    {
-    "mtime": 1793293670,
+    "mtime": 1796134829,
     "name": "dofus-05.20261029-170756-782023.jsonl",
-    "size": 67115153
+    "size": 67115087
    },
    {
-    "mtime": 1793296238,
+    "mtime": 1796134971,
     "name": "dofus-05.jsonl",
     "size": 40010049
    },
    {
-    "mtime": 1793000461,
+    "mtime": 1796134830,
     "name": "default.20261026-074102-070180.jsonl",
-    "size": 67113652
+    "size": 67109754
    },
    {
-    "mtime": 1795221460,
+    "mtime": 1796134931,
     "name": "default.jsonl",
     "size": 61816563
    }

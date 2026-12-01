@@ -1,0 +1,25 @@
+id: VC-001
+name: Label leakage via verdict in feature fields
+category: label_leakage
+severity: critical
+description: Detects feature fields that copy or mirror the label/verdict, allowing
+  a model to cheat by reading the answer from inputs.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_no_label_feature_overlap
+  label_field: verdict
+  feature_prefixes:
+  - pre
+  - pre_vector
+  - candidate.pre
+  - candidate.pre_vector
+  - relational_features
+  ignore_fields:
+  - verdict
+  - verifier_verdict
+  limit: 5000
+tags:
+- label-leakage
+- corpus
+- ranker

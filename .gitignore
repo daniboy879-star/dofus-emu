@@ -112,3 +112,16 @@ proxies.txt.pre-pool.bak
 .cache_ggshield
 .cache_ggshield/
 .git-rewrite/
+
+# Capture rig runtime artifacts (generated)
+/wire/
+/capture/state/
+/capture/logs/
+/capture/profile/
+/capture/version.json
+/capture/node_modules/
+/auth/token.json
+/auth/*.token.json
+/play_*.jsonl
+/playtime.jsonl
+/unknown*.jsonl

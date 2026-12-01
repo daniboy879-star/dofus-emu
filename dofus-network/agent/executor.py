@@ -1111,6 +1111,17 @@ class ToolExecutor:
                          observation_age_ms, observation_source, meta)
             return result
 
+        from agent.predicates import evaluate_predicates
+        pre_map, blocked_pred = evaluate_predicates(tool, validated, observation)
+        if blocked_pred is not None:
+            result = ToolResult(
+                tool=tool, ok=False, error=f"blocked={blocked_pred}", source=source,
+                data={"blocked": blocked_pred, "pre": pre_map},
+                latency_ms=(time.perf_counter() - started) * 1000.0)
+            self._record(tool, validated, result, goal, observation,
+                         observation_age_ms, observation_source, meta)
+            return result
+
         try:
             routed, route = self._route_nav(validated, observation) if (
                 tool == "nav.goto" and isinstance(validated, dict)) else (validated, None)

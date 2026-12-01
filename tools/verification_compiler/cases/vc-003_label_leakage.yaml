@@ -1,0 +1,22 @@
+id: VC-003
+name: Label leakage via failure class mirrored as input
+category: label_leakage
+severity: high
+description: Failure-class labels should not be copied into precondition/feature vectors
+  except explicitly allowed historical features.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_no_label_feature_overlap
+  label_field: failure_class
+  feature_prefixes:
+  - pre
+  - pre_vector
+  - candidate.pre
+  - candidate.pre_vector
+  ignore_fields:
+  - failure_class
+  limit: 5000
+tags:
+- label-leakage
+- failure-class

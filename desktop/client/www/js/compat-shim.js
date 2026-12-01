@@ -59,6 +59,16 @@
           type: "ANKAMA_UPDATE_REQUEST",
           reason: String(reason || "INCOMPATIBLE_BUILD_VERSION")
         }));
+      } else if (typeof fetch === "function") {
+        fetch("/__autoupdate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: String(reason || "INCOMPATIBLE_BUILD_VERSION") })
+        }).then(function (r) { return r.json(); }).then(function (data) {
+          if (data && data.updated && window.location && typeof window.location.reload === "function") {
+            window.location.reload();
+          }
+        }).catch(function () {});
       }
     } catch (e) {
       report("could not notify host of update request: " + e);

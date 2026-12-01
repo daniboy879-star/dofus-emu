@@ -1,0 +1,18 @@
+id: VC-008
+name: Synthetic shortcut conditioning via candidate.tool purity
+category: synthetic_shortcut_conditioning
+severity: medium
+description: Candidate tool field should not be a near-perfect label proxy; checks
+  the nested candidate.tool path used by some pipelines.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_tool_outcome_shortcut
+  tool_field: candidate.tool
+  label_field: verifier_verdict
+  min_rows_per_tool: 20
+  purity_threshold: 0.99
+  limit: 100000
+tags:
+- synthetic-shortcut
+- candidate

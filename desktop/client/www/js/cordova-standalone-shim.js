@@ -166,13 +166,33 @@
         }
     };
 
+    var _oauthPollTimer = null;
+    function startOAuthPoll(popup) {
+        if (_oauthPollTimer) { clearInterval(_oauthPollTimer); _oauthPollTimer = null; }
+        if (typeof fetch !== 'function') return;
+        var attempts = 0;
+        _oauthPollTimer = setInterval(function () {
+            attempts++;
+            if (attempts > 360) { clearInterval(_oauthPollTimer); _oauthPollTimer = null; return; }
+            fetch('/__oauth_poll').then(function (r) { return r.json(); }).then(function (data) {
+                if (data && data.url) {
+                    clearInterval(_oauthPollTimer);
+                    _oauthPollTimer = null;
+                    try { if (popup && !popup.closed) popup.close(); } catch (e) {}
+                    window.__onDeepLinkCallback(data.url);
+                }
+            }).catch(function () {});
+        }, 500);
+    }
+
     function handleOAuthUrl(url) {
         window.__lastOAuthUrl = url;
         console.log('[Auth] Opening OAuth authorization URL in mobile container:', url);
         if (window.chrome && window.chrome.webview) {
             window.chrome.webview.postMessage({ type: 'open_oauth', url: url });
         } else {
-            window.open(url, '_blank');
+            var popup = window.open(url, '_blank');
+            startOAuthPoll(popup);
         }
     }
 

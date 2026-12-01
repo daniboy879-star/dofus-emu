@@ -1,0 +1,13 @@
+id: VC-020
+name: Ranker artifact is loadable
+category: artifact_integrity
+severity: medium
+description: Current model artifacts should be loadable for basic verification; unloadable
+  pickles indicate stale or incompatible artifacts.
+artifacts:
+- models/ranker_generated.pkl
+check:
+  kind: pickle_loadable
+tags:
+- model-artifact
+- pickle

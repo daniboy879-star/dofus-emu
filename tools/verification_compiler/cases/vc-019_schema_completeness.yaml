@@ -1,0 +1,22 @@
+id: VC-019
+name: Verdict enum is within allowed set
+category: schema_completeness
+severity: medium
+description: Unexpected verdict values break metrics and can mask label corruption
+  or schema drift.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_allowed_values
+  field: verdict
+  allowed:
+  - world_changed
+  - no_change
+  - rejected
+  - timeout
+  - moved
+  - executed_no_change
+  limit: 100000
+tags:
+- schema
+- verdict

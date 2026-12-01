@@ -1,0 +1,16 @@
+id: VC-014
+name: Class imbalance trap on verdict distribution
+category: class_imbalance_traps
+severity: medium
+description: Rare verdict classes can be ignored by models; flag classes below a minimum
+  ratio to force explicit handling.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_class_imbalance
+  label_field: verdict
+  min_ratio: 0.01
+  limit: 100000
+tags:
+- class-imbalance
+- verdict

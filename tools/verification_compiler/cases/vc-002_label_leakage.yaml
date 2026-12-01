@@ -1,0 +1,20 @@
+id: VC-002
+name: Label leakage via post-outcome delta fields
+category: label_leakage
+severity: critical
+description: Outcome/delta fields must not be present as model input features; they
+  encode post-action information unavailable at decision time.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_field_absent
+  fields:
+  - candidate.delta
+  - candidate.verdict
+  - candidate.verifier_verdict
+  - pre.delta
+  - pre_vector.delta
+  limit: 5000
+tags:
+- label-leakage
+- post-outcome

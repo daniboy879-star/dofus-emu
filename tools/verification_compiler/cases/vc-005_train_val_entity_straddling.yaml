@@ -1,0 +1,17 @@
+id: VC-005
+name: Train/val entity straddling by record id
+category: train_val_entity_straddling
+severity: critical
+description: Record ids must be disjoint across train and val to prevent direct split
+  leakage.
+artifacts:
+- corpus/generated/train.jsonl
+- corpus/generated/val.jsonl
+check:
+  kind: jsonl_no_entity_overlap
+  entity_fields:
+  - id
+  limit: 100000
+tags:
+- split
+- entity-straddling

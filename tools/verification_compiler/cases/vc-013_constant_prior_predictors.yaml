@@ -1,0 +1,16 @@
+id: VC-013
+name: Constant-prior predictor trap on verifier_verdict
+category: constant_prior_predictors
+severity: medium
+description: Verifier verdicts should not be so skewed that trivial always-predict-majority
+  baselines appear strong.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_constant_predictor
+  label_field: verifier_verdict
+  max_majority_ratio: 0.95
+  limit: 100000
+tags:
+- constant-prior
+- verifier

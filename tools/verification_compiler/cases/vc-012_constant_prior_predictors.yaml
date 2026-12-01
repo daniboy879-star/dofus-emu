@@ -1,0 +1,16 @@
+id: VC-012
+name: Constant-prior predictor trap on verdict
+category: constant_prior_predictors
+severity: high
+description: If one verdict dominates, a constant-prior predictor can score well while
+  being useless; flag extreme majority ratios.
+artifacts:
+- corpus/generated/train.jsonl
+check:
+  kind: jsonl_constant_predictor
+  label_field: verdict
+  max_majority_ratio: 0.95
+  limit: 100000
+tags:
+- constant-prior
+- imbalance
