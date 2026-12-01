@@ -221,6 +221,22 @@ def main() -> None:
     train_recs = load_jsonl(base / "train.jsonl")
     val_recs = load_jsonl(base / "val.jsonl")
 
+    # `last_failure_class` is a t-1 feature: it is only informative if the previous
+    # decision's outcome produced it. The generated corpus hardcodes "none", so a
+    # measured corpus that also says "none" everywhere means the capture never
+    # recorded t-1 state, and training on it would report a constant as a feature.
+    last_failure_class_values: list[str] = []
+    if args.lane == "measured" and (train_recs or val_recs):
+        last_failure_class_values = sorted({
+            str((r.get("relational_features") or {}).get("last_failure_class", "none"))
+            for r in train_recs + val_recs
+        })
+        if set(last_failure_class_values) <= {"none", "None", ""}:
+            raise SystemExit(
+                "measured lane: last_failure_class is constant "
+                f"({last_failure_class_values}) across the corpus; the capture did not "
+                "record t-1 state, so the feature cannot be trained on")
+
     if args.label_task == "legal_only":
         train_recs = [r for r in train_recs if _is_legal(r)]
         val_recs = [r for r in val_recs if _is_legal(r)]
@@ -370,6 +386,7 @@ def main() -> None:
         "weak_tools_not_all": weak_tools_not_all,
         "constant_label_tools_excluded_from_train": constant_label_tools,
         "known_unvalidated_features": known_unvalidated,
+        "last_failure_class_values": last_failure_class_values,
         "ranker_disabled_tools": ranker_disabled_tools,
         "gates": gates,
         "ranker_disabled": ranker_disabled,

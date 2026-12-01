@@ -133,11 +133,52 @@ def test_autopilot_measured_hooks():
             "call": measured_call,
             "goal": "test goal",
         }
+        assert pilot._measured_last_failure_class == "none"
+        assert pilot._measured_steps_since_world_change == 0
         pilot._measured_flush(probe_id, "world_changed", {"changed_keys": ["quest"]}, activity="smoke")
         assert out.exists()
         rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines() if line.strip()]
         assert any(r.get("executed") is True for r in rows)
         assert all(r.get("provenance") == "measured" for r in rows)
+
+        # t-1 state: the flushed outcome is the next decision's input, not a constant.
+        assert pilot._measured_last_failure_class != "none", pilot._measured_last_failure_class
+        prev = pilot._measured_last_failure_class
+        _, decision_result2, _ = pilot._measured_decision(
+            {"map_id": 1, "in_dialog": True}, "test goal", call)
+        rel = getattr(decision_result2, "relational_features", {}) or {}
+        assert rel.get("last_failure_class") == prev, rel.get("last_failure_class")
+        assert rel.get("steps_since_world_change") == pilot._measured_steps_since_world_change
+
+        # A later no-change decision increments the stale counter instead of resetting it.
+        # No probe attached: the flush path must still advance t-1 state.
+        probe2 = "probe-smoke-2"
+        pilot._measured_pending[probe2] = {
+            "decision_id": probe2,
+            "seq": pilot._measured_decision_index,
+            "state": {"map_id": 1},
+            "target": {"quest_id": 1},
+            "decision_result": decision_result2,
+            "call": measured_call,
+            "goal": "test goal",
+        }
+        pilot._measured_flush(probe2, "noop", {"changed_keys": []}, activity="smoke")
+        assert pilot._measured_steps_since_world_change >= 1
+
+        # An older decision flushing late cannot overwrite a newer outcome.
+        stale = "probe-stale"
+        pilot._measured_pending[stale] = {
+            "decision_id": stale,
+            "seq": 0,
+            "state": {"map_id": 1},
+            "target": {"quest_id": 1},
+            "decision_result": decision_result,
+            "call": measured_call,
+            "goal": "test goal",
+        }
+        before = pilot._measured_last_failure_class
+        pilot._measured_flush(stale, "noop", {"changed_keys": []}, activity="smoke")
+        assert pilot._measured_last_failure_class == before
 
 
 def main():

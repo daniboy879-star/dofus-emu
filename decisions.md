@@ -108,3 +108,23 @@
 - **`end_reason` is derived, not declared**: the hook marks `close()` called while the socket is OPEN as
   client-initiated, and the bundle preflight fails `client_close`/`server_close` that contradicts the close
   record. A capture with no close record cannot claim either.
+
+## 2026-12-01 — Measured lane: t-1 `last_failure_class` is captured, and training refuses without it
+
+- `select_action` always accepted `last_failure_class`/`steps_since_world_change`, but no caller
+  passed them, so every measured row would have recorded the constant `"none"` — the same value the
+  generated corpus hardcodes, which is why the feature was marked known-unvalidated there.
+- `agent/autopilot.py` now keeps `_measured_last_failure_class`, `_measured_steps_since_world_change`
+  and passes both into `select_action` for the next measured decision. The flushed decision's
+  `failure_class` (probe classification) becomes the next decision's t-1 input; `world_changed`/`moved`
+  reset the stale counter, anything else increments it.
+- Decisions carry a monotonically increasing index and flush updates are index-guarded: a decision
+  whose probe completes late cannot overwrite a newer decision's t-1 state. The recorded value is
+  therefore "the most recently *finalized* decision's failure class", which is the closest honest
+  approximation when probes outlive their decision; it is never a constant.
+- `tools/train_ranker.py`: measured lane now refuses to train when `relational_features.last_failure_class`
+  is constant across train+val (`SystemExit`, names the observed values). The old
+  `known_unvalidated` check was a no-op for measured (the list was empty by construction); the constant
+  check is the measurable version of that intent. Metrics carry `last_failure_class_values` as evidence.
+- `tools/test_autopilot_measured_hooks.py` pins the handoff (none -> flushed value -> next decision,
+  stale flush ignored); `tools/test_train_ranker_t1.py` pins the guard (fires on constant, silent on varied).

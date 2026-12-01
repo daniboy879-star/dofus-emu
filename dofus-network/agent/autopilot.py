@@ -779,6 +779,15 @@ class Autopilot:
         self._target_enricher = None
         self._measured_probes: Dict[str, Any] = {}
         self._measured_pending: Dict[str, Dict[str, Any]] = {}
+        # t-1 state for the measured lane. `last_failure_class` is only a real
+        # feature when the *previous* decision produced it; the generated corpus
+        # has it constant ("none"), which is exactly why measured conclusions
+        # about it stay unvalidated until a capture populates it. Indexed, so a
+        # late flush of an older decision cannot overwrite a newer one.
+        self._measured_last_failure_class = "none"
+        self._measured_steps_since_world_change = 0
+        self._measured_decision_index = 0
+        self._measured_last_failure_index = -1
         self._measured_build_hash = measured_build_hash
         if self._gate3_measured and self._measured_out is not None:
             try:
@@ -4678,6 +4687,8 @@ class Autopilot:
                 candidates=candidates,
                 ranker_fn=_ranker_fn,
                 fallback_fn=state_seeking_fallback,
+                last_failure_class=self._measured_last_failure_class,
+                steps_since_world_change=self._measured_steps_since_world_change,
                 ranker_disabled=True,
             )
         except Exception as exc:  # noqa: BLE001
@@ -4692,8 +4703,10 @@ class Autopilot:
         if tool == "quest.advance":
             self._measured_open_probe(decision_id, obs or {}, target)
 
+        self._measured_decision_index += 1
         self._measured_pending[decision_id] = {
             "decision_id": decision_id,
+            "seq": self._measured_decision_index,
             "state": obs or {},
             "target": target,
             "decision_result": decision_result,
@@ -4729,6 +4742,15 @@ class Autopilot:
                     verifier_verdict = "world_changed" if failure_class == "objective_validated" else verifier_verdict
             except Exception as exc:  # noqa: BLE001
                 logger.debug("[autopilot] measured probe classify skipped: %s", exc)
+        # Hand this decision's outcome to the next one as its t-1 state.
+        seq = pending.get("seq", self._measured_decision_index)
+        if seq > self._measured_last_failure_index:
+            self._measured_last_failure_index = seq
+            self._measured_last_failure_class = failure_class
+            if verifier_verdict in ("world_changed", "moved", "advanced"):
+                self._measured_steps_since_world_change = 0
+            else:
+                self._measured_steps_since_world_change += 1
         try:
             self._measured_logger.log_step(
                 decision_id=decision_id,
