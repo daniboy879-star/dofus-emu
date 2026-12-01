@@ -139,18 +139,18 @@ def check_bundle(d: Path) -> list[str]:
     if candidates_path.exists():
         try:
             cand_doc = json.loads(candidates_path.read_text(encoding="utf-8"))
-            cand_pairs = set()
+            cand_pairs = {}
             for c in cand_doc.get("candidates", []):
                 mid = c.get("map_id")
                 for cid in c.get("sample_cell_ids", []):
-                    cand_pairs.add((str(mid), int(cid)))
+                    cand_pairs[(str(mid), int(cid))] = c
+            hit_candidate = None
+            seen_pair = False
             if cand_pairs:
-                seen_pair = False
                 for f in fr:
                     if f.get("type") != "MapComplementaryInformationsDataMessage":
                         continue
                     raw = f.get("raw", "")
-                    # best-effort: look for mapId/cellId patterns in raw JSON
                     try:
                         obj = json.loads(raw) if isinstance(raw, str) else raw
                     except Exception:
@@ -160,14 +160,32 @@ def check_bundle(d: Path) -> list[str]:
                         cells = obj.get("cells") or obj.get("interactives") or []
                         if mid is not None:
                             for cell in cells if isinstance(cells, list) else []:
-                                cid = cell.get("cellId") if isinstance(cell, dict) else None
+                                if not isinstance(cell, dict):
+                                    continue
+                                cid = cell.get("cellId") or cell.get("id")
                                 if cid is not None and (str(mid), int(cid)) in cand_pairs:
                                     seen_pair = True
+                                    hit_candidate = {
+                                        "map_id": mid, "cell_id": int(cid),
+                                        "candidate": cand_pairs[(str(mid), int(cid))],
+                                        "frame_seq": f.get("seq"),
+                                    }
                                     break
                     if seen_pair:
                         break
-                if not seen_pair:
-                    warnings.append("WARN: no recon/farm_control_candidates.json (map_id,cell_id) seen in MapComplementaryInformationsDataMessage frames (miss is a result; record it explicitly)")
+            outcome = {
+                "checked": True,
+                "hit": seen_pair,
+                "hit_candidate": hit_candidate,
+                "candidates_file": str(candidates_path),
+                "note": "miss is a result; record explicitly" if not seen_pair else "hit",
+            }
+            try:
+                (d / "farm_control_check.json").write_text(json.dumps(outcome, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            except Exception as e:
+                warnings.append(f"WARN: could not write farm_control_check.json: {e}")
+            if not seen_pair:
+                warnings.append("WARN: no recon/farm_control_candidates.json (map_id,cell_id) seen in MapComplementaryInformationsDataMessage frames (miss is a result; recorded in farm_control_check.json)")
         except Exception as e:
             warnings.append(f"WARN: could not evaluate farm control candidates: {e}")
 

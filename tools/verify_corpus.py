@@ -90,8 +90,21 @@ def verify_lane(records: list[dict], lane: str, allowed_tools: set[str] | None) 
             label = verdict_obj.get("label", r.get("label"))
             if label not in {"moved", "no_change"}:
                 errors.append(f"bad verdict label {label!r}: {rid}")
-            if not verdict_obj.get("verifier_build"):
+            vb = verdict_obj.get("verifier_build")
+            if not vb:
                 errors.append(f"missing verdict.verifier_build: {rid}")
+            else:
+                vpath = verdict_obj.get("verifier")
+                if isinstance(vpath, str) and vpath:
+                    vp = (ROOT / vpath)
+                    if not vp.exists():
+                        errors.append(f"verifier file missing at validate time: {vpath} ({rid})")
+                    else:
+                        actual = hashlib.sha256(vp.read_bytes()).hexdigest()[:12]
+                        if str(vb) != actual:
+                            errors.append(f"verdict.verifier_build mismatch for {rid}: {vb} != sha256({vpath})[:12]={actual}")
+                else:
+                    errors.append(f"missing verdict.verifier path: {rid}")
             if r.get("obs") is None:
                 errors.append(f"obs non-null required: {rid}")
             candidates = r.get("candidates")
@@ -187,60 +200,31 @@ def verify_split(train: list[dict], val: list[dict]) -> dict:
 
 def main():
     import argparse
-
-    parser = argparse.ArgumentParser(description="Verify corpus provenance, shape, and split invariants.")
-    parser.add_argument("--lane", choices=["measured", "generated", "all"], default="all",
-                        help="Which lane to verify (default: all).")
-    parser.add_argument("--records", nargs="+", type=Path, default=None,
-                        help="Explicit JSONL records file(s) to verify for the selected lane.")
-    parser.add_argument("--harvest", type=Path, default=HARVEST, help="Measured/harvest JSONL path.")
-    parser.add_argument("--train", type=Path, default=TRAIN, help="Generated train JSONL path.")
-    parser.add_argument("--val", type=Path, default=VAL, help="Generated val JSONL path.")
-    args = parser.parse_args()
-
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--allow-legacy", action="store_true", help="explicitly allow legacy non-measured-decision-v1 rows (migration only)")
+    args = ap.parse_args()
     allowed_tools = load_allowed_tools()
-    reports = []
+    train = load_jsonl(TRAIN)
+    val = load_jsonl(VAL)
+    harvest = load_jsonl(HARVEST)
 
-    if args.lane in ("measured", "all"):
-        if args.records and args.lane == "measured":
-            measured_records = []
-            for p in args.records:
-                measured_records.extend(load_jsonl(p))
-        else:
-            measured_records = load_jsonl(args.harvest)
-        if measured_records:
-            reports.append(verify_lane(measured_records, "measured", allowed_tools))
-        elif args.lane == "measured":
-            print(json.dumps({"status": "NO_DATA", "errors": [f"no measured records found: {args.records or [str(args.harvest)]}"]}, indent=2))
+    reports = []
+    if harvest:
+        reports.append(verify_lane(harvest, "measured", allowed_tools, allow_legacy=args.allow_legacy))
+    if train or val:
+        gen = train + val
+        reports.append(verify_lane(gen, "generated", allowed_tools, allow_legacy=args.allow_legacy))
+        reports.append(verify_split(train, val))
+    else:
+        if not harvest:
+            print(json.dumps({"status": "NO_DATA", "errors": ["no corpus files found"]}, indent=2))
             sys.exit(1)
 
-    if args.lane in ("generated", "all"):
-        if args.records and args.lane == "generated":
-            gen_records = []
-            for p in args.records:
-                gen_records.extend(load_jsonl(p))
-            if gen_records:
-                reports.append(verify_lane(gen_records, "generated", allowed_tools))
-            else:
-                print(json.dumps({"status": "NO_DATA", "errors": [f"no generated records found: {args.records}"]}, indent=2))
-                sys.exit(1)
-        else:
-            train = load_jsonl(args.train)
-            val = load_jsonl(args.val)
-            if train or val:
-                gen = train + val
-                reports.append(verify_lane(gen, "generated", allowed_tools))
-                reports.append(verify_split(train, val))
-            elif args.lane == "generated":
-                print(json.dumps({"status": "NO_DATA", "errors": ["no generated corpus files found"]}, indent=2))
-                sys.exit(1)
-
-    if not reports:
-        print(json.dumps({"status": "NO_DATA", "errors": ["no corpus files found"]}, indent=2))
-        sys.exit(1)
-
+    legacy_total = sum(r.get("legacy_records", 0) for r in reports)
+    if legacy_total:
+        print(f"WARN: legacy_records={legacy_total} (explicit --allow-legacy)", file=sys.stderr)
     ok = all(r.get("ok") for r in reports)
-    out = {"status": "PASS" if ok else "FAIL", "reports": reports}
+    out = {"status": "PASS" if ok else "FAIL", "legacy_records": legacy_total, "reports": reports}
     print(json.dumps(out, indent=2, ensure_ascii=False))
     sys.exit(0 if ok else 1)
 

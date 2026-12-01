@@ -55,6 +55,21 @@ def _tool(t: dict[str, Any]) -> Any:
     return act.get("tool", t.get("tool", t.get("human_action")))
 
 
+# Dofus actor types that may be unresolvable in captures without failing the fight.
+# Keep this allowlist explicit; do not lower the floor.
+UNRESOLVABLE_ACTOR_TYPES = {
+    "summon", "summoned", "illusion", "bomb", "trap", "glyph", "portal",
+    "static_summon", "double", "prism", "companion_unresolved",
+}
+
+
+def _actor_type(t: dict[str, Any]) -> str | None:
+    at = t.get("actor_type") or t.get("actorType")
+    if at is None and isinstance(t.get("actor"), dict):
+        at = t["actor"].get("type")
+    return str(at).lower() if at is not None else None
+
+
 def validate_fight(turns_path: Path) -> tuple[bool, list[str], str]:
     turns = _load_turns(turns_path)
     errors: list[str] = []
@@ -62,11 +77,29 @@ def validate_fight(turns_path: Path) -> tuple[bool, list[str], str]:
         return False, [f"Empty turn file: {turns_path}"], ""
 
     allowed_tools = load_allowed_tools()
-    resolved = sum(1 for t in turns if _actor(t) is not None)
-    resolution_rate = resolved / len(turns)
+    required = []
+    resolved = 0
+    worst_turn = None
+    worst_resolved = 1
+    for i, t in enumerate(turns):
+        at = _actor_type(t)
+        allow_unresolved = at in UNRESOLVABLE_ACTOR_TYPES
+        is_resolved = _actor(t) is not None
+        turn_res = 1 if (is_resolved or allow_unresolved) else 0
+        if worst_turn is None or turn_res < worst_resolved:
+            worst_turn, worst_resolved = i, turn_res
+        if not allow_unresolved:
+            required.append(i)
+            if is_resolved:
+                resolved += 1
+    denom = len(required) if required else len(turns)
+    resolution_rate = resolved / denom if denom else 1.0
     if resolution_rate < 0.9:
-        null_actors = [i for i, t in enumerate(turns) if _actor(t) is None]
-        errors.append(f"Actor resolution {resolved}/{len(turns)}={resolution_rate:.1%} < 90% (null turns: {null_actors[:20]})")
+        null_actors = [i for i in required if _actor(turns[i]) is None]
+        errors.append(
+            f"Actor resolution {resolved}/{denom}={resolution_rate:.1%} < 90% "
+            f"(worst_turn={worst_turn}, null_turns={null_actors[:20]}, allowlist={sorted(UNRESOLVABLE_ACTOR_TYPES)})"
+        )
 
     pass_turns = sum(1 for t in turns if _tool(t) in ("fight.pass", "pass", None))
     pass_rate = pass_turns / len(turns)

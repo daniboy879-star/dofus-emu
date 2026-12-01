@@ -103,7 +103,7 @@ def _secret_variants(secret: str) -> list[str]:
 
 def scrub_text(text: str, ticket: str | None, access_token: str | None = None) -> str:
     if ticket:
-        repl = f"<ticket:{ticket[:6]}:{len(ticket)}>"
+        repl = f"<ticket:{ticket[:6]}:{len(ticket)}>" if len(ticket) > 6 else f"<ticket:redacted:{len(ticket)}>"
         for v in _secret_variants(ticket):
             if v in text:
                 text = text.replace(v, repl)
@@ -141,6 +141,12 @@ def scrub_obj(obj: Any, ticket: str | None, access_token: str | None) -> Any:
 
 def assert_scrubbed(path: Path, ticket: str | None, access_token: str | None) -> None:
     txt = path.read_text(encoding="utf-8", errors="replace")
+    # Allow the redaction form itself in meta/manifest.
+    if path.name in {"meta.json", "manifest.json"}:
+        if ticket and len(ticket) > 6:
+            txt = txt.replace(f"<ticket:{ticket[:6]}:{len(ticket)}>", "")
+        elif ticket:
+            txt = txt.replace(f"<ticket:redacted:{len(ticket)}>", "")
     for secret, label in ((ticket, "ticket"), (access_token, "access_token")):
         if not secret:
             continue
@@ -149,14 +155,16 @@ def assert_scrubbed(path: Path, ticket: str | None, access_token: str | None) ->
                 raise AssertionError(f"full {label} still present in {path} (variant match)")
 
 
-def resolve_window(frames: list[dict[str, Any]], frame_range: list[int] | None) -> dict[str, Any]:
+def resolve_window(frames: list[dict[str, Any]], frame_range: list[int] | None, connection_id: str | None = None) -> dict[str, Any]:
     if not frame_range:
-        return {"frame_range": None, "frame_count": 0, "missing_seq": [], "types": []}
+        return {"frame_range": None, "connection_id": connection_id, "frame_count": 0, "missing_seq": [], "types": []}
     a, b = frame_range
-    by_seq = {int(f["seq"]): f for f in frames if "seq" in f}
+    scoped = [f for f in frames if (connection_id is None or f.get("connection_id", "c1") == connection_id)]
+    by_seq = {int(f["seq"]): f for f in scoped if "seq" in f}
     slice_rows = [by_seq[s] for s in range(a, b + 1) if s in by_seq]
     return {
         "frame_range": [a, b],
+        "connection_id": connection_id or (scoped[0].get("connection_id", "c1") if scoped else "c1"),
         "frame_count": len(slice_rows),
         "missing_seq": [s for s in range(a, b + 1) if s not in by_seq],
         "types": [r.get("type") for r in slice_rows],
@@ -217,30 +225,33 @@ def ingest(session_dir: Path, out_dir: Path) -> dict[str, Any]:
         if secret and not any(v in source_blob for v in _secret_variants(secret)):
             raise AssertionError(f"known {label} not found in source bundle; refusing to pass scrub silently")
 
-    if out_dir.exists():
-        # measured copies may be chmod 0444; make writable before removal
-        for root, dirs, files in os.walk(out_dir):
+    tmp_dir = out_dir.with_name(out_dir.name + ".tmp")
+    if tmp_dir.exists():
+        for root, dirs, files in os.walk(tmp_dir):
             for d in dirs:
                 try: os.chmod(os.path.join(root, d), 0o755)
                 except OSError: pass
             for f in files:
                 try: os.chmod(os.path.join(root, f), 0o644)
                 except OSError: pass
-        shutil.rmtree(out_dir)
-    (out_dir / "fights").mkdir(parents=True, exist_ok=True)
-    (out_dir / "map_complementary").mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(tmp_dir)
+    (tmp_dir / "fights").mkdir(parents=True, exist_ok=True)
+    (tmp_dir / "map_complementary").mkdir(parents=True, exist_ok=True)
 
     scrubbed_frames = [scrub_obj(f, ticket, access_token) for f in frames]
     scrubbed_decisions = [scrub_obj(d, ticket, access_token) for d in decisions]
-    write_jsonl(out_dir / "frames.jsonl", scrubbed_frames)
-    write_jsonl(out_dir / "decisions.jsonl", scrubbed_decisions)
-    assert_scrubbed(out_dir / "frames.jsonl", ticket, access_token)
-    assert_scrubbed(out_dir / "decisions.jsonl", ticket, access_token)
+    write_jsonl(tmp_dir / "frames.jsonl", scrubbed_frames)
+    write_jsonl(tmp_dir / "decisions.jsonl", scrubbed_decisions)
+    assert_scrubbed(tmp_dir / "frames.jsonl", ticket, access_token)
+    assert_scrubbed(tmp_dir / "decisions.jsonl", ticket, access_token)
 
     dataset_rows = []
     for d in scrubbed_decisions:
         frng = d.get("frame_range")
-        win = resolve_window(scrubbed_frames, frng if isinstance(frng, list) else None)
+        conn_id = d.get("connection_id") or d.get("window", {}).get("connection_id")
+        win = resolve_window(scrubbed_frames, frng if isinstance(frng, list) else None, connection_id=conn_id)
+        if win.get("missing_seq"):
+            raise ValueError(f"decision {d.get('decision_id')} has missing_seq in window: {win['missing_seq'][:10]}")
         verdict = d.get("verdict") if isinstance(d.get("verdict"), dict) else {}
         # normalize verdict to required nested shape
         verdict_out = {
@@ -277,15 +288,15 @@ def ingest(session_dir: Path, out_dir: Path) -> dict[str, Any]:
             "verdict": verdict_out,
             "window": win,
         })
-    write_jsonl(out_dir / "dataset.jsonl", dataset_rows)
-    assert_scrubbed(out_dir / "dataset.jsonl", ticket, access_token)
+    write_jsonl(tmp_dir / "dataset.jsonl", dataset_rows)
+    assert_scrubbed(tmp_dir / "dataset.jsonl", ticket, access_token)
 
     fight_files = []
     fights_dir = session_dir / "fights"
     if fights_dir.exists():
         for p in sorted(fights_dir.glob("*.jsonl")):
             rows = [scrub_obj(r, ticket, access_token) for r in load_jsonl(p)]
-            dst = out_dir / "fights" / p.name
+            dst = tmp_dir / "fights" / p.name
             write_jsonl(dst, rows)
             assert_scrubbed(dst, ticket, access_token)
             fight_files.append({"name": p.name, "sha256": sha256_text(dst), "rows": len(rows)})
@@ -295,12 +306,12 @@ def ingest(session_dir: Path, out_dir: Path) -> dict[str, Any]:
     if map_dir.exists():
         for p in sorted(map_dir.glob("*.json")):
             obj = scrub_obj(json.loads(p.read_text(encoding="utf-8")), ticket, access_token)
-            dst = out_dir / "map_complementary" / p.name
+            dst = tmp_dir / "map_complementary" / p.name
             dst.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             assert_scrubbed(dst, ticket, access_token)
             map_files.append({"name": p.name, "sha256": sha256_text(dst), "bytes": dst.stat().st_size, "top_level_keys": list(obj.keys())[:20] if isinstance(obj, dict) else None})
 
-    ticket_form = f"<ticket:{ticket[:6]}:{len(ticket)}>" if ticket else None
+    ticket_form = (f"<ticket:{ticket[:6]}:{len(ticket)}>" if ticket and len(ticket) > 6 else (f"<ticket:redacted:{len(ticket)}>" if ticket else None))
     manifest = {
         "schema": "measured-session-ingest-v1",
         "session_id": session_dir.name,
@@ -327,8 +338,37 @@ def ingest(session_dir: Path, out_dir: Path) -> dict[str, Any]:
             "scrubbed": True,
         },
     }
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    # measured meta.json (redacted) for provenance
+    meta_out = dict(meta)
+    meta_out["redaction_form"] = ticket_form
+    meta_out["clock_source"] = meta_out.get("clock_source")
+    meta_out["t0_wall"] = meta_out.get("t0_wall")
+    (tmp_dir / "meta.json").write_text(json.dumps(meta_out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    (tmp_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     # chmod 0444 measured copy after all scrub asserts pass
+    for root, dirs, files in os.walk(tmp_dir):
+        for d in dirs:
+            try:
+                os.chmod(os.path.join(root, d), 0o555)
+            except OSError:
+                pass
+        for f in files:
+            try:
+                os.chmod(os.path.join(root, f), 0o444)
+            except OSError:
+                pass
+    # atomic swap
+    if out_dir.exists():
+        for root, dirs, files in os.walk(out_dir):
+            for d in dirs:
+                try: os.chmod(os.path.join(root, d), 0o755)
+                except OSError: pass
+            for f in files:
+                try: os.chmod(os.path.join(root, f), 0o644)
+                except OSError: pass
+        shutil.rmtree(out_dir)
+    tmp_dir.replace(out_dir)
     for root, dirs, files in os.walk(out_dir):
         for d in dirs:
             try:
