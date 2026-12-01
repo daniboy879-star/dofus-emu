@@ -1,0 +1,46 @@
+{
+ "source": "sim",
+ "checkpoint": "models/encounter_selfplay.pkl (v3 phase 2 self-play)",
+ "dataset": "kaggle/tpu_selfplay/dataset/encounters.npz (v3 focused builds, bosses, harder groups)",
+ "note": "Simulation-only calibration. Do not install this as the live fight calibrator before the M3 live gate.",
+ "phase1_vs_heuristic_win": 0.73291015625,
+ "phase2_selfplay_player_win": 0.612548828125,
+ "phase2_selfplay_enemy_win": 0.375732421875,
+ "eval_heuristic_player_win": 0.724365234375,
+ "baseline_heuristic_mirror_player_win": 0.61328125,
+ "eval_heuristic_player_win_group4": 0.19056603773584907,
+ "eval_heuristic_player_win_boss": 0.6333333333333333,
+ "eval_heuristic_player_win_first": 0.8588351431391905,
+ "eval_heuristic_player_win_second": 0.6801816412585144,
+ "value_head_heldout": {
+  "phase1": {
+   "raw_ece": 0.2493,
+   "raw_brier": 0.2606,
+   "raw_auc": 0.7003,
+   "platt_ece": 0.0462,
+   "platt_brier": 0.1759
+  },
+  "phase2": {
+   "raw_ece": 0.129,
+   "raw_brier": 0.1405,
+   "raw_auc": 0.9034,
+   "platt_ece": 0.0431,
+   "platt_brier": 0.106
+  }
+ },
+ "analytic_heldout": {
+  "ece": 0.0242,
+  "brier": 0.0886,
+  "auc": 0.9284
+ },
+ "blend_heldout": {
+  "ece": 0.0209,
+  "brier": 0.0816,
+  "auc": 0.9429,
+  "coef": {
+   "analytic": 0.7,
+   "value_head": 0.13
+  }
+ },
+ "conclusion": "phase 2 is the better value head; a 2-parameter Platt calibration removes most overconfidence, and blending with the analytic estimator improves AUC/Brier over either alone."
+}

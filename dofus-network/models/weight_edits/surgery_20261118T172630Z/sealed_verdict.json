@@ -1,0 +1,133 @@
+{
+  "strict_gate": {
+    "promote": false,
+    "reasons": [
+      "episode-paired optimality/gain_capture CI does not exclude zero",
+      "no decision-gain improvement",
+      "no significant improvement in label accuracy (+0.00000, 95% CI [+0.00000, +0.00000]) or task optimality",
+      "row-paired optimality CI does not exclude zero"
+    ],
+    "base": {
+      "optimality": 0.9236912156166814,
+      "gain_capture": 0.3816,
+      "accuracy": 0.9139307897071872,
+      "macro_f1": 0.2057,
+      "fresh_optimality": 0.9629186602870813,
+      "stale_optimality": 0.8109965635738832,
+      "fresh_rows": 836,
+      "stale_rows": 291,
+      "top1_confusion_lost_gain": 2.6833
+    },
+    "candidate": {
+      "optimality": 0.9236912156166814,
+      "gain_capture": 0.3816,
+      "accuracy": 0.9139307897071872,
+      "macro_f1": 0.2057,
+      "fresh_optimality": 0.9629186602870813,
+      "stale_optimality": 0.8109965635738832,
+      "fresh_rows": 836,
+      "stale_rows": 291,
+      "top1_confusion_lost_gain": 2.6833
+    },
+    "paired_optimal": {
+      "comparable": true,
+      "rows": 1127,
+      "delta": 0.0,
+      "lo": 0.0,
+      "hi": 0.0,
+      "gained": 0,
+      "lost": 0,
+      "significant": false
+    },
+    "episode_optimal": {
+      "delta": 0.0,
+      "lo": 0.0,
+      "hi": 0.0,
+      "episodes": 35,
+      "significant": false
+    },
+    "episode_gain": {
+      "delta": 0.0,
+      "lo": 0.0,
+      "hi": 0.0,
+      "episodes": 35,
+      "significant": false,
+      "capture_denominator": 0.02417941437444543,
+      "gain_capture_delta": 0.0,
+      "gain_capture_lo": 0.0,
+      "gain_capture_hi": 0.0
+    }
+  },
+  "verdict": {
+    "candidate": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\models\\weight_edits\\surgery_20261118T172630Z\\candidate\\best.onnx",
+    "reference": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\models\\tool_policy.onnx",
+    "reference_sha256": "c456f76e23f5d22e94e638f5bbfd1f9c210e76dc1d93f3ddabae77acc5d73b60",
+    "candidate_sha256": "c456f76e23f5d22e94e638f5bbfd1f9c210e76dc1d93f3ddabae77acc5d73b60",
+    "arch": "dedicated-v1",
+    "params": 90305,
+    "corpus": {
+      "rows": 1127,
+      "sha256": "d57ac04bd3474423f6b0cabd2b848d418036cd91498920567778790f11eb0d79"
+    },
+    "base": {
+      "rows": 1127,
+      "val_accuracy": 0.9139,
+      "optimal": 0.9237,
+      "macro_f1": 0.2057,
+      "macro_f1_common": 0.9134,
+      "ece": 0.0255
+    },
+    "candidate_metrics": {
+      "rows": 1127,
+      "val_accuracy": 0.9139,
+      "optimal": 0.9237,
+      "macro_f1": 0.2057,
+      "macro_f1_common": 0.9134,
+      "ece": 0.0255
+    },
+    "paired": {
+      "comparable": true,
+      "rows": 1127,
+      "delta": 0.0,
+      "lo": 0.0,
+      "hi": 0.0,
+      "gained": 0,
+      "lost": 0,
+      "significant": false
+    },
+    "paired_optimal": {
+      "comparable": true,
+      "rows": 1127,
+      "delta": 0.0,
+      "lo": 0.0,
+      "hi": 0.0,
+      "gained": 0,
+      "lost": 0,
+      "significant": false
+    },
+    "decision": {
+      "expected_gain_model": 0.8104,
+      "expected_gain_teacher": 0.8012,
+      "expected_gain_oracle": 0.8254,
+      "gain_capture": 0.3816
+    },
+    "reachable": {
+      "count": 7,
+      "gained": [],
+      "lost": []
+    },
+    "gate": {
+      "promote": false,
+      "reasons": [
+        "no decision-gain improvement",
+        "no significant improvement in label accuracy (+0.00000, 95% CI [+0.00000, +0.00000]) or task optimality"
+      ],
+      "significant": {
+        "accuracy": false,
+        "optimal": false
+      }
+    }
+  },
+  "historically_untouched": false,
+  "ordering": "whole synthetic episodes ordered by episode seed, then t; not wall-clock live data"
+}

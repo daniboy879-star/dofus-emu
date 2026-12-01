@@ -1,0 +1,14 @@
+{
+ "rows": 1500,
+ "train": 1275,
+ "val": 225,
+ "decisions": {
+  "continue": 1412,
+  "retry": 46,
+  "recover": 18,
+  "replan": 24
+ },
+ "effective_rate": 0.355,
+ "features": 11,
+ "depth": 3
+}

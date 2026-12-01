@@ -1,0 +1,15 @@
+{
+ "sim_val": {
+  "states_ranked": 3520,
+  "gain_capture_model": 0.9757,
+  "gain_capture_teacher": 0.9693,
+  "top1_vs_fork_winner": 0.8781
+ },
+ "live_val": {
+  "live_move_auc": 0.8525552257275654,
+  "live_move_ece": 0.2410704598567927,
+  "move_temperature": 2.50022292137146
+ },
+ "trained_at": 1794530725.2101734,
+ "training_duration_s": 31.9
+}

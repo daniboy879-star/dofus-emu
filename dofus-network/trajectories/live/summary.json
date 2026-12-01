@@ -1,0 +1,39 @@
+{
+ "generated_at": "2026-11-11T13:58:52Z",
+ "play_log": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\play_dofus-05.jsonl",
+ "boards": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\fight_boards.jsonl",
+ "casts": 134,
+ "unique_cast_spells": [
+  3,
+  19,
+  61,
+  6906,
+  6908,
+  6910,
+  6916,
+  6918,
+  6920,
+  6924,
+  6942,
+  6944,
+  7119,
+  7141,
+  8813
+ ],
+ "cast_sources": {
+  "4422236": 14,
+  "-1": 18,
+  "-2": 9,
+  "-3": 5,
+  "-4": 5,
+  "4425019": 66,
+  "4434148": 17
+ },
+ "monsters": 2,
+ "observed_damage_spells": 0,
+ "damage_rows_seen": 0,
+ "damage_rows_attributed": 0,
+ "monster_actions": 0,
+ "fights": 1,
+ "elapsed_s": 0.3
+}

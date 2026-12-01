@@ -1,0 +1,32 @@
+{
+ "edges": {
+  "monster:68": {
+   "key": "monster:68",
+   "action": "farm",
+   "success": {
+    "kind": "beta",
+    "alpha": 2.0,
+    "beta": 2.0,
+    "n": 0.0,
+    "half_life_days": 0.0,
+    "last_ts": null
+   },
+   "time": {
+    "kind": "lognormal",
+    "sum_log": 0.0,
+    "sum_log2": 0.0,
+    "n": 0.0,
+    "prior_log": 2.302585092994046,
+    "prior_strength": 2.0,
+    "prior_sigma": 1.0,
+    "half_life_days": 0.0,
+    "last_ts": null
+   },
+   "attempts": 0,
+   "blocked_below": null,
+   "last_ts": 0.0,
+   "discovered": false,
+   "notes": []
+  }
+ }
+}

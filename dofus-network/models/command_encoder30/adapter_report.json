@@ -1,0 +1,183 @@
+{
+  "heads": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\models\\command_encoder30\\heads.pt",
+  "rows": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\data\\command_adapters\\user_goals.jsonl",
+  "parts": "intent_only",
+  "epochs": 40,
+  "lr": 0.0005,
+  "batch": 8,
+  "best_epoch": 0,
+  "rehearsal": 160,
+  "rehearsal_weight": 0.5,
+  "intent_weight": 1.0,
+  "before_base": {
+    "intent": 25,
+    "exact": 22,
+    "rows": 26
+  },
+  "after_base": {
+    "intent": 22,
+    "exact": 19,
+    "rows": 26
+  },
+  "before_adapter": {
+    "intent": 9,
+    "action": 16,
+    "tool": 9,
+    "rows": 16
+  },
+  "after_adapter": {
+    "intent": 16,
+    "action": 16,
+    "tool": 11,
+    "rows": 16
+  },
+  "accepted": false,
+  "promoted": false,
+  "at": 1793075818.4584012,
+  "adapter_rows": [
+    {
+      "text": "do all the quests",
+      "intent": "quest",
+      "action": "run",
+      "tool": "quest.advance",
+      "gold_intent": "quest",
+      "gold_action": "run",
+      "gold_tool": "quest.advance"
+    },
+    {
+      "text": "plz do all the quests",
+      "intent": "quest",
+      "action": "run",
+      "tool": "quest.advance",
+      "gold_intent": "quest",
+      "gold_action": "run",
+      "gold_tool": "quest.advance"
+    },
+    {
+      "text": "pls do all the quests",
+      "intent": "quest",
+      "action": "run",
+      "tool": "quest.advance",
+      "gold_intent": "quest",
+      "gold_action": "run",
+      "gold_tool": "quest.advance"
+    },
+    {
+      "text": "please do all the quests",
+      "intent": "quest",
+      "action": "run",
+      "tool": "quest.advance",
+      "gold_intent": "quest",
+      "gold_action": "run",
+      "gold_tool": "quest.advance"
+    },
+    {
+      "text": "do all quests",
+      "intent": "quest",
+      "action": "run",
+      "tool": "quest.advance",
+      "gold_intent": "quest",
+      "gold_action": "run",
+      "gold_tool": "quest.advance"
+    },
+    {
+      "text": "do quests ?",
+      "intent": "quest",
+      "action": "run",
+      "tool": "quest.advance",
+      "gold_intent": "quest",
+      "gold_action": "run",
+      "gold_tool": "quest.advance"
+    },
+    {
+      "text": "plz do some quests",
+      "intent": "quest",
+      "action": "run",
+      "tool": "quest.advance",
+      "gold_intent": "quest",
+      "gold_action": "run",
+      "gold_tool": "quest.advance"
+    },
+    {
+      "text": "plz do the curent quests",
+      "intent": "quest",
+      "action": "run",
+      "tool": "quest.advance",
+      "gold_intent": "quest",
+      "gold_action": "run",
+      "gold_tool": "quest.advance"
+    },
+    {
+      "text": "do the curent quests",
+      "intent": "quest",
+      "action": "run",
+      "tool": "quest.advance",
+      "gold_intent": "quest",
+      "gold_action": "run",
+      "gold_tool": "quest.advance"
+    },
+    {
+      "text": "fight mobs on the curent map",
+      "intent": "farm",
+      "action": "start",
+      "tool": "farm.start",
+      "gold_intent": "farm",
+      "gold_action": "start",
+      "gold_tool": "farm.start"
+    },
+    {
+      "text": "fight mobs here",
+      "intent": "farm",
+      "action": "start",
+      "tool": "farm.start",
+      "gold_intent": "farm",
+      "gold_action": "start",
+      "gold_tool": "farm.start"
+    },
+    {
+      "text": "can you play the game ?",
+      "intent": "auto",
+      "action": "none",
+      "tool": null,
+      "gold_intent": "auto",
+      "gold_action": "none",
+      "gold_tool": null
+    },
+    {
+      "text": "can you play for me ?",
+      "intent": "auto",
+      "action": "none",
+      "tool": null,
+      "gold_intent": "auto",
+      "gold_action": "none",
+      "gold_tool": null
+    },
+    {
+      "text": "play the game for me",
+      "intent": "auto",
+      "action": "none",
+      "tool": null,
+      "gold_intent": "auto",
+      "gold_action": "none",
+      "gold_tool": null
+    },
+    {
+      "text": "take over the game",
+      "intent": "auto",
+      "action": "none",
+      "tool": null,
+      "gold_intent": "auto",
+      "gold_action": "none",
+      "gold_tool": null
+    },
+    {
+      "text": "run the game for me",
+      "intent": "auto",
+      "action": "none",
+      "tool": null,
+      "gold_intent": "auto",
+      "gold_action": "none",
+      "gold_tool": null
+    }
+  ]
+}

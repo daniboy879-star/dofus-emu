@@ -1,0 +1,136 @@
+{
+  "checkpoint": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\models\\encoder30_v15\\model.pt",
+  "params": 24874131,
+  "seq_len": 256,
+  "opset": 18,
+  "fp32_onnx": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\models\\encoder30_v15\\encoder.onnx",
+  "fp32_mb": 99.719562,
+  "tokenizer": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\models\\encoder30_v15\\tokenizer.json",
+  "policy": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\models\\encoder30_v15\\policy.json",
+  "int8_onnx": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\models\\encoder30_v15\\encoder_int8.onnx",
+  "int8_mb": 25.437833,
+  "torch_version": "2.14.1+cpu",
+  "platform": "Windows-10-10.0.19044-SP0",
+  "benchmarks": {
+    "pytorch": {
+      "mode": "pytorch",
+      "examples": 12,
+      "seq_len": 256,
+      "load_seconds": 0.0,
+      "latency": {
+        "count": 96,
+        "mean": 0.14403785625017917,
+        "p50": 0.1429685500006599,
+        "p95": 0.157907550003074,
+        "min": 0.11602949999360135,
+        "max": 0.309357899997849
+      },
+      "cpu": {
+        "count": 96,
+        "mean": 0.564453125,
+        "p50": 0.5625,
+        "p95": 0.625,
+        "min": 0.4375,
+        "max": 0.671875
+      },
+      "memory": {
+        "before": {
+          "rss_mb": 298.63936,
+          "peak_rss_mb": 421.330944,
+          "private_mb": 552.448
+        },
+        "after_warmup": {
+          "rss_mb": 417.169408,
+          "peak_rss_mb": 429.350912,
+          "private_mb": 717.96736
+        },
+        "after_runs": {
+          "rss_mb": 361.69728,
+          "peak_rss_mb": 429.350912,
+          "private_mb": 652.84096
+        }
+      },
+      "threads": 4
+    },
+    "onnx_fp32": {
+      "mode": "onnx_fp32",
+      "examples": 12,
+      "seq_len": 256,
+      "load_seconds": 0.8452956000037375,
+      "latency": {
+        "count": 96,
+        "mean": 0.11176328645850238,
+        "p50": 0.11283040000125766,
+        "p95": 0.12427815000046394,
+        "min": 0.08439689999795519,
+        "max": 0.14141450000170153
+      },
+      "cpu": {
+        "count": 96,
+        "mean": 0.4417317708333333,
+        "p50": 0.4375,
+        "p95": 0.5,
+        "min": 0.3125,
+        "max": 0.546875
+      },
+      "memory": {
+        "before": {
+          "rss_mb": 47.726592,
+          "peak_rss_mb": 47.730688,
+          "private_mb": 271.126528
+        },
+        "after_warmup": {
+          "rss_mb": 170.942464,
+          "peak_rss_mb": 170.94656,
+          "private_mb": 396.541952
+        },
+        "after_runs": {
+          "rss_mb": 171.02848,
+          "peak_rss_mb": 171.032576,
+          "private_mb": 396.541952
+        }
+      },
+      "threads": 4
+    },
+    "onnx_int8": {
+      "mode": "onnx_int8",
+      "examples": 12,
+      "seq_len": 256,
+      "load_seconds": 0.5510775999937323,
+      "latency": {
+        "count": 96,
+        "mean": 0.053932435416299995,
+        "p50": 0.05389705000197864,
+        "p95": 0.0613813499949174,
+        "min": 0.042005999996035825,
+        "max": 0.07274609999876702
+      },
+      "cpu": {
+        "count": 96,
+        "mean": 0.21321614583333334,
+        "p50": 0.1875,
+        "p95": 0.25,
+        "min": 0.125,
+        "max": 0.296875
+      },
+      "memory": {
+        "before": {
+          "rss_mb": 47.620096,
+          "peak_rss_mb": 47.624192,
+          "private_mb": 271.007744
+        },
+        "after_warmup": {
+          "rss_mb": 101.60128,
+          "peak_rss_mb": 101.605376,
+          "private_mb": 324.923392
+        },
+        "after_runs": {
+          "rss_mb": 101.687296,
+          "peak_rss_mb": 101.691392,
+          "private_mb": 324.923392
+        }
+      },
+      "threads": 4
+    }
+  }
+}

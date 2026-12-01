@@ -1,0 +1,121 @@
+{
+  "params": 249656,
+  "vocab": 293,
+  "actions": [
+    "none",
+    "advance",
+    "all",
+    "join",
+    "list",
+    "pass",
+    "scan",
+    "sell",
+    "start",
+    "stop"
+  ],
+  "val": {
+    "rows": 20,
+    "intent_accuracy": 0.45,
+    "intent_macro_f1": 0.463,
+    "action_accuracy": 0.8,
+    "slot_exact": 0.45,
+    "command_exact": 0.35,
+    "rule": {
+      "intent_accuracy": 0.55,
+      "slot_exact": 0.45,
+      "command_exact": 0.35
+    }
+  },
+  "test": {
+    "rows": 20,
+    "intent_accuracy": 0.3,
+    "intent_macro_f1": 0.3128,
+    "action_accuracy": 0.75,
+    "slot_exact": 0.4,
+    "command_exact": 0.25,
+    "rule": {
+      "intent_accuracy": 0.6,
+      "slot_exact": 0.5,
+      "command_exact": 0.4
+    }
+  },
+  "best_val_score": 1.263,
+  "epochs": 150,
+  "history_tail": [
+    {
+      "epoch": 146,
+      "loss": 0.0025,
+      "rows": 20,
+      "intent_accuracy": 0.4,
+      "intent_macro_f1": 0.3385,
+      "action_accuracy": 0.8,
+      "slot_exact": 0.45,
+      "command_exact": 0.3,
+      "rule": {
+        "intent_accuracy": 0.55,
+        "slot_exact": 0.45,
+        "command_exact": 0.35
+      }
+    },
+    {
+      "epoch": 147,
+      "loss": 0.0022,
+      "rows": 20,
+      "intent_accuracy": 0.45,
+      "intent_macro_f1": 0.3949,
+      "action_accuracy": 0.8,
+      "slot_exact": 0.45,
+      "command_exact": 0.35,
+      "rule": {
+        "intent_accuracy": 0.55,
+        "slot_exact": 0.45,
+        "command_exact": 0.35
+      }
+    },
+    {
+      "epoch": 148,
+      "loss": 0.0023,
+      "rows": 20,
+      "intent_accuracy": 0.45,
+      "intent_macro_f1": 0.3949,
+      "action_accuracy": 0.8,
+      "slot_exact": 0.45,
+      "command_exact": 0.35,
+      "rule": {
+        "intent_accuracy": 0.55,
+        "slot_exact": 0.45,
+        "command_exact": 0.35
+      }
+    },
+    {
+      "epoch": 149,
+      "loss": 0.0023,
+      "rows": 20,
+      "intent_accuracy": 0.45,
+      "intent_macro_f1": 0.3949,
+      "action_accuracy": 0.8,
+      "slot_exact": 0.45,
+      "command_exact": 0.35,
+      "rule": {
+        "intent_accuracy": 0.55,
+        "slot_exact": 0.45,
+        "command_exact": 0.35
+      }
+    },
+    {
+      "epoch": 150,
+      "loss": 0.0025,
+      "rows": 20,
+      "intent_accuracy": 0.45,
+      "intent_macro_f1": 0.3949,
+      "action_accuracy": 0.8,
+      "slot_exact": 0.45,
+      "command_exact": 0.35,
+      "rule": {
+        "intent_accuracy": 0.55,
+        "slot_exact": 0.45,
+        "command_exact": 0.35
+      }
+    }
+  ]
+}

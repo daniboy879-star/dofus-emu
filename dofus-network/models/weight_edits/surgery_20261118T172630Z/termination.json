@@ -1,0 +1,13 @@
+{
+  "status": "abandoned_on_user_redirection",
+  "reason": "Python ranked units and proposed edits; user requires AI-only weight authorship",
+  "search_iterations": 1,
+  "accepted_patches": 0,
+  "holdout_already_unsealed": true,
+  "holdout_reusable_for_further_search": false,
+  "regression_status": "stopped_without_completed_verdict",
+  "payload_audit_status": "not_run",
+  "candidate_folder_removed": true,
+  "installed": false,
+  "production_sha256": "c456f76e23f5d22e94e638f5bbfd1f9c210e76dc1d93f3ddabae77acc5d73b60"
+}

@@ -1,0 +1,32 @@
+{
+  "hours": 4.0,
+  "rejection_limit": 10,
+  "patch_floats": 16,
+  "cumulative_fraction": 0.005,
+  "relative_l2_cap": 0.05,
+  "allowed_tensors": [
+    "tool_fc.weight",
+    "tool_fc.bias"
+  ],
+  "base_sha256": "c456f76e23f5d22e94e638f5bbfd1f9c210e76dc1d93f3ddabae77acc5d73b60",
+  "pin": {
+    "pinned": true,
+    "match": true,
+    "corpus": {
+      "path": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\data\\tool_sft_v3\\val.jsonl",
+      "rows": 3719,
+      "sha256": "f1f76b0d86e8f2624c7f94471d2ebe29729c02eed81fc85bfbc0969afc65065f"
+    },
+    "expected": {
+      "path": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\data\\tool_sft_v3\\val.jsonl",
+      "rows": 3719,
+      "sha256": "f1f76b0d86e8f2624c7f94471d2ebe29729c02eed81fc85bfbc0969afc65065f"
+    },
+    "pinned_at": "2026-11-13T01:19:51",
+    "reasons": []
+  },
+  "bootstrap_seed": 317,
+  "bootstrap_iters": 4000,
+  "feature_attribution": "diagnosis-only input interventions, no gradient or weight search",
+  "final_holdout_evaluations": 1
+}

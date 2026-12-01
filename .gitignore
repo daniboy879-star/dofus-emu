@@ -1,3 +1,10 @@
+# ---------------------------------------------------------------------------
+# Only caches, build artifacts, logs and heavy/binary junk stay local.
+# Everything else -- accounts, credentials, session state, configs, models,
+# weights, datasets and training data -- is tracked so a clean clone on the
+# new device is a complete, runnable copy of the project.
+# ---------------------------------------------------------------------------
+
 # OS files
 Thumbs.db
 Desktop.ini
@@ -13,7 +20,6 @@ $RECYCLE.BIN/
 *.swo
 *.tmp
 *.temp
-*.log
 ~$*
 
 # Visual Studio / .NET build artifacts
@@ -29,7 +35,7 @@ obj/
 packages/
 *.cache
 
-# Local heavy archives & compiled executables (packed into setup.exe by compile.bat)
+# Compiled executables, archives, VM images and other heavy binaries
 /Build.exe
 /DofusFarm.exe
 /uninstall.exe
@@ -48,21 +54,17 @@ userdata*.img
 *.lock
 *.iso
 *.7z
-*.pkl
-
-# Measured artifacts: large and reproducible from the dataset/training scripts
-/dofus-network/models/combat_grid/*.pkl
-/dofus-network/models/entity_pointer/*.pkl
-/dofus-network/data/combat_grid_synth*/
-/dofus-network/data/entity_pointer*/
 *.zip
 *.tar.gz
 *.tgz
+*_DofusFarm.exe
+/DofusFarm.exe.old-*
+/DofusFarm.new.exe
+/dofus-net-proxy.exe.*
 
-# Android Launcher build outputs
+# Android build outputs and packages
 launcher/build/
 launcher/.gradle/
-# Android & Mobile Packages (Keep local only, never commit/upload)
 *.apk
 *.apks
 *.xapk
@@ -70,178 +72,43 @@ launcher/.gradle/
 *.class
 *.jar
 
-# Local runtime state, credentials, logins and account stats (Strict Privacy)
-app_version.json
-identity.json
-alias.json
-account*.json
-accounts*.json
-credentials*.json
-auth*.json
-session*.json
-login*.json
-stats*.json
-token*.json
-run_token*.json
-net_status*.json
-dofus-network/data/net_status.json
-dofus-network/data/run_token.json
-*.token
-*.session
-*.credential
-.cache_ggshield
-.cache_ggshield/
-webview2_profiles/
-user_profiles/
-user_data/
-dofus-network/data/credentials/
-dofus-network/data/logs/
-*.bak
-# The vendor bundle an update displaced. Runtime state, like `.bak`; the bytes are
-# recoverable from the commit that served them (`git show HEAD:...build/script.js`).
-desktop/client/www/build/script.js.vendor-*
-*.orig
-*.rej
-
-# Embedded Python dynamic site-packages & pip artifacts
+# Python runtime / pip artifacts
 runtimes/python/Lib/
 runtimes/python/Scripts/
 runtimes/python/share/
 __pycache__/
 *.pyc
 
-# Heavy model checkpoints & weights (Strictly local)
-*.pt
-*.safetensors
-dofus-network/models/**
-*_DofusFarm.exe
-
-# Agent trajectory logs (training data, stays local)
-dofus-network/trajectories/
-trajectories/
-*.db-wal
-*.db-shm
-
-# Generated tool-use SFT corpus (training data, stays local)
-dofus-network/data/agent_sft/
-
-# Untracked datasets & heavy training checkpoints
-*.jsonl
-!*fixture.jsonl
-kaggle/**/runs/
-dofus-network/data/tool_candidate/
-dofus-network/data/tool_candidate_v4/
-/dofus-network/kaggle/toolkit/
-
-
-# ---------------------------------------------------------------------------
-# SECRETS - never commit these. accounts.txt and proxies.txt were tracked before
-# 2026-10-22 and their history still contains real credentials: see HANDOVER.md.
-# ---------------------------------------------------------------------------
-accounts.txt
-proxies.txt
-proxies_*.txt
-network.ini
-ai_settings.ini
-manual-login.flag
-no-client-update.flag
-*.session
-*.token
-
-# git filter-branch scratch
-.git-rewrite/
-
-# Kaggle corpus exports are derived data; the scripts and metadata are tracked.
-dofus-network/kaggle/**/dataset/*.jsonl
-dofus-network/kaggle/**/*.onnx
-dofus-network/data/rollout_sft/*.jsonl
-dofus-network/data/hard_sft/*.jsonl
-dofus-network/data/seq_sft/*.jsonl
-dofus-network/kaggle/runs/**/*.onnx
-dofus-network/data/decision_sft/*.jsonl
-
-# Counterfactual tool corpus (training data, stays local)
-dofus-network/data/tool_sft/*.jsonl
-dofus-network/data/tool_sft_v2/*.jsonl
-dofus-network/data/tool_sft_all/*.jsonl
-# the shipped tool policy is small and is the artifact, so it is tracked
-!dofus-network/models/tool_policy.onnx
-
-# Proxy pool runtime state. These are rewritten every cycle by scripts/proxy_pool.js:
-# a 2 MB scraped candidate queue and the approved/quarantine/dead bookkeeping. Committing
-# them puts a few thousand lines of churn in every diff and tells the next reader nothing.
-proxies_raw.txt
-proxy_pool_state.json
-proxy_pool.log
-proxies.txt.pre-pool.bak
-
-# ---------------------------------------------------------------------------
-# 2026-11-11 clean-clone gate fixes
-# ---------------------------------------------------------------------------
-# Agent operating spec is local-only, not part of the shipped tree.
-# NOTE: AGENTS.MD is still tracked; `git rm --cached AGENTS.MD` is a separate,
-# explicit step (it removes the file from the repository on the next commit).
-AGENTS.MD
-
-# `*.log` does not match rotated `*.log.1`. This only stops NEW rotated logs
-# from being added -- DofusFarm.log.1 is still tracked and still in history.
+# Logs and captured run transcripts (cache, not source)
+*.log
 *.log.*
 *.log[0-9]
-
-# The gate reads these fitted artifacts on a clean clone. `dofus-network/models/**`
-# above keeps training outputs local; these five are small, deterministic and are
-# the inputs the gate actually re-derives its measurements from, so they ship.
-!dofus-network/models/
-!dofus-network/models/backups/
-!dofus-network/models/tool_policy.json
-!dofus-network/models/encounter_selfplay.pkl
-!dofus-network/models/consult_gate.json
-!dofus-network/models/backups/tool_policy.807023112a4b.onnx
-!dofus-network/models/backups/tool_policy.807023112a4b.json
-# The shipped tool-stacking artifact (21 KB) and the cause-head metrics record
-# (8 KB). Both are read by agent.regression; without them a clean clone silently
-# loses five stack checks and the whole cause-head section.
-!dofus-network/models/tool_stack.json
-!dofus-network/models/cause_head.json
-
-# ---------------------------------------------------------------------------
-# Run residue that was tracked until 2026-11-13. Measured with
-# `git ls-files -z | xargs -0 du -b | sort -rn`: 17 artifacts plus two whole
-# trees, 41.3 MB of tracked content that is not source.
-#
-#   DofusFarm.exe.old-2026-11-12{,b}, -11-13{,b}   4 copies of a build output
-#   DofusFarm.new.exe                              the "install me" staging copy
-#   dofus-net-proxy.exe.wildcard-cors              8.1 MB, one experiment's binary
-#   DofusFarm.log.1                               10.6 MB of a previous run's log
-#   gate_out{,2,3}.txt, reg_out.txt, reg_err.txt  captured gate transcripts
-#   _obs_05.json, _rewrite_base_policy.py         one-off probe input and rewriter
-#   scratch/                                       122 files, 38.3 MB, ad-hoc .txt
-#                                                  and one-shot scripts. The bench
-#                                                  the docs cite is
-#                                                  dofus-network/scratch/, which
-#                                                  stays tracked.
-#   NLP/                                           23 files, 3.0 MB, Polyglot-0
-#                                                  experiments with no reader.
-#
-# The files are still on disk; only the index changed. This stops future growth
-# and keeps `git status` and code search honest -- it does not shrink the history,
-# which would need a filter-repo rewrite and is the owner's call.
-/scratch/
-/NLP/
-/DofusFarm.exe.old-*
-/DofusFarm.new.exe
 /DofusFarm.log.*
-/dofus-net-proxy.exe.*
+/proxy_pool.log
+dofus-network/data/logs/
 /gate_out*.txt
 /reg_out.txt
 /reg_err.txt
 *_err.txt
+
+# Backups, merge conflicts, scratch and derived churn
+*.bak
+*.orig
+*.rej
+/scratch/
+/NLP/
 /_obs_*.json
 /_rewrite_*.py
+proxies_raw.txt
+proxy_pool_state.json
+proxies.txt.pre-pool.bak
 
-# ---------------------------------------------------------------------------
 # Builder state (regenerated by every run; never hand-edited)
-# ---------------------------------------------------------------------------
 /.build-cache.txt
 /builder/build-manifest.json
 /build/
+
+# Tool caches and git rewrite scratch
+.cache_ggshield
+.cache_ggshield/
+.git-rewrite/

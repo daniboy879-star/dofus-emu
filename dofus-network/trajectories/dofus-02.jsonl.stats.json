@@ -1,0 +1,1 @@
+{"instance": "dofus-02", "size": 12860666, "counters": {"lines": 31355, "ok": 1591, "fail": 14}, "tools": {"quest.advance": 258, "nav.goto": 732, "fight.join": 3, "state.snapshot": 466, "safe.stop": 32, "tap.interactive": 23, "inv.list": 28, "inv.equip": 44, "ui.tap": 19}}

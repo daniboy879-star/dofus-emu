@@ -1,0 +1,1 @@
+{"instance": "default", "size": 61816563, "counters": {"lines": 12219, "ok": 5280, "fail": 66}, "tools": {"quest.advance": 1292, "state.snapshot": 3581, "safe.stop": 27, "nav.goto": 360, "fight.join": 7, "farm.start": 78, "tap.interactive": 1}}

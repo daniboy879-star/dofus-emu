@@ -1,0 +1,28 @@
+{
+ "workers": 5,
+ "rows": 27805,
+ "train": 25023,
+ "val": 2782,
+ "minutes": 4.0,
+ "depth": 5,
+ "tools": {
+  "farm.start": 36.3,
+  "quest.advance": 32.0,
+  "nav.goto": 23.8,
+  "fight.join": 4.8,
+  "inv.sell": 1.1,
+  "inv.list": 0.9,
+  "quest.list": 0.4,
+  "state.snapshot": 0.4,
+  "hdv.list": 0.1,
+  "knowledge.forget": 0.1,
+  "safe.stop": 0.1,
+  "chat.say": 0.1,
+  "fight.pass": 0.1,
+  "nav.follow": 0.0,
+  "knowledge.remember": 0.0,
+  "hdv.scan": 0.0,
+  "knowledge.search": 0.0,
+  "farm.stop": 0.0
+ }
+}

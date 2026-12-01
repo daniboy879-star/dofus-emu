@@ -1,0 +1,32 @@
+{
+  "kind": "consult-gate-fit-rejected",
+  "version": 1,
+  "model": "models/tool_policy.onnx",
+  "model_sha256": "0b13a2e93c734d0520434ea6d0dd54c673a117ec6ddee01073ea62073661f1fd",
+  "arch": "dedicated-v1",
+  "fitted_floor": 1.05,
+  "fitted_on": "train episodes",
+  "evaluated_on": {
+    "path": "data/tool_sft_v3/val.jsonl",
+    "rows": 3719,
+    "sha256": "f1f76b0d86e8f2624c7f94471d2ebe29729c02eed81fc85bfbc0969afc65065f"
+  },
+  "measurement": {
+    "deferred_rows": 237,
+    "ungated": {"accuracy": 0.9075, "optimal": 0.9166},
+    "gated": {"accuracy": 0.9115, "optimal": 0.9121},
+    "delta_accuracy": {
+      "delta": 0.00403, "lo": 0.0, "hi": 0.0078,
+      "gained": 34, "lost": 19, "significant": false
+    },
+    "delta_optimal": {
+      "delta": -0.00457, "lo": -0.00834, "hi": -0.00081,
+      "gained": 15, "lost": 32, "significant": false,
+      "reading": "interval entirely below zero: a significant degradation in task optimality"
+    }
+  },
+  "decision": "not installed",
+  "reason": "The gate was fitted for the 42-wide head, where the model was weak enough that deferring low-margin rows to the rule planner rescued more than it broke (0.9043 -> 0.9099 on that corpus). The dedicated model is stronger than its teacher on the metric that matters, so the same deferral now trades an insignificant +0.40pp of label agreement for a significant -0.46pp of task optimality. Label agreement with a teacher is not the objective; the gain a run collects is. Shipping this floor would be a measured regression, so models/consult_gate.json stays bound to the retired 42-wide artifact (807023112a4b...) and therefore does not apply to this model. That is the intended state, not a missing step.",
+  "how_to_reproduce": "python ai/fit_consult_gate.py --model models/tool_policy.onnx && python tools/gate_tradeoff.py --floor 1.05",
+  "revisit_when": "a future model changes the margin scale, or a rule planner stronger than the model replaces the current one. Refit, then re-measure both metrics before installing."
+}

@@ -1,0 +1,292 @@
+{
+ "hidden": 192,
+ "depth": 2,
+ "params": 49365,
+ "val_accuracy": 0.8599,
+ "train_accuracy": 0.8309,
+ "teacher_agreement_on_val": 0.857,
+ "lift_over_teacher": 0.003,
+ "macro_f1": 0.2001,
+ "macro_f1_common": 0.5252,
+ "ece": 0.0304,
+ "best_epoch": 50,
+ "lr": 0.002,
+ "batch": 2048,
+ "dropout": 0.0,
+ "weight_decay": 0.0001,
+ "class_weight": "none",
+ "select": "gain",
+ "per_class": [
+  {
+   "tool": "knowledge.search",
+   "support": 9,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "nav.goto",
+   "support": 2466,
+   "predicted": 2083,
+   "recall": 0.825,
+   "precision": 0.977,
+   "f1": 0.895
+  },
+  {
+   "tool": "nav.follow",
+   "support": 8,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "quest.list",
+   "support": 125,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "quest.advance",
+   "support": 2869,
+   "predicted": 3361,
+   "recall": 0.956,
+   "precision": 0.816,
+   "f1": 0.881
+  },
+  {
+   "tool": "farm.start",
+   "support": 759,
+   "predicted": 870,
+   "recall": 0.847,
+   "precision": 0.739,
+   "f1": 0.789
+  },
+  {
+   "tool": "farm.stop",
+   "support": 9,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "fight.join",
+   "support": 1824,
+   "predicted": 2073,
+   "recall": 0.989,
+   "precision": 0.87,
+   "f1": 0.926
+  },
+  {
+   "tool": "fight.pass",
+   "support": 22,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "inv.list",
+   "support": 113,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "inv.sell",
+   "support": 67,
+   "predicted": 53,
+   "recall": 0.552,
+   "precision": 0.698,
+   "f1": 0.617
+  },
+  {
+   "tool": "hdv.scan",
+   "support": 9,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "hdv.list",
+   "support": 5,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "chat.say",
+   "support": 8,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "state.snapshot",
+   "support": 114,
+   "predicted": 13,
+   "recall": 0.053,
+   "precision": 0.462,
+   "f1": 0.094
+  },
+  {
+   "tool": "safe.stop",
+   "support": 7,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "knowledge.remember",
+   "support": 8,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "knowledge.forget",
+   "support": 7,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "fight.state",
+   "support": 11,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "fight.plan",
+   "support": 8,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  },
+  {
+   "tool": "fight.estimate",
+   "support": 5,
+   "predicted": 0,
+   "recall": 0.0,
+   "precision": 0.0,
+   "f1": 0.0
+  }
+ ],
+ "confusion_top": [
+  {
+   "true": "nav.goto",
+   "predicted": "quest.advance",
+   "n": 209
+  },
+  {
+   "true": "quest.list",
+   "predicted": "quest.advance",
+   "n": 116
+  },
+  {
+   "true": "nav.goto",
+   "predicted": "farm.start",
+   "n": 112
+  },
+  {
+   "true": "nav.goto",
+   "predicted": "fight.join",
+   "n": 104
+  },
+  {
+   "true": "farm.start",
+   "predicted": "quest.advance",
+   "n": 102
+  },
+  {
+   "true": "state.snapshot",
+   "predicted": "quest.advance",
+   "n": 76
+  },
+  {
+   "true": "inv.list",
+   "predicted": "fight.join",
+   "n": 61
+  },
+  {
+   "true": "quest.advance",
+   "predicted": "farm.start",
+   "n": 60
+  },
+  {
+   "true": "quest.advance",
+   "predicted": "fight.join",
+   "n": 41
+  },
+  {
+   "true": "state.snapshot",
+   "predicted": "fight.join",
+   "n": 25
+  },
+  {
+   "true": "inv.list",
+   "predicted": "quest.advance",
+   "n": 25
+  },
+  {
+   "true": "inv.list",
+   "predicted": "farm.start",
+   "n": 24
+  }
+ ],
+ "decision": {
+  "expected_gain_model": 1.2553,
+  "expected_gain_teacher": 1.2396,
+  "expected_gain_oracle": 1.3141,
+  "gain_capture": 0.9553
+ },
+ "sweep": [
+  {
+   "hidden": 192,
+   "depth": 2,
+   "params": 49365,
+   "val_accuracy": 0.8599,
+   "train_accuracy": 0.8309,
+   "teacher_agreement_on_val": 0.857,
+   "lift_over_teacher": 0.003,
+   "macro_f1": 0.2001,
+   "macro_f1_common": 0.5252,
+   "ece": 0.0304,
+   "best_epoch": 50,
+   "lr": 0.002,
+   "batch": 2048,
+   "dropout": 0.0,
+   "weight_decay": 0.0001,
+   "class_weight": "none",
+   "select": "gain",
+   "decision": {
+    "expected_gain_model": 1.2553,
+    "expected_gain_teacher": 1.2396,
+    "expected_gain_oracle": 1.3141,
+    "gain_capture": 0.9553
+   }
+  }
+ ],
+ "data": "data/tool_sft_v3",
+ "shards": [
+  "data/tool_sft_v2",
+  "data/tool_sft_v2b"
+ ],
+ "train_rows": 35948,
+ "val_rows": 8453,
+ "val_split": "whole episodes (every 5th), no tail-row leakage"
+}

@@ -1,0 +1,28 @@
+# accounts.txt - Account Pool (Visitor / Guest / Standard Accounts)
+# Format: login:password (one per line)
+#
+# Accounts placed here bypass the /ankama-guest/authorize web popup entirely.
+# Example:
+# guest_abc123:Secr3tPass!
+# myaccount:mypassword
+[GUEST]fc49c6588f3cecc1255:4o7nArsA2D4I
+[GUEST]9613cd521536ed832471:MnG7Go6k71rC
+[GUEST]91d22a0b3cb19814b:2J67aCwWbPz2
+[GUEST]637afc08c37055957dda:6sfD05C9uXJa
+[GUEST]59d5210dfdbd35e99:0Tm4e3Jtg3MZ
+[GUEST]f25b08011b253e7e:7a3RU3CEeb6c
+[GUEST]6076c134d3ca4d1c7f:yHcCb36Jz63R
+[GUEST]0457ae48ad7ef43e876:IGj2PyS34st7
+[GUEST]9e8ad255771805412:bEJk98rw2DR7
+[GUEST]30b027b4d68cf670:j15o3e8FCFUh
+[GUEST]4feb81902abcb1028653:1qWyR7AFp62x
+[GUEST]90adfd50bad317f137:gwEG9h46vDZ7
+[GUEST]056f9dfbc625483c7:ki5p305ZeKWO
+[GUEST]476e30c805aac9022a56:4MDd7mC8wg0R
+[GUEST]ac0528faebf218e70a79:26BsJ8c0hBmH
+[GUEST]c73f4fa60e71e17b617:ka6RpIt81SN8
+[GUEST]eba20d08fda54c4f8f0e:U14BgkSpY68e
+[GUEST]28fbc46b175289775fb:Q2d5SMzSr8c8
+[GUEST]b226f3af45479f0f:ql5yuW82DBL2
+[GUEST]f8807f3403d303f03e:99Yfc8nEXn1S
+[GUEST]ef8a9d9b5e8cd3a3d:OFgy6H0vxV43

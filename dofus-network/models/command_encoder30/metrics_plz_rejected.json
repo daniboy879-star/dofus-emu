@@ -1,0 +1,609 @@
+{
+  "base": "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\models\\encoder30_v15\\model.pt",
+  "params_heads": 292294,
+  "params_frozen": 24295936,
+  "intents": [
+    "stop",
+    "follow",
+    "travel",
+    "quest",
+    "farm",
+    "fight",
+    "inventory",
+    "market",
+    "chat",
+    "knowledge",
+    "state",
+    "auto",
+    "unknown"
+  ],
+  "actions": [
+    "none",
+    "advance",
+    "all",
+    "join",
+    "list",
+    "pass",
+    "run",
+    "scan",
+    "sell",
+    "start",
+    "stop"
+  ],
+  "train_rows": 1839,
+  "val_rows": 20,
+  "test_rows": 23,
+  "skipped": {
+    "train": 0,
+    "val": 0,
+    "test": 0
+  },
+  "val": {
+    "rows": 20,
+    "intent_accuracy": 0.8,
+    "intent_macro_f1": 0.8333,
+    "action_accuracy": 0.95,
+    "slot_exact": 0.65,
+    "command_exact": 0.65,
+    "rule": {
+      "intent_accuracy": 0.55,
+      "slot_exact": 0.45,
+      "command_exact": 0.35
+    },
+    "base_rows": {
+      "rows": 13,
+      "intent_accuracy": 0.9231,
+      "slot_exact": 0.8462,
+      "command_exact": 0.8462,
+      "rule": {
+        "intent_accuracy": 0.6923,
+        "slot_exact": 0.6923,
+        "command_exact": 0.5385
+      }
+    },
+    "rows_detail": [
+      {
+        "text": "automatique",
+        "intent": "auto",
+        "slots": {},
+        "gold_intent": "auto",
+        "gold_slots": {}
+      },
+      {
+        "text": "di hola en el chat de equipo",
+        "intent": "chat",
+        "slots": {
+          "message": "hola",
+          "channel": "team"
+        },
+        "gold_intent": "chat",
+        "gold_slots": {
+          "channel": "team",
+          "message": "hola"
+        }
+      },
+      {
+        "text": "di bravo en el chat de equipo",
+        "intent": "chat",
+        "slots": {
+          "message": "b",
+          "channel": "team"
+        },
+        "gold_intent": "chat",
+        "gold_slots": {
+          "channel": "team",
+          "message": "bravo"
+        }
+      },
+      {
+        "text": "di salut en el chat de equipo",
+        "intent": "chat",
+        "slots": {
+          "channel": "team"
+        },
+        "gold_intent": "chat",
+        "gold_slots": {
+          "channel": "team",
+          "message": "salut"
+        }
+      },
+      {
+        "text": "farm",
+        "intent": "farm",
+        "slots": {
+          "action": "start"
+        },
+        "gold_intent": "farm",
+        "gold_slots": {
+          "action": "start"
+        }
+      },
+      {
+        "text": "passe le tour",
+        "intent": "fight",
+        "slots": {
+          "action": "pass"
+        },
+        "gold_intent": "fight",
+        "gold_slots": {
+          "action": "pass"
+        }
+      },
+      {
+        "text": "s\u00edgueme",
+        "intent": "follow",
+        "slots": {},
+        "gold_intent": "follow",
+        "gold_slots": {}
+      },
+      {
+        "text": "vends tout mon inventaire",
+        "intent": "inventory",
+        "slots": {
+          "all": true,
+          "action": "sell"
+        },
+        "gold_intent": "inventory",
+        "gold_slots": {
+          "action": "sell",
+          "all": true
+        }
+      },
+      {
+        "text": "busca Bouftou",
+        "intent": "auto",
+        "slots": {},
+        "gold_intent": "knowledge",
+        "gold_slots": {
+          "query": "bouftou"
+        }
+      },
+      {
+        "text": "busca Tofu",
+        "intent": "travel",
+        "slots": {},
+        "gold_intent": "knowledge",
+        "gold_slots": {
+          "query": "tofu"
+        }
+      },
+      {
+        "text": "busca Dragoeuf",
+        "intent": "auto",
+        "slots": {},
+        "gold_intent": "knowledge",
+        "gold_slots": {
+          "query": "dragoeuf"
+        }
+      },
+      {
+        "text": "busca Sanglier",
+        "intent": "inventory",
+        "slots": {},
+        "gold_intent": "knowledge",
+        "gold_slots": {
+          "query": "sanglier"
+        }
+      },
+      {
+        "text": "escanea el precio de la Lana de Bouftou",
+        "intent": "market",
+        "slots": {
+          "item": "lana de bouftou",
+          "action": "scan"
+        },
+        "gold_intent": "market",
+        "gold_slots": {
+          "action": "scan",
+          "item": "lana de bouftou"
+        }
+      },
+      {
+        "text": "escanea el precio de la Minerai de Cuivre",
+        "intent": "market",
+        "slots": {
+          "item": "minerai de cuivre",
+          "action": "scan"
+        },
+        "gold_intent": "market",
+        "gold_slots": {
+          "action": "scan",
+          "item": "minerai de cuivre"
+        }
+      },
+      {
+        "text": "escanea el precio de la Plume de Tofu",
+        "intent": "market",
+        "slots": {
+          "item": "plume de tofu",
+          "action": "scan"
+        },
+        "gold_intent": "market",
+        "gold_slots": {
+          "action": "scan",
+          "item": "plume de tofu"
+        }
+      },
+      {
+        "text": "do the quests",
+        "intent": "quest",
+        "slots": {
+          "action": "run"
+        },
+        "gold_intent": "quest",
+        "gold_slots": {
+          "action": "run"
+        }
+      },
+      {
+        "text": "\u00bfd\u00f3nde estoy?",
+        "intent": "state",
+        "slots": {},
+        "gold_intent": "state",
+        "gold_slots": {}
+      },
+      {
+        "text": "para todo",
+        "intent": "stop",
+        "slots": {},
+        "gold_intent": "stop",
+        "gold_slots": {
+          "action": "all"
+        }
+      },
+      {
+        "text": "va en [-3, 12]",
+        "intent": "travel",
+        "slots": {
+          "x": -3,
+          "y": 12
+        },
+        "gold_intent": "travel",
+        "gold_slots": {
+          "x": -3,
+          "y": 12
+        }
+      },
+      {
+        "text": "eres un bot o que ?",
+        "intent": "unknown",
+        "slots": {},
+        "gold_intent": "unknown",
+        "gold_slots": {}
+      }
+    ]
+  },
+  "test": {
+    "rows": 23,
+    "intent_accuracy": 0.8696,
+    "intent_macro_f1": 0.7326,
+    "action_accuracy": 0.913,
+    "slot_exact": 0.6087,
+    "command_exact": 0.5217,
+    "rule": {
+      "intent_accuracy": 0.5652,
+      "slot_exact": 0.4348,
+      "command_exact": 0.3478
+    },
+    "base_rows": {
+      "rows": 13,
+      "intent_accuracy": 0.7692,
+      "slot_exact": 0.7692,
+      "command_exact": 0.6154,
+      "rule": {
+        "intent_accuracy": 0.6923,
+        "slot_exact": 0.6923,
+        "command_exact": 0.5385
+      }
+    },
+    "rows_detail": [
+      {
+        "text": "mode automatique",
+        "intent": "knowledge",
+        "slots": {},
+        "gold_intent": "auto",
+        "gold_slots": {}
+      },
+      {
+        "text": "dis bonjour dans le chat d'\u00e9quipe",
+        "intent": "chat",
+        "slots": {
+          "message": "bonjour"
+        },
+        "gold_intent": "chat",
+        "gold_slots": {
+          "channel": "team",
+          "message": "bonjour"
+        }
+      },
+      {
+        "text": "dis bien jou\u00e9 dans le chat d'\u00e9quipe",
+        "intent": "chat",
+        "slots": {
+          "message": "jou\u00e9",
+          "channel": "team"
+        },
+        "gold_intent": "chat",
+        "gold_slots": {
+          "channel": "team",
+          "message": "bien jou\u00e9"
+        }
+      },
+      {
+        "text": "dis salut dans le chat d'\u00e9quipe",
+        "intent": "chat",
+        "slots": {
+          "message": "salut",
+          "channel": "\u00e9"
+        },
+        "gold_intent": "chat",
+        "gold_slots": {
+          "channel": "team",
+          "message": "salut"
+        }
+      },
+      {
+        "text": "dis bravo dans le chat d'\u00e9quipe",
+        "intent": "chat",
+        "slots": {
+          "message": "bravo",
+          "channel": "team"
+        },
+        "gold_intent": "chat",
+        "gold_slots": {
+          "channel": "team",
+          "message": "bravo"
+        }
+      },
+      {
+        "text": "farmear",
+        "intent": "farm",
+        "slots": {
+          "action": "start"
+        },
+        "gold_intent": "farm",
+        "gold_slots": {
+          "action": "start"
+        }
+      },
+      {
+        "text": "rejoins le combat",
+        "intent": "fight",
+        "slots": {
+          "action": "join"
+        },
+        "gold_intent": "fight",
+        "gold_slots": {
+          "action": "join"
+        }
+      },
+      {
+        "text": "suis-moi",
+        "intent": "follow",
+        "slots": {},
+        "gold_intent": "follow",
+        "gold_slots": {}
+      },
+      {
+        "text": "montre mon inventaire",
+        "intent": "inventory",
+        "slots": {
+          "action": "list"
+        },
+        "gold_intent": "inventory",
+        "gold_slots": {
+          "action": "list"
+        }
+      },
+      {
+        "text": "cherche Bouftou",
+        "intent": "knowledge",
+        "slots": {
+          "query": "bouftou"
+        },
+        "gold_intent": "knowledge",
+        "gold_slots": {
+          "query": "bouftou"
+        }
+      },
+      {
+        "text": "cherche Dragoeuf",
+        "intent": "knowledge",
+        "slots": {
+          "query": "euf"
+        },
+        "gold_intent": "knowledge",
+        "gold_slots": {
+          "query": "dragoeuf"
+        }
+      },
+      {
+        "text": "cherche Tofu",
+        "intent": "knowledge",
+        "slots": {
+          "query": "tofu"
+        },
+        "gold_intent": "knowledge",
+        "gold_slots": {
+          "query": "tofu"
+        }
+      },
+      {
+        "text": "scan le prix de la Laine de Bouftou",
+        "intent": "market",
+        "slots": {
+          "item": "laine de bouftou",
+          "action": "scan"
+        },
+        "gold_intent": "market",
+        "gold_slots": {
+          "action": "scan",
+          "item": "laine de bouftou"
+        }
+      },
+      {
+        "text": "scan le prix de la Minerai de Cuivre",
+        "intent": "market",
+        "slots": {
+          "item": "minerai de cuivre",
+          "action": "scan"
+        },
+        "gold_intent": "market",
+        "gold_slots": {
+          "action": "scan",
+          "item": "minerai de cuivre"
+        }
+      },
+      {
+        "text": "scan le prix de la Cuir de Sanglier",
+        "intent": "market",
+        "slots": {
+          "item": "cuir de",
+          "action": "scan"
+        },
+        "gold_intent": "market",
+        "gold_slots": {
+          "action": "scan",
+          "item": "cuir de sanglier"
+        }
+      },
+      {
+        "text": "scan le prix de la Plume de Tofu",
+        "intent": "market",
+        "slots": {
+          "item": "plume de tofu",
+          "action": "scan"
+        },
+        "gold_intent": "market",
+        "gold_slots": {
+          "action": "scan",
+          "item": "plume de tofu"
+        }
+      },
+      {
+        "text": "fais les qu\u00eates",
+        "intent": "quest",
+        "slots": {
+          "action": "run"
+        },
+        "gold_intent": "quest",
+        "gold_slots": {
+          "action": "run"
+        }
+      },
+      {
+        "text": "o\u00f9 suis-je ?",
+        "intent": "unknown",
+        "slots": {},
+        "gold_intent": "state",
+        "gold_slots": {}
+      },
+      {
+        "text": "arr\u00eate tout",
+        "intent": "stop",
+        "slots": {},
+        "gold_intent": "stop",
+        "gold_slots": {
+          "action": "all"
+        }
+      },
+      {
+        "text": "zaap Astrub",
+        "intent": "travel",
+        "slots": {
+          "zaap": "astrub"
+        },
+        "gold_intent": "travel",
+        "gold_slots": {
+          "zaap": "astrub"
+        }
+      },
+      {
+        "text": "zaap Pandala",
+        "intent": "travel",
+        "slots": {},
+        "gold_intent": "travel",
+        "gold_slots": {
+          "zaap": "pandala"
+        }
+      },
+      {
+        "text": "zaap Frigost",
+        "intent": "travel",
+        "slots": {},
+        "gold_intent": "travel",
+        "gold_slots": {
+          "zaap": "frigost"
+        }
+      },
+      {
+        "text": "estas ahi ? responde rapido",
+        "intent": "fight",
+        "slots": {
+          "action": "join"
+        },
+        "gold_intent": "unknown",
+        "gold_slots": {}
+      }
+    ]
+  },
+  "best_val_score": 2.1333,
+  "history_tail": [
+    {
+      "epoch": 73,
+      "loss": 71.5449,
+      "intent_accuracy": 0.85,
+      "slot_exact": 0.5,
+      "command_exact": 0.5
+    },
+    {
+      "epoch": 74,
+      "loss": 73.588,
+      "intent_accuracy": 0.75,
+      "slot_exact": 0.5,
+      "command_exact": 0.45
+    },
+    {
+      "epoch": 75,
+      "loss": 71.7285,
+      "intent_accuracy": 0.75,
+      "slot_exact": 0.55,
+      "command_exact": 0.5
+    },
+    {
+      "epoch": 76,
+      "loss": 70.4977,
+      "intent_accuracy": 0.8,
+      "slot_exact": 0.55,
+      "command_exact": 0.55
+    },
+    {
+      "epoch": 77,
+      "loss": 69.4545,
+      "intent_accuracy": 0.85,
+      "slot_exact": 0.45,
+      "command_exact": 0.45
+    },
+    {
+      "epoch": 78,
+      "loss": 70.6748,
+      "intent_accuracy": 0.8,
+      "slot_exact": 0.55,
+      "command_exact": 0.5
+    },
+    {
+      "epoch": 79,
+      "loss": 68.9456,
+      "intent_accuracy": 0.8,
+      "slot_exact": 0.55,
+      "command_exact": 0.5
+    },
+    {
+      "epoch": 80,
+      "loss": 71.3019,
+      "intent_accuracy": 0.8,
+      "slot_exact": 0.55,
+      "command_exact": 0.55
+    }
+  ]
+}

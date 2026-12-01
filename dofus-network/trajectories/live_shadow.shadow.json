@@ -1,0 +1,58 @@
+{
+  "logs": true,
+  "distinct_goals": 1,
+  "total_uses": 1,
+  "model_available": true,
+  "summary": {
+    "usable_goals": 1,
+    "agree_intent_goals": 1,
+    "agree_command_goals": 1,
+    "override_goals": 0,
+    "override_uses": 0,
+    "mode_agree_goals": 1,
+    "mode_disagreement_goals": 0,
+    "would_change_mode_goals": 0,
+    "would_change_mode_uses": 0,
+    "rule_intents": {
+      "quest": 1
+    },
+    "model_intents": {
+      "quest": 1
+    }
+  },
+  "goals": [
+    {
+      "kind": "command_shadow",
+      "text": "do all the quests",
+      "rule": {
+        "intent": "quest",
+        "slots": {
+          "action": "run"
+        }
+      },
+      "model": {
+        "intent": "quest",
+        "slots": {
+          "action": "run"
+        },
+        "confidence": 0.9998
+      },
+      "available": true,
+      "threshold": 0.55,
+      "usable": true,
+      "agree_intent": true,
+      "agree_command": true,
+      "would_override": false,
+      "rule_mode": "quest",
+      "model_mode": "quest",
+      "mode_agree": true,
+      "would_change_mode": false,
+      "expected_tool": "quest.advance",
+      "uses": 1
+    }
+  ],
+  "paths": [
+    "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\live_shadow.jsonl"
+  ],
+  "model_error": null
+}

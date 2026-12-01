@@ -1,0 +1,22 @@
+{
+ "rows": 8,
+ "train": 8,
+ "val": 0,
+ "features": 42,
+ "depth": 5,
+ "noise": true,
+ "val_every": 5,
+ "seconds": 2.5,
+ "rows_per_s": 3.2,
+ "agreement_with_teacher": 0.875,
+ "score_mode": "rate",
+ "mean_margin": 0.3542,
+ "near_ties": 0.0,
+ "trivial_rate": 0.0,
+ "tools": {
+  "farm.start": 37.5,
+  "quest.advance": 37.5,
+  "fight.join": 25.0
+ },
+ "covered": 3
+}

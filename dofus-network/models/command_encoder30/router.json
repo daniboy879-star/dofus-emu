@@ -1,0 +1,7 @@
+{
+  "base": "models/command_encoder30/heads_base.pt",
+  "adapter": "models/command_encoder30/heads_adapter.pt",
+  "exemplars": "data/command_adapters/user_goals.jsonl",
+  "threshold": 0.95,
+  "note": "per-instance adapter routed by the encoder's pooled similarity; base handles everything away from the recorded user goals"
+}

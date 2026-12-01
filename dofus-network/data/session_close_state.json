@@ -1,0 +1,271 @@
+{
+ "closes": 50,
+ "last_close_at": 1794029278.918079,
+ "last_rebuild_at": 1794029278.918079,
+ "logs": {
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\autopilot.jsonl": {
+   "mtime": 1794029278.276,
+   "report": {
+    "failed": 39,
+    "manual_interventions": 0,
+    "maps": 14,
+    "objectives_completed": 8,
+    "objectives_done": 0,
+    "ok": 85,
+    "quests_completed": 0,
+    "ready_steps": 113,
+    "steps": 124,
+    "wall_minutes": 14.2
+   },
+   "size": 2512228
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\default.20261026-074102-070180.jsonl": {
+   "mtime": 1793000461.694,
+   "report": {
+    "failed": 173,
+    "manual_interventions": 0,
+    "maps": 37,
+    "objectives_completed": 0,
+    "ok": 1287,
+    "quests_completed": 0,
+    "ready_steps": 1154,
+    "steps": 1322,
+    "wall_minutes": 62.3
+   },
+   "size": 67113652
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\default.jsonl": {
+   "mtime": 1793786139.594,
+   "report": {
+    "failed": 481,
+    "manual_interventions": 0,
+    "maps": 12,
+    "objectives_completed": 1,
+    "objectives_done": 0,
+    "ok": 3992,
+    "quests_completed": 0,
+    "ready_steps": 4018,
+    "steps": 4022,
+    "wall_minutes": 57.8
+   },
+   "size": 50741823
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\dofus-01.jsonl": {
+   "mtime": 1793860716.611,
+   "report": {
+    "failed": 70,
+    "manual_interventions": 0,
+    "maps": 59,
+    "objectives_completed": -30,
+    "objectives_done": 10,
+    "ok": 1050,
+    "quests_completed": 5,
+    "ready_steps": 1042,
+    "steps": 1053,
+    "wall_minutes": 149.8
+   },
+   "size": 53436815
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\dofus-02.20261029-022349-419629.jsonl": {
+   "mtime": 1793261963.619,
+   "report": {
+    "failed": 160,
+    "manual_interventions": 0,
+    "maps": 21,
+    "objectives_completed": -36,
+    "ok": 1460,
+    "quests_completed": 7,
+    "ready_steps": 1458,
+    "steps": 1466,
+    "wall_minutes": 228.3
+   },
+   "size": 67106196
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\dofus-02.jsonl": {
+   "mtime": 1793966328.292,
+   "report": {
+    "failed": 2,
+    "manual_interventions": 0,
+    "maps": 2,
+    "objectives_completed": -14,
+    "objectives_done": 0,
+    "ok": 33,
+    "quests_completed": 0,
+    "ready_steps": 26,
+    "steps": 35,
+    "wall_minutes": 33.4
+   },
+   "size": 4337125
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\dofus-03.jsonl": {
+   "mtime": 1793966372.04,
+   "report": {
+    "failed": 36,
+    "manual_interventions": 0,
+    "maps": 30,
+    "objectives_completed": -19,
+    "objectives_done": 5,
+    "ok": 550,
+    "quests_completed": 5,
+    "ready_steps": 540,
+    "steps": 557,
+    "wall_minutes": 98.0
+   },
+   "size": 23285420
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\dofus-04.jsonl": {
+   "mtime": 1794029278.011,
+   "report": {
+    "failed": 28,
+    "manual_interventions": 0,
+    "maps": 14,
+    "objectives_completed": 12,
+    "objectives_done": 0,
+    "ok": 161,
+    "quests_completed": 0,
+    "ready_steps": 160,
+    "steps": 163,
+    "wall_minutes": 27.4
+   },
+   "size": 11420804
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\dofus-05.20261029-170756-782023.jsonl": {
+   "mtime": 1793293670.757,
+   "report": {
+    "failed": 159,
+    "manual_interventions": 0,
+    "maps": 45,
+    "objectives_completed": -29,
+    "ok": 1035,
+    "quests_completed": 2,
+    "ready_steps": 1009,
+    "steps": 1096,
+    "wall_minutes": 187.5
+   },
+   "size": 67115153
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\dofus-05.jsonl": {
+   "mtime": 1793296238.725,
+   "report": {
+    "failed": 25,
+    "manual_interventions": 0,
+    "maps": 12,
+    "objectives_completed": -19,
+    "ok": 300,
+    "quests_completed": 1,
+    "ready_steps": 300,
+    "steps": 300,
+    "wall_minutes": 32.7
+   },
+   "size": 40010049
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\fight_boards.jsonl": {
+   "mtime": 1794018593.823,
+   "report": {
+    "failed": 0,
+    "manual_interventions": 0,
+    "maps": 0,
+    "objectives_completed": 0,
+    "objectives_done": 0,
+    "ok": 0,
+    "quests_completed": 0,
+    "ready_steps": 0,
+    "steps": 0,
+    "wall_minutes": 0
+   },
+   "size": 396679
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\fight_outcomes.jsonl": {
+   "mtime": 1793995442.95,
+   "report": {
+    "failed": 0,
+    "manual_interventions": 0,
+    "maps": 0,
+    "objectives_completed": 0,
+    "objectives_done": 0,
+    "ok": 0,
+    "quests_completed": 0,
+    "ready_steps": 0,
+    "steps": 0,
+    "wall_minutes": 6.1
+   },
+   "size": 196146
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\phase1-equip-20261028T034924.jsonl": {
+   "mtime": 1793155768.531,
+   "report": {
+    "failed": 0,
+    "manual_interventions": 0,
+    "maps": 0,
+    "objectives_completed": 0,
+    "ok": 0,
+    "quests_completed": 0,
+    "ready_steps": 0,
+    "steps": 0,
+    "wall_minutes": 0.1
+   },
+   "size": 1549
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\phase1-equip-20261028T1105.jsonl": {
+   "mtime": 1793156869.265,
+   "report": {
+    "failed": 0,
+    "manual_interventions": 0,
+    "maps": 0,
+    "objectives_completed": 0,
+    "ok": 0,
+    "quests_completed": 0,
+    "ready_steps": 0,
+    "steps": 0,
+    "wall_minutes": 0.1
+   },
+   "size": 2318
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\phase1-fight-20261028T1330.jsonl": {
+   "mtime": 1793159396.719,
+   "report": {
+    "failed": 0,
+    "manual_interventions": 0,
+    "maps": 0,
+    "objectives_completed": 0,
+    "ok": 0,
+    "quests_completed": 0,
+    "ready_steps": 0,
+    "steps": 0,
+    "wall_minutes": 1.0
+   },
+   "size": 1463
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\phase1-proof-20261028T032406.jsonl": {
+   "mtime": 1793154247.015,
+   "report": {
+    "failed": 0,
+    "manual_interventions": 0,
+    "maps": 0,
+    "objectives_completed": 0,
+    "ok": 0,
+    "quests_completed": 0,
+    "ready_steps": 0,
+    "steps": 0,
+    "wall_minutes": 0.0
+   },
+   "size": 7826
+  },
+  "C:\\Users\\sao\\Documents\\dofus-emu\\dofus-network\\trajectories\\quest_state.dofus-03.jsonl": {
+   "mtime": 1793211914.544,
+   "report": {
+    "failed": 0,
+    "manual_interventions": 0,
+    "maps": 0,
+    "objectives_completed": 0,
+    "ok": 0,
+    "quests_completed": 0,
+    "ready_steps": 0,
+    "steps": 0,
+    "wall_minutes": 1.1
+   },
+   "size": 6769
+  }
+ },
+ "version": 1
+}

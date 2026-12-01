@@ -1,0 +1,104 @@
+{
+ "source": "selfcheck",
+ "dropped": {},
+ "all": {
+  "name": "all",
+  "examples": 240,
+  "verdicts": {
+   "advanced": 170,
+   "failed": 36,
+   "noop": 26,
+   "blocked": 8
+  },
+  "verdict_pct": {
+   "advanced": 70.8,
+   "failed": 15.0,
+   "noop": 10.8,
+   "blocked": 3.3
+  },
+  "tools": {
+   "state.snapshot": 40,
+   "quest.advance": 36,
+   "inv.list": 32,
+   "hdv.list": 30,
+   "farm.step": 27,
+   "fight.join": 27,
+   "nav.walk": 25,
+   "hdv.scan": 23
+  },
+  "label_sources": {
+   "rule": 240
+  },
+  "label_weight_sum": 72.0,
+  "drift_rate": 0.025,
+  "sessions": 4
+ },
+ "train": {
+  "name": "train",
+  "examples": 229,
+  "verdicts": {
+   "noop": 30,
+   "advanced": 131,
+   "blocked": 14,
+   "failed": 54
+  },
+  "verdict_pct": {
+   "noop": 13.1,
+   "advanced": 57.2,
+   "blocked": 6.1,
+   "failed": 23.6
+  },
+  "tools": {
+   "state.snapshot": 36,
+   "quest.advance": 31,
+   "nav.walk": 31,
+   "inv.list": 30,
+   "farm.step": 29,
+   "hdv.list": 28,
+   "fight.join": 22,
+   "hdv.scan": 22
+  },
+  "label_sources": {
+   "rule": 229
+  },
+  "label_weight_sum": 68.7,
+  "drift_rate": 0.017,
+  "sessions": 3
+ },
+ "val": {
+  "name": "val",
+  "examples": 60,
+  "verdicts": {
+   "advanced": 39,
+   "failed": 9,
+   "blocked": 1,
+   "noop": 11
+  },
+  "verdict_pct": {
+   "advanced": 65.0,
+   "failed": 15.0,
+   "blocked": 1.7,
+   "noop": 18.3
+  },
+  "tools": {
+   "hdv.list": 10,
+   "fight.join": 10,
+   "quest.advance": 9,
+   "inv.list": 8,
+   "state.snapshot": 8,
+   "farm.step": 6,
+   "nav.walk": 5,
+   "hdv.scan": 4
+  },
+  "label_sources": {
+   "rule": 60
+  },
+  "label_weight_sum": 18.0,
+  "drift_rate": 0.033,
+  "sessions": 1
+ },
+ "oversample": 3,
+ "min_confidence": 0.0,
+ "val_fraction": 0.25,
+ "seed": 7
+}

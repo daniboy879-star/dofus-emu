@@ -1,0 +1,62 @@
+{
+ "seed": 2,
+ "val": {
+  "set": "val",
+  "rows": 139,
+  "segments": 18,
+  "base_rate_moved": 0.6978,
+  "base_rate_progress": 0.036,
+  "mean_predicted_prob": 0.5506,
+  "auc_moved": 0.9189,
+  "ece_moved": 0.2081,
+  "auc_progress": 0.0784,
+  "top20pct_moved_rate": 1.0,
+  "top20pct_progress_rate": 0.0
+ },
+ "val_calibrated": {
+  "set": "val",
+  "rows": 139,
+  "segments": 18,
+  "base_rate_moved": 0.6978,
+  "base_rate_progress": 0.036,
+  "mean_predicted_prob": 0.7639,
+  "auc_moved": 0.9189,
+  "ece_moved": 0.1135,
+  "auc_progress": 0.0784,
+  "top20pct_moved_rate": 1.0,
+  "top20pct_progress_rate": 0.0
+ },
+ "test": {
+  "set": "test",
+  "rows": 112,
+  "segments": 27,
+  "base_rate_moved": 0.7232,
+  "base_rate_progress": 0.0804,
+  "mean_predicted_prob": 0.7059,
+  "auc_moved": 0.7915,
+  "ece_moved": 0.0757,
+  "auc_progress": 0.4525,
+  "top20pct_moved_rate": 0.9091,
+  "top20pct_progress_rate": 0.0
+ },
+ "move_temperature": 0.15,
+ "params": 13023,
+ "seconds": 0.4,
+ "numpy_parity_move_max_diff": 1.2e-07,
+ "note": "trained on real labels; harness labels never entered this fit",
+ "promotion": {
+  "promoted": false,
+  "reasons": [
+   "test_rows 112 < 200"
+  ],
+  "thresholds": {
+   "min_rows": 200,
+   "min_auc": 0.6,
+   "max_ece": 0.1
+  },
+  "test_rows": 112,
+  "test_auc": 0.7915,
+  "test_ece": 0.0757
+ },
+ "artifact": null
+}
