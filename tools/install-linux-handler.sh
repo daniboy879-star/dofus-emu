@@ -5,6 +5,10 @@ WEB_PORT="${DOFUS_WEB_PORT:-8765}"
 APP_DIR="${HOME}/.local/share/applications"
 mkdir -p "$APP_DIR"
 
+if ! command -v curl >/dev/null 2>&1; then
+    echo "warning: curl not found; dofustouch:// handler requires curl" >&2
+fi
+
 DESKTOP_FILE="$APP_DIR/dofustouch-handler.desktop"
 cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
