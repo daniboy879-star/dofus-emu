@@ -194,8 +194,13 @@ def check_prereqs(session_path: Path) -> dict[str, Any]:
                 con.close()
         except Exception:
             world_meta = None
-    add("farm_bit_verified", farm_confirmed is True and str(world_meta).lower() == "true",
-        f"cell_bits.confirmed={farm_confirmed} world_db._meta.farm_bit_verified={world_meta}")
+    add("farm_bit_verified_per_map",
+        farm_confirmed is True,
+        f"cell_bits.confirmed={farm_confirmed}; global_rollup={world_meta} (progress indicator only, not gate)")
+    add("farm_bit_verified_global_rollup",
+        str(world_meta).lower() == "true",
+        f"world_db._meta.farm_bit_verified={world_meta} (all farm_cell_count>0 maps; progress indicator)",
+        runtime=True)
 
     return {"ok": all(c["ok"] for c in checks), "checks": checks}
 

@@ -4,5 +4,8 @@
   "ticket": "[REDACTED_TICKET]",
   "_access": "https://dt-proxy-production-REDACTED.ankama-games.com",
   "build": "1.0.0-REDACTED",
-  "source": "SelectedServerDataMessage"
+  "source": "SelectedServerDataMessage",
+  "pilot_maps": [],
+  "picker_seed": null,
+  "notes": "Populate pilot_maps and picker_seed at capture start; gate reads from session manifest."
 }

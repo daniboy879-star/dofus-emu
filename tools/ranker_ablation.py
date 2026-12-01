@@ -196,15 +196,21 @@ def main() -> None:
     tr_active = _rows_for_condition(tr_rows, "active_legal")
     va_active = _rows_for_condition(va_rows, "active_legal")
 
+    B = eval_condition(tr_rows, va_rows, False)
+    F = eval_condition(tr_rows, va_rows, False)  # same feature drop in this schema; recompute to self-update if schema changes
+    mask_separable = json.dumps(B) != json.dumps(F)
     out = {
-        "A_all_full": eval_condition(tr_rows, va_rows, True),
-        "B_all_no_pre": eval_condition(tr_rows, va_rows, False),
-        "F_all_no_mask": eval_condition(tr_rows, va_rows, False),  # in this schema mask==pre_vector features (7,8,15)
+        "A_all_full_diagnostic": eval_condition(tr_rows, va_rows, True),
+        "B_all_no_pre": B,
+        "F_all_no_mask": F,
         "C_legal_full": eval_condition(tr_leg, va_leg, True),
         "D_legal_no_pre": eval_condition(tr_leg, va_leg, False),
         "auc_excl_observation": eval_condition(tr_leg_no_obs, va_leg_no_obs, True),
         "E_active_legal": eval_condition(tr_active, va_active, True),
     }
+    out["mask_separable_from_pre_vector"] = mask_separable
+    # backward compat alias; diagnostic_only because controls inflate AUC
+    out["A_all_full"] = {**out["A_all_full_diagnostic"], "diagnostic_only": True, "reason": "controls_inflate_auc"}
 
     groups = defaultdict(list)
     for r in va_rows:
@@ -216,7 +222,7 @@ def main() -> None:
     out["decisions"] = n
 
     # per-tool row accounting
-    tool_rows = defaultdict(lambda: {"total":0,"legal":0,"no_legal":0})
+    tool_rows = defaultdict(lambda: {"total":0,"legal":0,"no_legal":0,"no_legal_by_failure_class":{}})
     for r in va_rows:
         t = tr._tool_name(r)
         tool_rows[t]["total"] += 1
@@ -224,6 +230,8 @@ def main() -> None:
             tool_rows[t]["legal"] += 1
         else:
             tool_rows[t]["no_legal"] += 1
+            fc = r.get("failure_class") or (r.get("verdict") or {}).get("failure_class") or "unclassified"
+            tool_rows[t]["no_legal_by_failure_class"][fc] = tool_rows[t]["no_legal_by_failure_class"].get(fc, 0) + 1
     out["per_tool_rows_val"] = dict(sorted(tool_rows.items()))
 
     # pooled excluding controls (headline should not be flattered by always-negative controls)
@@ -268,14 +276,15 @@ def main() -> None:
     )
 
     print(json.dumps(out, indent=2))
-    if out["A_all_full"] and out["B_all_no_pre"]:
-        auc_pre_gap = out["A_all_full"]["auc"] - out["B_all_no_pre"]["auc"]
-        auc_mask_gap = out["A_all_full"]["auc"] - out["F_all_no_mask"]["auc"]
-        out["auc_pre_gap"] = round(auc_pre_gap, 4)
-        out["auc_mask_gap"] = round(auc_mask_gap, 4)
-        out["auc_mask_gap_leaky"] = bool(auc_mask_gap > 0.05)
-        print(f"auc_pre_gap={auc_pre_gap:.4f} (A-B, pre_vector contribution)")
-        print(f"auc_mask_gap={auc_mask_gap:.4f} (A-F, mask/pre features in this schema)", "LEAKY" if auc_mask_gap > 0.05 else "ok")
+    if out["A_all_full_diagnostic"] and out["B_all_no_pre"]:
+        auc_pre_gap = out["A_all_full_diagnostic"]["auc"] - out["B_all_no_pre"]["auc"]
+        out["auc_pre_mask_gap"] = round(auc_pre_gap, 4)
+        out["auc_pre_mask_gap_leaky"] = bool(auc_pre_gap > 0.05)
+        if out["mask_separable_from_pre_vector"]:
+            out["auc_mask_gap"] = round(out["A_all_full_diagnostic"]["auc"] - out["F_all_no_mask"]["auc"], 4)
+            print(f"auc_pre_gap={auc_pre_gap:.4f} auc_mask_gap={out['auc_mask_gap']:.4f}")
+        else:
+            print(f"auc_pre_mask_gap={auc_pre_gap:.4f} (A-B; mask not separable from pre_vector in this schema)", "LEAKY" if auc_pre_gap > 0.05 else "ok")
     print("per_tool_auc=" + json.dumps({k: v["auc"] for k, v in pta.items()}, sort_keys=True))
     print(f"ranker_disabled_recommended={out['ranker_disabled_recommended']}")
 

@@ -51,7 +51,13 @@ def main() -> None:
         ranker_fn=ranker_fn,
         fallback_fn=state_seeking_fallback,
     )
-    ranker_disabled = bool(meta.get("effective_disabled", meta.get("ranker_disabled", meta.get("metrics", {}).get("effective_disabled", meta.get("metrics", {}).get("ranker_disabled", False)))))
+    has_eff = "effective_disabled" in meta or "effective_disabled" in (meta.get("metrics") or {})
+    has_old = "ranker_disabled" in meta or "ranker_disabled" in (meta.get("metrics") or {})
+    if has_eff and has_old:
+        eff = bool(meta.get("effective_disabled", (meta.get("metrics") or {}).get("effective_disabled")))
+        oldv = bool(meta.get("ranker_disabled", (meta.get("metrics") or {}).get("ranker_disabled")))
+        assert eff == oldv, f"effective_disabled/ranker_disabled disagree: {eff} vs {oldv}"
+    ranker_disabled = bool(meta.get("effective_disabled", meta.get("ranker_disabled", (meta.get("metrics") or {}).get("effective_disabled", (meta.get("metrics") or {}).get("ranker_disabled", False)))))
     disabled_tools = set(meta.get("ranker_disabled_tools", meta.get("metrics", {}).get("ranker_disabled_tools", [])) or [])
     if ranker_disabled:
         assert res1.source == "state_seeking_fallback"
