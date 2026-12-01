@@ -125,3 +125,6 @@ proxies.txt.pre-pool.bak
 /play_*.jsonl
 /playtime.jsonl
 /unknown*.jsonl
+
+# Live capture session secrets (tickets/tokens)
+/recon/sessions/*/session.local.json

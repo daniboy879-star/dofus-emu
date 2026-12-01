@@ -121,8 +121,17 @@ def main() -> int:
         env["DOFUS_GENERATION"] = f"g{generation}-{int(time.time())}"
         env["DOFUS_PAGE_FROM"] = str(state.get("pageSeq", 0))
         env["DOFUS_PROFILE"] = str(CAPTURE / "profile" / args.instance)
-        params = (f"capture=1&appVersion={version['appVersion']}"
-                  f"&buildVersion={version['buildVersion']}&versionCode={version['versionCode']}")
+        from urllib.parse import urlencode
+        params = urlencode({
+            "capture": "1",
+            "appVersion": version["appVersion"],
+            "buildVersion": version["buildVersion"],
+            "versionCode": version["versionCode"],
+            "instance": args.instance,
+            "generation": env["DOFUS_GENERATION"],
+            "clientVersion": version["version_id"],
+            "pageFrom": env["DOFUS_PAGE_FROM"],
+        })
         env["DOFUS_PAGE_URL"] = f"http://127.0.0.1:{args.web_port}/standalone.html?{params}"
         proc = subprocess.Popen(["node", str(CAPTURE / "driver.js")], cwd=ROOT, env=env)
         children.append(proc)

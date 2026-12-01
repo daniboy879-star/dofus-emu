@@ -105,8 +105,18 @@ function appendFrame(instance, frame, state) {
 
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, `http://${HOST}:${PORT}`);
+  const cors = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+  };
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, cors);
+    res.end();
+    return;
+  }
   const send = (code, obj) => {
-    res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+    res.writeHead(code, { 'Content-Type': 'application/json', ...cors });
     res.end(JSON.stringify(obj));
   };
   if (u.pathname === '/__health' && req.method === 'GET') {

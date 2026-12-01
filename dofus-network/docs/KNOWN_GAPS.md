@@ -5944,6 +5944,12 @@ and 19 further untracked copies under `dofus-network/kaggle/toolkit/`, 40 in all
 artifacts joined the list this session (`data/evidence/live_sessions.jsonl`, which is what
 closes G96, and the close ledger it sits beside); neither is ignored, neither is tracked.
 
+*Re-measured 2026-12-01, resolved on this tree:* the 11 named files above are all
+`git ls-files`-tracked, and `git ls-files --others --exclude-standard -- dofus-network tools`
+returns nothing on this tree (the only untracked repo file is `recon/auth_blocked.md`,
+outside G95 scope). The original working-tree gap no longer reproduces here; the entry is
+kept as the measurement record.
+
 ## G96. The evidence behind the headline budget number lives outside the repository *(measured 2026-10-31)*
 
 §12.2 carries the arithmetic the whole "progress is a volume problem" argument (G53)
@@ -5993,10 +5999,10 @@ not a silent green. Three `close:` mutations put each half of it back.
 
 What is still open here: (a) the raw rows are still outside the repository, so a *new*
 question about those logs -- what the 762 dofus-05 interruptions interrupted -- cannot be
-answered from a clone; (b) the capture only grows when a close runs on the machine that has
-the logs; and (c) `data/evidence/live_sessions.jsonl` is, like `data/session_closes.jsonl`
-and the G95 files, **not yet `git add`ed** -- until it is, this mitigation protects the
-numbers against a `%LOCALAPPDATA%` cleanup but not against a fresh clone.
+answered from a clone; and (b) the capture only grows when a close runs on the machine that has
+the logs. Re-measured 2026-12-01: `data/evidence/live_sessions.jsonl`,
+`data/session_closes.jsonl`, and the named G95 files are tracked on this tree, so the
+former (c) fresh-clone gap for those artifacts no longer reproduces here.
 
 Two follow-ups landed the same day. The capture now also writes its own cost
 (`capture_seconds`), because the close runs as a subprocess that

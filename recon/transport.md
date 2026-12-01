@@ -62,7 +62,8 @@ From client and trajectory evidence:
 
 - Source: `SelectedServerDataMessage` fields `address`, `port`, `ticket`, `_access` (not hardcoded for selected server).
 - Observed trajectory example (`dofus-network/trajectories/play_dofus-01.jsonl`, ticket redacted):  
-  `{"_messageType":"SelectedServerDataMessage","serverId":533,"address":"172.29.2.186","port":5555,"canCreateNewCharacter":true,"ticket":"[redacted]","_isInitialized":true,"_access":"https://dt-proxy-production-canada.ankama-games.com"}`
+  `{"_messageType":"SelectedServerDataMessage","serverId":533,"address":"172.29.2.186","port":5555,"canCreateNewCharacter":true,"ticket":"[redacted]","_isInitialized":true,"_access":"https://dt-proxy-production-canada.ankama-games.com"}`  
+  **Hard fact (2026-12-01):** `port=5555` is metadata/not externally dialable; nmap `-Pn -p 443,5555 --reason` shows 443 open, 5555 filtered on login/early/canada proxies. Game path is WSS/443 via Primus; no raw TCP tap.
 
 ## Proxy/tunnel evidence
 

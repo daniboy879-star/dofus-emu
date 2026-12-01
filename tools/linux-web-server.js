@@ -96,11 +96,11 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const session = {
-        instance: process.env.DOFUS_INSTANCE || 'default',
-        generation: process.env.DOFUS_GENERATION || 'manual',
-        version: process.env.DOFUS_CLIENT_VERSION || 'unknown',
+        instance: parsedUrl.searchParams.get('instance') || process.env.DOFUS_INSTANCE || 'default',
+        generation: parsedUrl.searchParams.get('generation') || process.env.DOFUS_GENERATION || 'manual',
+        version: parsedUrl.searchParams.get('clientVersion') || process.env.DOFUS_CLIENT_VERSION || 'unknown',
         collector: process.env.DOFUS_CAPTURE_URL || `http://127.0.0.1:${process.env.DOFUS_CAPTURE_PORT || '8766'}`,
-        pageFrom: process.env.DOFUS_PAGE_FROM || '0'
+        pageFrom: parsedUrl.searchParams.get('pageFrom') || process.env.DOFUS_PAGE_FROM || '0'
       };
       const out = text
         .replace("'__INSTANCE__'", JSON.stringify(session.instance))
@@ -131,7 +131,14 @@ const server = http.createServer(async (req, res) => {
     const ext = path.extname(safePath).toLowerCase();
     let body = data;
     if (ext === '.html' && parsedUrl.searchParams.get('capture') === '1') {
-      body = Buffer.from(String(data).replace(/<head>/i, '<head><script src="/__capture/inject.js"></script>'));
+      const injectParams = new URLSearchParams();
+      for (const k of ['instance', 'generation', 'clientVersion', 'pageFrom']) {
+        const v = parsedUrl.searchParams.get(k);
+        if (v != null) injectParams.set(k, v);
+      }
+      const qs = injectParams.toString();
+      const src = '/__capture/inject.js' + (qs ? '?' + qs : '');
+      body = Buffer.from(String(data).replace(/<head>/i, `<head><script src="${src}"></script>`));
     }
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
     res.end(body);
