@@ -44,8 +44,17 @@ for m in re.finditer(r'\.cells\[[^\]]+\]\.([a-zA-Z_]\w*)', src):
 
 # c field reader evidence
 c_evidence = []
-for m in re.finditer(r'n\.c\s*\|\|\s*0;[\s\S]{0,220}?left:.*?right:.*?top:.*?bottom:', src):
+for m in re.finditer(r'n\.c\s*\|\|\s*0;[\s\S]{0,260}?left:[\s\S]*?right:[\s\S]*?top:[\s\S]*?bottom:', src):
     c_evidence.append({"offset": m.start(), "snippet": src[m.start():m.start()+220]})
+
+# preserve rich hand-curated/previous bit_mapping when extractor cannot derive it
+prev = {}
+if OUT.exists():
+    try:
+        prev = json.loads(OUT.read_text(errors="replace"))
+    except Exception:
+        prev = {}
+prev_bm = (prev.get("c_field") or {}).get("bit_mapping")
 
 out = {
     "build": hashlib.sha256(src.encode()).hexdigest()[:12],
@@ -75,9 +84,13 @@ out = {
     "warnings": [
         "No named MOVEMENT/LINE_OF_SIGHT/FARM constants found; bit_map_inferred is from literal usage and sample observation. Validate against client semantics before mass decode.",
         "Farm bit (32) unobserved in sample map 147062786; requires farm-bearing map spot-check.",
-        "Local beautified buildVersion differs from remote observed buildVersion."
     ]
 }
+if prev_bm:
+    out["c_field"]["bit_mapping"] = prev_bm
+    out["c_field"].setdefault("bit_mapping_preserved_reason", "extractor does not derive rich bit_mapping; preserved existing mapping")
+if c_evidence and not out["c_field"].get("bit_mapping"):
+    out["warnings"].append("c_evidence found but no rich c_field.bit_mapping present; review getChangeMapFlags")
 OUT.parent.mkdir(parents=True, exist_ok=True)
 OUT.write_text(json.dumps(out, indent=2, sort_keys=True))
 print(json.dumps({"buildVersion": out["buildVersion"], "cell_prop_readers": prop_readers, "evidence": len(evidence), "c_evidence": len(c_evidence)}, indent=2))
