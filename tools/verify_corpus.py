@@ -62,12 +62,16 @@ def load_allowed_tools() -> set[str] | None:
     return None
 
 
-def verify_lane(records: list[dict], lane: str, allowed_tools: set[str] | None) -> dict:
+def verify_lane(records: list[dict], lane: str, allowed_tools: set[str] | None,
+                allow_legacy: bool = False) -> dict:
     errors = []
     warnings = []
+    legacy_records = 0
     ids = {}
     map_tool = set()
-    verdict_enum = {"world_changed", "no_change", "rejected", "timeout", "moved"}
+    verdict_enum = {"world_changed", "no_change", "rejected", "timeout", "moved",
+                    # emitted by dofus-network/tools/build_mission_corpora.py
+                    "executed_world_change", "executed_no_change"}
     pair_labels = Counter()
     provenance_counts = Counter()
     a_wins = 0
@@ -122,6 +126,10 @@ def verify_lane(records: list[dict], lane: str, allowed_tools: set[str] | None) 
             if not build:
                 errors.append(f"missing build: {rid}")
         else:
+            legacy_records += 1
+            if not allow_legacy:
+                errors.append(
+                    f"legacy (non measured-decision-v1) row rejected without --allow-legacy: {rid}")
             build = r.get("build")
             if not build:
                 errors.append(f"missing build: {rid}")
@@ -157,6 +165,8 @@ def verify_lane(records: list[dict], lane: str, allowed_tools: set[str] | None) 
         else:
             warnings.append(msg + " - warning on generated lane")
 
+    if len(errors) > 50:
+        errors = errors[:50] + [f"... {len(errors) - 50} more errors suppressed"]
     return {
         "lane": lane,
         "ok": not errors,
@@ -167,6 +177,7 @@ def verify_lane(records: list[dict], lane: str, allowed_tools: set[str] | None) 
         "provenance_counts": dict(provenance_counts),
         "pair_labels": dict(pair_labels),
         "a_wins_rate": a_wins_rate,
+        "legacy_records": legacy_records,
     }
 
 
