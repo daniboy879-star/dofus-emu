@@ -66,12 +66,14 @@ def _stamp_world_db(db_path: Path, *, dry_run: bool) -> dict[str, Any]:
             )
             con.commit()
         cur.execute("SELECT value FROM _meta WHERE key='farm_bit_verified'")
-        after = cur.fetchone()
+        after_row = cur.fetchone()
+        after = after_row[0] if after_row else None
         return {
             "path": str(db_path),
             "updated": not dry_run,
+            "dry_run": dry_run,
             "before": before,
-            "after": (after[0] if after else None) if dry_run else "true",
+            "after": after,
         }
     finally:
         con.close()
