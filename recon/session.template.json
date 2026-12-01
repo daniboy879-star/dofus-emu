@@ -1,0 +1,8 @@
+{
+  "address": "203.0.113.10",
+  "port": 5555,
+  "ticket": "[REDACTED_TICKET]",
+  "_access": "https://dt-proxy-production-REDACTED.ankama-games.com",
+  "build": "1.0.0-REDACTED",
+  "source": "SelectedServerDataMessage"
+}
