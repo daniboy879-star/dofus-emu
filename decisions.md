@@ -128,3 +128,22 @@
   check is the measurable version of that intent. Metrics carry `last_failure_class_values` as evidence.
 - `tools/test_autopilot_measured_hooks.py` pins the handoff (none -> flushed value -> next decision,
   stale flush ignored); `tools/test_train_ranker_t1.py` pins the guard (fires on constant, silent on varied).
+
+## 2026-12-01 — Per-tool promotion with a seeded bootstrap CI
+
+- `tools/ranker_ablation.py:per_tool_auc` now bootstraps the per-tool Brier: `BOOTSTRAP_N=2000`
+  resamples with replacement over val rows for that tool, 95% percentile interval on
+  `brier`, seeded. The per-tool seed is `(base_seed * 1000003 + int.from_bytes(sha256(tool)[:4],"big")) mod 2**32`
+  — **not** Python's `hash(str)`, which is randomised per process and would make the
+  interval irreproducible. `--bootstrap-n/--bootstrap-seed` control it; defaults are
+  2000 / 20261201. Every tool row carries `brier_ci_low`, `brier_ci_high`, `n_boot`,
+  `bootstrap_seed`, `promotion_eligible`, `promote`, `promotion_margin`, `promotion_rule`.
+- Promotion is per-tool evidence, not a global threshold: `promote = n_val>=100 AND not control
+  AND brier_ci_low < constant_brier - 0.01`, where `constant_brier` is that tool's own p(1-p)
+  (const is the gate floor; matching const-0.01 at the top of the CI does not promote). Controls
+  are never promoted. This is consistent with `C_brier_lt_constant_minus_0_01` in `train_ranker.py`;
+  `n>=100` and the CI lower bound are what the point estimate alone cannot give.
+- `out["promotion"]` summarises `promoted`, `ineligible_n`, thresholds. Note the standing caveat:
+  a `--lane generated` run is a fixture check and cannot promote a live ranker; promotion requires
+  `--lane measured` rows (and measured is still blocked on capture).
+- `tools/test_ranker_bootstrap.py` pins determinism, stable seeds, coverage, narrowing, thresholds.

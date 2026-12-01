@@ -16,6 +16,11 @@ import train_ranker as tr  # noqa: E402
 OBS_TOOLS = {"state.snapshot", "ui.close_window"}
 ACTIVE_TOOLS = {"farm.start", "fight.join", "quest.advance"}
 WEAK_TOOL_AUC_FLOOR = 0.55
+# Promotion evidence: a per-tool Brier whose seeded bootstrap lower bound clears
+# the constant baseline by this margin, on at least this many val rows.
+PROMOTION_MIN_N = 100
+PROMOTION_MARGIN = 0.01
+BOOTSTRAP_N = 2000
 
 
 def is_control_tool(tool: str) -> bool:
@@ -44,6 +49,34 @@ def auc_score(y, p):
 
 def brier(y, p):
     return float(np.mean((p - y) ** 2))
+
+
+def tool_seed(tool: str, base_seed: int) -> int:
+    """Stable per-tool seed. `hash(str)` is randomised per process, so it cannot be used."""
+    import hashlib
+
+    digest = hashlib.sha256(tool.encode("utf-8")).digest()
+    return (base_seed * 1000003 + int.from_bytes(digest[:4], "big")) % (2**32)
+
+
+def bootstrap_brier_ci(y, p, *, seed: int, n_boot: int = BOOTSTRAP_N,
+                       alpha: float = 0.05) -> tuple[float, float]:
+    """Percentile CI for the mean squared error of `p` against `y`.
+
+    Rows are resampled with replacement, which is the right unit here: each row
+    carries its own label and probability, and the quantity under test is the
+    per-tool mean Brier, not a curve.
+    """
+    y = np.asarray(y, dtype=np.float64)
+    p = np.asarray(p, dtype=np.float64)
+    if len(y) == 0:
+        return (0.0, 0.0)
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(y), size=(int(n_boot), len(y)))
+    err = (p[idx] - y[idx]) ** 2
+    means = err.mean(axis=1)
+    lo, hi = np.quantile(means, [alpha / 2, 1 - alpha / 2])
+    return (float(lo), float(hi))
 
 
 def _rows_for_condition(rows, condition):
@@ -126,7 +159,8 @@ def eval_condition(train_rows, val_rows, use_pre):
     return fit_predict(train_rows, val_rows, use_pre)
 
 
-def per_tool_auc(train_rows, val_rows):
+def per_tool_auc(train_rows, val_rows, *, bootstrap_seed: int = 20261201,
+                 bootstrap_n: int = BOOTSTRAP_N):
     tools = sorted({tr._tool_name(r) for r in train_rows + val_rows})
     vocab = {t: i for i, t in enumerate(tools)}
 
@@ -165,17 +199,35 @@ def per_tool_auc(train_rows, val_rows):
         mp = np.array([mask_only_prob(val_rows[i].get("candidate") or val_rows[i]) for i in idxs], dtype=np.float64)
         mb = float(np.mean((mp - yt) ** 2)) if len(yt) else 0.0
         b = float(brier(yt, pt))
+        ci_low, ci_high = bootstrap_brier_ci(yt, pt, seed=tool_seed(tool, bootstrap_seed),
+                                             n_boot=bootstrap_n)
+        n_val = int(mask.sum())
+        eligible = n_val >= PROMOTION_MIN_N
         by_tool[tool] = {
             "auc": round(float(tool_auc), 4),
             "brier": round(b, 4),
             "constant_brier": round(cb, 4),
             "mask_only_brier": round(mb, 4),
             "mask_brier_delta": round(mb - b, 4),
+            "brier_ci_low": round(ci_low, 4),
+            "brier_ci_high": round(ci_high, 4),
+            "bootstrap_n": int(bootstrap_n),
+            "bootstrap_seed": tool_seed(tool, bootstrap_seed),
             "base_rate": round(base_rate, 4),
-            "n_val": int(mask.sum()),
+            "n_val": n_val,
             "control": control,
             "weak_gate_excluded": control,
             "weak": bool((tool_auc < WEAK_TOOL_AUC_FLOOR) and not control),
+            # Promotion is evidence, not a threshold. The bootstrapped statistic
+            # is the per-tool Brier; the constant baseline is p(1-p) for that
+            # tool. Promote when n >= 100 and the CI's lower bound still beats
+            # const by the margin -- a model that only matches const-0.01 at the
+            # top of its CI has not earned promotion. Controls are always
+            # negative by construction and are never promoted.
+            "promotion_eligible": bool(eligible),
+            "promote": bool(eligible and not control and ci_low < cb - PROMOTION_MARGIN),
+            "promotion_margin": PROMOTION_MARGIN,
+            "promotion_rule": "n_val>=100 and brier_ci_low < constant_brier - 0.01",
         }
     return by_tool
 
@@ -183,6 +235,10 @@ def per_tool_auc(train_rows, val_rows):
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--lane", default="generated")
+    ap.add_argument("--bootstrap-n", type=int, default=BOOTSTRAP_N,
+                    help="bootstrap resamples per tool for the promotion CI")
+    ap.add_argument("--bootstrap-seed", type=int, default=20261201,
+                    help="base seed; per-tool seeds are derived from it deterministically")
     a = ap.parse_args()
 
     base = ROOT / "corpus" / a.lane
@@ -238,8 +294,18 @@ def main() -> None:
     excl_ctrl = [r for r in va_rows if not is_control_tool(tr._tool_name(r))]
     out["A_all_full_excl_controls"] = eval_condition([r for r in tr_rows if not is_control_tool(tr._tool_name(r))], excl_ctrl, True)
 
-    pta = per_tool_auc(tr_leg, va_leg)
+    pta = per_tool_auc(tr_leg, va_leg, bootstrap_seed=a.bootstrap_seed,
+                       bootstrap_n=a.bootstrap_n)
     out["per_tool_auc"] = pta
+    out["promotion"] = {
+        "min_n": PROMOTION_MIN_N,
+        "margin": PROMOTION_MARGIN,
+        "bootstrap_n": int(a.bootstrap_n),
+        "base_seed": int(a.bootstrap_seed),
+        "promoted": sorted([t for t, m in pta.items() if m.get("promote")]),
+        "ineligible_n": sorted([t for t, m in pta.items() if not m.get("promotion_eligible")]),
+        "note": "promotion is per-tool evidence; a generated-lane run cannot promote a live ranker",
+    }
     gate_pta = {t: m for t, m in pta.items() if not m.get("control")}
     weak_tools = sorted([tool for tool, m in pta.items() if m.get("weak") and not m.get("control")])
     out["weak_tools"] = weak_tools
