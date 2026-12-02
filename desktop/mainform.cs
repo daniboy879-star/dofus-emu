@@ -4273,7 +4273,11 @@ namespace DofusFarm.UI
 
                             bool wvRunning = _webViewBackend != null && _webViewBackend.GetState(inst.Name) == ClientInstanceState.Running;
 
+#if WINDOWS
                             if (_activeBackend is WebView2Backend)
+#else
+                            if (true)
+#endif
 
                             {
 
