@@ -134,3 +134,9 @@ proxies.txt.pre-pool.bak
 *.ticket
 *.token
 client/archives/
+
+# Runtime data + model weights + trajectories: keep on disk, not in Git.
+# These are read from the working tree; nothing checks git-tracked-ness.
+dofus-network/data/maps/
+dofus-network/trajectories/
+dofus-network/models/

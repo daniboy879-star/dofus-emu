@@ -1,7 +1,0 @@
-{
- "base_holdout_acc": 0.9096,
- "edit_holdout_acc": 0.9096,
- "base_loop_acc": 0.9074,
- "edit_loop_acc": 0.9198,
- "loop_rows": 324
-}
