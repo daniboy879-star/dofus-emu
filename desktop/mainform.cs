@@ -3314,7 +3314,11 @@ namespace DofusFarm.UI
 
 
 
+#if WINDOWS
                     if (_activeBackend is WebView2Backend)
+#else
+                    if (true)
+#endif
 
                     {
 
@@ -4201,7 +4205,11 @@ namespace DofusFarm.UI
 
                 case "Status":
 
+#if WINDOWS
                     if (_activeBackend is WebView2Backend || (_webViewBackend != null && _webViewBackend.GetState(inst.Name) == ClientInstanceState.Running))
+#else
+                    if (_webViewBackend != null && _webViewBackend.GetState(inst.Name) == ClientInstanceState.Running)
+#endif
 
                     {
 
