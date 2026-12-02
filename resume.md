@@ -427,7 +427,7 @@ Other readouts from the same logs:
   the gate's C# compile passed). After recompiling it: release exits 0, 11 bundle
   patches, `DofusFarm.exe` 565,248 B, `uninstall.exe` 17,920 B, `setup.exe` 214.0 MB
   carrying a 213.8 MB standalone-WebView2 payload.
-- **The test gate is green: `python -m agent.regression` 2,507<!--f:gate_checks--> checks / 0 failed, exit
+- **The test gate is green: `python -m agent.regression` 2,468<!--f:gate_checks--> checks / 0 failed, exit
   0** (measured 2026-10-30 on this tree, after re-syncing the Kaggle mirror for
   `tools/quest_witness.py` — the one failure was toolkit drift).
 
@@ -497,7 +497,7 @@ Other readouts from the same logs:
 - **No instrument gap left in the reporting path:** the `OSError: [Errno 22]` that stopped
   `tools/session_report.py` from reading `play_*.jsonl` was fixed on 2026-10-30 (§2.1) and
   pinned by new checks in `test_session_report_census`.
-- Test coverage is still split: `agent.regression` (**2,507<!--f:gate_checks--> checks**, exit 0) + JS suites +
+- Test coverage is still split: `agent.regression` (**2,468<!--f:gate_checks--> checks**, exit 0) + JS suites +
   Go relay tests + C# selftests. The combat suites, the simulator floor (119 quests /
   148 objectives, no stall), the 40-instance daemon control plane, the C# host compile and
   the checked-in Kaggle mirror are inside that gate; the C# bundle selftest and the full
@@ -647,7 +647,7 @@ per-instance child path remains as a fallback. See `BRAIN_DAEMON.md`.
 ```
 
 **Line counts, re-measured 2026-10-30:** C# **24,033** (desktop 23,117 + `builder/build.cs`
-916), Go/JS **30,293<!--f:script_lines-->** (Go 7,572<!--f:go_lines--> + JS 22,721<!--f:js_lines--> across `scripts/` and `tools/`), Python
+916), Go/JS **32,162<!--f:script_lines-->** (Go 7,880<!--f:go_lines--> + JS 24,282<!--f:js_lines--> across `scripts/` and `tools/`), Python
 **99,335** in 259 files, docs **12,721**. The 2026-10-27 snapshot of this document claimed
 23,064 / 13,516 / 76,699 / ~10,500 — every one of those was understated, the Python figure
 by 22,636 lines, and part of the rest is this day's own work: the shadow, alternative and
@@ -1874,7 +1874,7 @@ The build-time JS engine and the runtime C# patcher read the same rules. Proof i
 ```
 rules: 23
 matched: 0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
-patched 5,365,614 chars, live 5,362,362<!--f:bundle_chars--> chars
+patched 5,365,614 chars, live 5,365,678<!--f:bundle_chars--> chars
 RESULT: DIFFERENT
 ```
 
@@ -2149,10 +2149,10 @@ not a proven improvement: it is within noise on the corrected instrument, and it
 distillation of the same teacher, so it cannot exceed it by much. The shipped default
 remains `rule` at the CLI level pending a live benchmark.
 
-### 9.5 The 28<!--f:tools--> tools (research vocabulary)
+### 9.5 The 31<!--f:tools--> tools (research vocabulary)
 
 Runtime order is `data/capabilities.json` — **28 entries**, and `agent/regression.py:208`
-asserts exactly that ("schema declares 28<!--f:tools--> tools" / "capabilities.json lists 28<!--f:tools--> tools"),
+asserts exactly that ("schema declares 31<!--f:tools--> tools" / "capabilities.json lists 31<!--f:tools--> tools"),
 as does the ≥50-rows-per-tool check on the constraint corpus (`regression.py:509`):
 
 ```
@@ -2379,8 +2379,8 @@ The tree is ahead of both bases in 3/5 folds: +0.00171 capture, +0.00546 top-1. 
 passes the activation gate and is used by `--policy planner --ensemble act`; `shadow`
 logs the choice, `off` disables it. The deterministic planner still fills arguments
 and owns every safety guard. **Caveat:** harness-outcome evidence only; and the live
-corpus it must eventually beat is now `data/transitions_v2` at **10,968<!--f:transition_rows--> rows / 5,289
-actions / 30.33% move rate / 1,679<!--f:transition_claims_met--> claims met** (`label_version: 3`), so gate 2 is
+corpus it must eventually beat is now `data/transitions_v2` at **11,147<!--f:transition_rows--> rows / 5,289
+actions / 30.33% move rate / 1,680<!--f:transition_claims_met--> claims met** (`label_version: 3`), so gate 2 is
 unclaimed.
 
 ### 9.9 Verifier and controller (the second agent)
@@ -2462,7 +2462,7 @@ user).
 | `data/tool_sft_v3` | regenerated 2026-10-27 | 14 MB | same | low-level ladder still not the coverage gap |
 | `trajectories/*.jsonl` | live pages | **29 files / 236,961 rows** (re-counted 2026-10-30; the root `trajectories/` adds 3 files / 2,858 rows) | none until transitions | the 4.5% move rate and `objectives_completed = 0` were label bugs (G42/G43/G28) |
 | `data/transitions/` | `tools/build_live_transitions.py` | 5,510 rows (superseded) | moved/progress | 14.0% moved / 1.5% progressed was the **broken** label; see `transitions_v2` |
-| `data/transitions_v2/`, `data/transitions_temporal/` | the same builder, post-G43/G60/G65/G68 | **10,968<!--f:transition_rows--> rows / 628<!--f:transition_segments--> segments / 6,325<!--f:transition_actions--> actions** | claims per form | 1,679<!--f:transition_claims_met--> claims met, `label_version: 3`, 8.05 h span |
+| `data/transitions_v2/`, `data/transitions_temporal/` | the same builder, post-G43/G60/G65/G68 | **11,147<!--f:transition_rows--> rows / 662<!--f:transition_segments--> segments / 6,490<!--f:transition_actions--> actions** | claims per form | 1,680<!--f:transition_claims_met--> claims met, `label_version: 3`, 8.05 h span |
 | `data/auto_live/` | `tools/auto_live.py` | unattended session output | outcomes | new, uncommitted |
 | `data/command_adapters/user_goals.jsonl` | hand-labelled live prompts | 16 | intent/action | per-instance, may never enter base train |
 
@@ -2848,7 +2848,7 @@ break, which is why the gate now passes a real log to both entry points.
 ### 12.2b The outcome-label research programme (G41–G69, 2026-10-29/30)
 
 One corpus, rebuilt as each defect was found: `data/transitions_temporal` /
-`transitions_v2` at **10,968<!--f:transition_rows--> rows / 628<!--f:transition_segments--> segments / 6,325<!--f:transition_actions--> actions / 1,679<!--f:transition_claims_met--> claims met**,
+`transitions_v2` at **11,147<!--f:transition_rows--> rows / 662<!--f:transition_segments--> segments / 6,490<!--f:transition_actions--> actions / 1,680<!--f:transition_claims_met--> claims met**,
 `label_version: 3`. The headline measurements, all from
 `python tools/live_outcome_probe.py`:
 
@@ -2957,7 +2957,7 @@ asset cache 103.6 MiB with the ~99% hit rate measured on the 2026-10-27 run.
 ## 13. Open gaps (G1–G129<!--f:gaps_max-->)
 
 This is the project's own gap register, condensed. The full evidence is in
-`dofus-network/docs/KNOWN_GAPS.md` (8,317<!--f:known_gaps_lines--> lines / ~299 KB). Read the numbered entry before
+`dofus-network/docs/KNOWN_GAPS.md` (8,583<!--f:known_gaps_lines--> lines / ~299 KB). Read the numbered entry before
 touching the area.
 
 | # | gap | status |
@@ -2969,7 +2969,7 @@ touching the area.
 | G5 | Network-health forecaster dark | torch import + missing checkpoint; ONNX port + retrain owed |
 | G6 | Verifier head wired but unmeasured/circular | GUI auto-load gated on a live/human validation contract; no contract → rules-only |
 | G7 | Live combat unverified | open; fallback planner now behaviorally tested; brain auto-start wired |
-| G8 | Test gate was deleted; partially restored | `agent.regression` **2,507<!--f:gate_checks--> checks, 0 failed, exit 0** (re-measured 2026-10-30 on build `2026-10-30b`, after the session_report, mutation-journal and preflight checks landed); combat suites, sim floor, 40-instance daemon, C# compile and live toolkit drift are gated; C# selftest/release still outside |
+| G8 | Test gate was deleted; partially restored | `agent.regression` **2,468<!--f:gate_checks--> checks, 0 failed, exit 0** (re-measured 2026-10-30 on build `2026-10-30b`, after the session_report, mutation-journal and preflight checks landed); combat suites, sim floor, 40-instance daemon, C# compile and live toolkit drift are gated; C# selftest/release still outside |
 | G9 | Identity keyed by slot, not account | fail-closed binding shipped 2026-10-27, offline-verified; live relogin proof owed |
 | G10 | `kaggle/toolkit/` drifts with no generator | generator + real-tree drift gate shipped 2026-10-28; dataset re-upload owed |
 | G11 | `js-error-finder.js` red (9 bundle checks) | checker vs runtime-patch mismatch |
@@ -3007,7 +3007,7 @@ touching the area.
 | G43 | The outcome label read the *pre-action* snapshot | measured/fixed 2026-10-29 (moved 1,030 → **1,863**; claims 345 → 788) |
 | G44 | Context features do not predict success inside a tool | measured 2026-10-29 (`state_only` 0.724 vs tool-rate floor 0.723; `(tool, arg-kind)` lookup 0.902) |
 | G45 | The travel primitive fails nine times out of ten | measured 2026-10-29 (direction 185/1,804 = 10.4% vs map 268/338 = 74.3%); live check owed |
-| G46 | The planner's reasons were thrown away and are not reconstructable offline | measured 2026-10-29 (10,968<!--f:transition_rows--> rows carry `why: null`); coverage starts with the next live run |
+| G46 | The planner's reasons were thrown away and are not reconstructable offline | measured 2026-10-29 (11,147<!--f:transition_rows--> rows carry `why: null`); coverage starts with the next live run |
 | G47 | The loop acted on state carried from the previous step | measured 2026-10-29 (**4,153 of 4,344 steps = 95.6% carried**, median age 707 ms) |
 | G48 | Re-issuing an identical request is the dominant failure mode | measured 2026-10-29 (22% repeat after one miss, 0/18 after two, 1/41 after three; streak AUC 0.851) |
 | G49 | `quest.advance`'s claim was too strong for a talk | measured 2026-10-29 (the `npc_id` form meets 13/1,639 = 0.8%) |
@@ -3029,7 +3029,7 @@ touching the area.
 | G65 | A refused call was credited as a met claim | fixed 2026-10-30 (945 refused steps, **63 wrongly `claim_met`**; `label_version: 3`; advance meets 23.3% not 26.3%). Live proof owed |
 | G66 | Per-form count calibration does not beat the counter at equal veto budget | measured 2026-10-30 (keeps 0.611 vs 0.678 at the same 168 vetoes, CI −0.121..0.012). Equal-budget comparison is now mandatory |
 | G67 | The state block has no out-of-time headroom on the kept calls | measured 2026-10-30 (`quest.talk` 0.472, `quest.reply` 0.398) — **no worker ships** |
-| G68 | The transition context dropped the element's skill instance and enabled list | fixed 2026-10-30 (all 10,968<!--f:transition_rows--> rows had `skill: null`; rebuilt corpus labels identical) |
+| G68 | The transition context dropped the element's skill instance and enabled list | fixed 2026-10-30 (all 11,147<!--f:transition_rows--> rows had `skill: null`; rebuilt corpus labels identical) |
 | G69 | The aqueduct pages were earned by an interactive use the corpus could not see | measured 2026-10-30 (13948 validated 67 ms after the ack of `use 513208` from cell 345). Mechanic implemented; **a live run on `2026-11-17b` is what is owed** |
 | G70 | The veto's alternative was never priced, so it could not be wired | priced 2026-10-30 (`--alternative`, 10 checks): cost 1.68 % / 3.12 % of successes (retention 0.9832 / 0.9688); the alternative the loop already takes meets **45.5 % / 63.9 %** against **0.0 % / 0.5 %** for repeating, both CIs excluding zero. G55's 76 % was a label artifact. Observational, not causal — that still needs the epsilon arm |
 | G71 | `PROMOTION_DELTA_POINTS` was declared and read by nothing | fixed 2026-10-30: `_promotion_ok` now demands the point gain ≥ 0.05 alongside CI > 0 and retention ≥ 0.95, and `promotion` reports `min_delta_points` + `counter_kept_success`. Found because a mutation got away — and the *other* escaped mutant was **equivalent** (one-form fixture, so the Beta prior is invisible); fixed with a two-form fixture rather than another assert |
@@ -3079,7 +3079,7 @@ uncommitted **is now committed**.
   refused calls scored as misses (`label_version: 3`), element `skill_uid` /
   `enabled_skills` / `type` / `door` carried into the context.
 - `dofus-network/data/transitions_temporal/*` and `data/transitions_v2/*` — the corpus
-  rebuilt on 2026-10-30: 10,968<!--f:transition_rows--> rows / 628<!--f:transition_segments--> segments / 6,325<!--f:transition_actions--> actions / 1,679<!--f:transition_claims_met--> claims met.
+  rebuilt on 2026-10-30: 11,147<!--f:transition_rows--> rows / 662<!--f:transition_segments--> segments / 6,490<!--f:transition_actions--> actions / 1,680<!--f:transition_claims_met--> claims met.
 - `dofus-network/agent/autopilot.py` — gate shadow wiring (`_meta["gate"]`), observation
   age/source reporting, refusal payload in `note_result`, three-return park (G63).
 - `dofus-network/agent/planner.py` — travel as adjacent hops (G45), `why` publication
@@ -3099,7 +3099,7 @@ uncommitted **is now committed**.
 - `dofus-network/kaggle/toolkit/**` + `TOOLKIT_MANIFEST.json` — the mirror, re-synced.
   **This was the one failing check when this snapshot was taken:** `--check` reported
   `tools/quest_witness.py` as drift, `--write` copied it, and the gate went back to
-  2,507<!--f:gate_checks-->/0. Run `python -m tools.sync_kaggle_toolkit --write` after every source edit.
+  2,468<!--f:gate_checks-->/0. Run `python -m tools.sync_kaggle_toolkit --write` after every source edit.
   The same check then caught a second, self-inflicted drift minutes later: an interrupted
   `tools/mutate_cause_gate.py` run had left a real mutation in `agent/autopilot.py`
   (`ok=None, error=None`) and a line-ending change in `agent/controller.py`; both were
@@ -3120,7 +3120,7 @@ uncommitted **is now committed**.
   code in the tree; the duplicate mid-file `import os` removed while in there.
 - `agent/regression.py` — `test_mutation_journal_recovery` (6 checks) plus the new
   millisecond and preflight checks; registered in `run()`.
-- `desktop/aipanel.cs` — the (never-displayed) hint string corrected from 25 to 28<!--f:tools--> tools.
+- `desktop/aipanel.cs` — the (never-displayed) hint string corrected from 25 to 31<!--f:tools--> tools.
 - `rules.md` — the new **Change policy** (clean the code you touch before adding to it) and
   its own stale 25-tool vocabulary corrected to 28.
 
@@ -3353,8 +3353,8 @@ go test dofus-net-proxy.go dofus_net_proxy_equiv_test.go
 
 ```bat
 cd dofus-network
-python -m agent.regression       :: 2,507<!--f:gate_checks--> checks, 0 failed (measured 2026-10-31)
-python -m agent.constraint_corpus --check  :: 39 hand cases, 28<!--f:tools-->-tool preconditions and causes
+python -m agent.regression       :: 2,468<!--f:gate_checks--> checks, 0 failed (measured 2026-10-31)
+python -m agent.constraint_corpus --check  :: 39 hand cases, 31<!--f:tools-->-tool preconditions and causes
 python -m agent.constraint_corpus --generate --out data/constraint_synthetic.jsonl
                                   :: 2,600 synthetic rows, 100% cause/action agreement
 python -m advisor selftest       :: 91 check sites
@@ -4099,7 +4099,7 @@ The audit asked one question: can anything here learn a better tool choice than
   teacher. The old `policy_faceoff` was scoring on corpus seeds.
 - **The derived dataset was two days stale** because only `auto_live` rebuilt it for
   its own logs. `tools/refresh_live_dataset.py` rebuilds from every trajectory
-  (deterministic, 10,968<!--f:transition_rows--> rows / 628<!--f:transition_segments--> segments). `BrainDaemon._ingest_live` now runs it
+  (deterministic, 11,147<!--f:transition_rows--> rows / 662<!--f:transition_segments--> segments). `BrainDaemon._ingest_live` now runs it
   when a run's thread ends (one job, 60 s debounce; active at the next daemon start).
 - **The `moved` label credited reads.** 195 reads carried `moved`; 173 sat right
   after a `quest.advance`. The builder now attributes a change first seen in a run of
@@ -4161,7 +4161,7 @@ The audit asked one question: can anything here learn a better tool choice than
 
 - **Every live-outcome number was cross-validated across the same days (G41).** The
   hash split puts all 8 days, 6 characters and every phase in train, val and test;
-  `data/transitions_temporal` cuts the same 10,968<!--f:transition_rows--> rows by segment start time (test =
+  `data/transitions_temporal` cuts the same 11,147<!--f:transition_rows--> rows by segment start time (test =
   10-28/10-29, 1,060 actions). Moved AUC on test: hash `both` **0.830**, temporal
   `both` **0.634**, `phase_only` **0.375**, `action_only` **0.724**, and a state-free
   **tool-rate floor 0.723**. The state features memorise phases and invert out of
@@ -4538,7 +4538,7 @@ Gates: see the run below; `tools/sync_kaggle_toolkit.py --write` run after the e
 - **The 13948 tapes, read properly (G65 addendum + G68).** The transition context dropped every
   element's `skill_uid` and `enabled_skills` (it read `skill_id`, which the page never writes), so
   no row could say whether the page element offered a usable skill. Fixed and both datasets rebuilt
-  with identical labels (10,968<!--f:transition_rows--> rows / 628<!--f:transition_segments--> segments / 6,325<!--f:transition_actions--> actions / 1,679<!--f:transition_claims_met--> claims met; probe numbers
+  with identical labels (11,147<!--f:transition_rows--> rows / 662<!--f:transition_segments--> segments / 6,490<!--f:transition_actions--> actions / 1,680<!--f:transition_claims_met--> claims met; probe numbers
   unchanged). The rebuilt rows show element 513208 at cell 330 carrying skill instance
   136137181/136137092/136137029 while the character stood at 504/549 on every recorded tap - a
   hand-built message from another cell is a silent refusal. The page now uses
@@ -4590,7 +4590,7 @@ four defects, and one new rule.
   (val top-1 0.7857 / test 0.60 on 1,318 actionable distilled boards, `live: false`); the
   NetworkHealth TCN is **144,016 params** not 52,816 and still has no checkpoint; the
   verifier head is 16 tool slots inside 33 features; the corpora were restated to
-  10,968<!--f:transition_rows--> rows / 6,325<!--f:transition_actions--> actions / 1,679<!--f:transition_claims_met--> claims; the SQLite spine is 44,044,288 B; and the
+  11,147<!--f:transition_rows--> rows / 6,490<!--f:transition_actions--> actions / 1,680<!--f:transition_claims_met--> claims; the SQLite spine is 44,044,288 B; and the
   "40.5 MB JSON" source no longer exists as a file.
 - **§16 (the one that actually bites):** the host **never passes `-config`** to the relay,
   so `network.ini` is not read by the launched proxy at all — only the C# model parses it
@@ -4619,8 +4619,8 @@ four defects, and one new rule.
 - **`README.md` was in the same state, so it was corrected too** (2026-10-30b): installer
   224,413,696 B rather than "≈288 MB"; bridge candidates 8893–8899 with `bridge_port.txt`
   = **8896** instead of "seen at 8894"; **23 patch rules, 23 matched, 0 skipped** at
-  5,362,362<!--f:bundle_chars--> chars instead of the 13-rule/11-patch sample; **28<!--f:tools--> tools** with `ui.tap`,
-  `ui.icons` and `shop.buy` added to its table; gate **2,507<!--f:gate_checks-->** checks and `advisor` 91
+  5,365,678<!--f:bundle_chars--> chars instead of the 13-rule/11-patch sample; **31<!--f:tools--> tools** with `ui.tap`,
+  `ui.icons` and `shop.buy` added to its table; gate **2,468<!--f:gate_checks-->** checks and `advisor` 91
   instead of 276/122, with the C# compile, combat/data suites and mirror drift now inside
   the gate; the AI page's missing policy/budget fields, the 12-column grid with **no port
   column**, the pill's **four** shapes and daemon-driven colour, **64 MB** log rotation,
@@ -4748,10 +4748,10 @@ four defects, and one new rule.
     9 `won: true`, `fight_id` 124, 900, 1356, 1358, 1359, 1482); what remains unverified is
     **calibration** and the battle-log read. Same section, the live gate now names the
     current page build rather than the retired one.
-  - **§7** already carried all 28<!--f:tools--> tools from the earlier pass.
+  - **§7** already carried all 31<!--f:tools--> tools from the earlier pass.
 - **The same pass cleaned prose it touched in `resume.md`**: §9's "CURRENT.md and
   CAPABILITY_REGISTRY.md both still say 25" was false by then — `CAPABILITY_REGISTRY.md` has
-  carried a 28<!--f:tools-->-tool status note since 2026-10-30 — so it now states which doc said what and
+  carried a 31<!--f:tools-->-tool status note since 2026-10-30 — so it now states which doc said what and
   when, and §22.1's CURRENT.md row lists each correction instead of dismissing the file as
   "pre-G41".
 - **What this closes from P-1j's owed list:** only the doc item. Still owed, and all of it
@@ -4807,16 +4807,16 @@ four defects, and one new rule.
 - **Pinned:** `test_docs_quote_measurements_by_tag` (10 checks) — the tagged numbers equal
   their measurements, every doc exists, the bundle fact equals the selftest's own line,
   `render` repairs a drifted tag, and an unknown reference is left alone rather than
-  guessed. Registered in `run()`; gate now **2,507<!--f:gate_checks--> checks / 0 failed** (exit 0,
+  guessed. Registered in `run()`; gate now **2,468<!--f:gate_checks--> checks / 0 failed** (exit 0,
   measured on this pass), and `data/last_gate_run.json` is the file the docs quote from.
   Mirror re-synced (`tools/sync_kaggle_toolkit --write`, 1 file).
 
 ### P-1o — the same derivation, pointed at the counts that actually move (2026-10-30g)
 
 - **Nine more facts, all read from the file that owns them:** the dataset numbers the
-  analysis argues about (`transition_rows` 10,968<!--f:transition_rows-->, `transition_segments`
-  628<!--f:transition_segments-->, `transition_actions` 6,325<!--f:transition_actions-->,
-  `transition_claims_met` 1,679<!--f:transition_claims_met-->, `label_version` 4<!--f:label_version-->,
+  analysis argues about (`transition_rows` 11,147<!--f:transition_rows-->, `transition_segments`
+  662<!--f:transition_segments-->, `transition_actions` 6,490<!--f:transition_actions-->,
+  `transition_claims_met` 1,680<!--f:transition_claims_met-->, `label_version` 4<!--f:label_version-->,
   from `data/transitions_temporal/manifest.json`) and the policy constants quoted in prose
   (`veto_at` 2<!--f:veto_at--> from `agent/gate.py`; `promotion_retention`
   0.95<!--f:promotion_retention--> and `promotion_min_counter_vetoes`
@@ -4838,7 +4838,7 @@ four defects, and one new rule.
   and it is a regex fragment in a code example) and G-number duplication (0 duplicates,
   G1–G83 contiguous). Building checkers for those would have been machinery with nothing
   to find; the measurement is recorded here so the next session does not rebuild it.
-- Gate **2,507<!--f:gate_checks--> checks / 0 failed**, mirror synced, and the doc health is
+- Gate **2,468<!--f:gate_checks--> checks / 0 failed**, mirror synced, and the doc health is
   self-reporting: adding the five checks made four tagged counts stale, `--check` named
   them, `--render` fixed them.
 
@@ -4891,7 +4891,7 @@ four defects, and one new rule.
   were issued with no group on the map and 6 at 0 HP (G73). The first draft of that entry
   called the claim unjudgeable; it was wrong (it probed a field the built rows do not
   store), and the correction is in the entry.
-- Gate **2,507<!--f:gate_checks--> checks / 0 failed**, mirror synced (2 files).
+- Gate **2,468<!--f:gate_checks--> checks / 0 failed**, mirror synced (2 files).
 
 ### P-1q — a play-quality census, and a wrong gap entry corrected before it shipped (2026-10-30i)
 
@@ -4919,7 +4919,7 @@ four defects, and one new rule.
   visible, and deliberately does not claim a code fix: the zero-group rows are from a
   session that predates the planner's group filter, so the next live session decides
   whether the farm path still emits joins without a group.
-- Gate **2,507<!--f:gate_checks--> checks / 0 failed**, mirror synced (3 files).
+- Gate **2,468<!--f:gate_checks--> checks / 0 failed**, mirror synced (3 files).
 
 ### P-1r — the census found an unreachable destination, and the planner was sending it anyway (2026-10-30j)
 
@@ -4944,7 +4944,7 @@ four defects, and one new rule.
   is the second missing-field misreading of the day (G73 was the first), and the rule now
   written into G74 is the general one: check that the row kind carries a field before
   concluding anything from its absence.
-- Gate **2,507<!--f:gate_checks--> checks / 0 failed**, mirror synced (3 files).
+- Gate **2,468<!--f:gate_checks--> checks / 0 failed**, mirror synced (3 files).
 
 ---
 
@@ -5518,7 +5518,7 @@ four defects, and one new rule.
   promoted file artifact keeps its predecessor as `<name>.previous.json`, and the
   move and router trainers accept `--rollback` (`agent/artifacts.py`, 5 checks, 2
   mutations) -- the recoverability the fight calibrator already had. Gate
-  **2,507<!--f:gate_checks--> checks, 3 failed**; driver **802<!--f:mutations--> mutations**. The
+  **2,468<!--f:gate_checks--> checks, 3 failed**; driver **802<!--f:mutations--> mutations**. The
   three failures are the rebuilt `setup.exe` of 2026-11-12 15:29, not a source change: it ships
   `dofus-network/.venv` (717.8 MB, 19,913 files) and `dofus-network/scratch` (261.8 MB), so it is
   536,801,280 B against a 62,914,560 B budget and carries `bin/warp/wireproxy.log`. The builder's
@@ -5798,11 +5798,11 @@ four defects, and one new rule.
 
 | file | role | freshness |
 |---|---|---|
-| `dofus-network/docs/CURRENT.md` | running-system map: services/ports, 7-stage loop, pacing, policy modes, model inventory, combat pipeline, tools | **current as of 2026-10-30e**: §7 lists all 28<!--f:tools--> tools; §1 carries the measured bridge port (8896, candidates 8893–8899); a new §4.5 documents the shadow-only streak gate with G70's price and G71's enforced bar; §4's learned-vs-rule face-off is marked withdrawn with the honest numbers; §6 says fights are won live while calibration and the battle-log read are not; the release/blocker line carries the real `live_ready` output; the grid gate names the current build. Remaining offline caveat: its model-inventory metrics still trace to the 2026-10-27 artifacts |
+| `dofus-network/docs/CURRENT.md` | running-system map: services/ports, 7-stage loop, pacing, policy modes, model inventory, combat pipeline, tools | **current as of 2026-10-30e**: §7 lists all 31<!--f:tools--> tools; §1 carries the measured bridge port (8896, candidates 8893–8899); a new §4.5 documents the shadow-only streak gate with G70's price and G71's enforced bar; §4's learned-vs-rule face-off is marked withdrawn with the honest numbers; §6 says fights are won live while calibration and the battle-log read are not; the release/blocker line carries the real `live_ready` output; the grid gate names the current build. Remaining offline caveat: its model-inventory metrics still trace to the 2026-10-27 artifacts |
 | `dofus-network/docs/BRAIN_DAEMON.md` | one-process daemon: `/brain/*` API, per-instance threads, locks, host integration, remaining RSS/WebView2 work | **current** (2026-10-27) |
 | `dofus-network/docs/ENTITY_POINTER_ARCHITECTURE.md` | target 80M/40M/30M entity-pointer design, pointer action space, sub-goal stack, Kaggle training and gates | **design** (2026-10-27); blocked on live data, not on design |
 | `dofus-network/docs/AI_ARCHITECTURE.md` | canonical AI map: shipped/shadow/target, component inventory, gates, measured/rejected, build order | **2026-10-28** — still says the first live fight is unproven and 1,024 checks; §2/§12/§13 here supersede both |
-| `dofus-network/docs/KNOWN_GAPS.md` | open defects with evidence (**G1–G129<!--f:gaps_max-->**) | **current** (2026-10-31), 8,317<!--f:known_gaps_lines--> lines |
+| `dofus-network/docs/KNOWN_GAPS.md` | open defects with evidence (**G1–G129<!--f:gaps_max-->**) | **current** (2026-10-31), 8,583<!--f:known_gaps_lines--> lines |
 | `dofus-network/docs/BASELINE.md` | live baseline before the 2026-10-26 fixes | **historical before-picture** |
 | `dofus-network/docs/TRAINING_PLAN.md` | training programme, budget, phases, gates | **current** (2026-10-30: carries the pre-registered promotion bar and both negative results) |
 | `dofus-network/docs/PLAN.md` | older living status/ordered work list | partly stale; status superseded by CURRENT/AI_ARCHITECTURE |
@@ -5816,9 +5816,9 @@ four defects, and one new rule.
 | `dofus-network/docs/PLANNING.md` | tier architecture, RAM budget, no token CoT | its `hdv.buy` example predates the 25-tool vocabulary |
 | `dofus-network/docs/LEARNING.md` | outcomes → posteriors without a reward model | current |
 | `dofus-network/docs/LEARNING.md` | latent bus/online updates judgement | current decision, not shipped |
-| `dofus-network/docs/CAPABILITY_REGISTRY.md` | tools as data | **note corrected 2026-10-30 to 28<!--f:tools--> tools** (it said 25; its worked example still discusses the 16-object era by design) |
+| `dofus-network/docs/CAPABILITY_REGISTRY.md` | tools as data | **note corrected 2026-10-30 to 31<!--f:tools--> tools** (it said 25; its worked example still discusses the 16-object era by design) |
 | `rules.md` (root) | the owner's standing instruction file: capability policy, the "no moralizing disclaimers" rule, and (added 2026-10-30) the **change policy** — clean the code you touch before you add to it | **current** (2026-10-30). Its tool count was stale at 25 and now says 28 with the list; `data/capabilities.json` remains the authority and the gate asserts it |
-| `README.md` (root) | high-level overview, quick start, architecture | **corrected 2026-10-30b**: installer 224,413,696 B, bridge 8893–8899 (`bridge_port.txt` = 8896), 23 patch rules matched 23/23, 28<!--f:tools--> tools, gate 2,507<!--f:gate_checks--> / advisor 91, pill's four shapes, 64 MB log rotation, no policy/budget field in the GUI, `-config` is never passed to the relay, `networkhealth_artifacts/` is gone. Its §1–§9 prose still describes the 2026-10-27 build in places it was not touched |
+| `README.md` (root) | high-level overview, quick start, architecture | **corrected 2026-10-30b**: installer 224,413,696 B, bridge 8893–8899 (`bridge_port.txt` = 8896), 23 patch rules matched 23/23, 31<!--f:tools--> tools, gate 2,468<!--f:gate_checks--> / advisor 91, pill's four shapes, 64 MB log rotation, no policy/budget field in the GUI, `-config` is never passed to the relay, `networkhealth_artifacts/` is gone. Its §1–§9 prose still describes the 2026-10-27 build in places it was not touched |
 | `docs/archive/STATUS.md` | 2026-10-23 reasoning + kick history | superseded in part |
 | `PLAN.md` (root) | 2026-10-23 next steps | historical |
 | `docs/archive/now.md` | long historical record, 2026-10-23 | historical |
@@ -5830,13 +5830,13 @@ four defects, and one new rule.
 
 | stale claim | current truth |
 |---|---|
-| 16 tools (`docs/archive/STATUS.md`) | **28<!--f:tools--> tools** |
-| 18 tools (`docs/archive/now.md`, older command notes) | **28<!--f:tools--> tools** |
-| 21 tools (older docs) | **28<!--f:tools--> tools** |
-| 25 tools (`CURRENT.md`, `CAPABILITY_REGISTRY.md`, this document — all corrected 2026-10-30) | **28<!--f:tools--> tools** — `ui.tap`, `ui.icons` and `shop.buy` were added with the tutorial work and never propagated to the prose; the gate has asserted 28 since (`regression.py:208`). `TRAINING_PLAN.md`'s "25 tools × 8 causes × 13 families" is a description of when that corpus was cut, not a registry claim |
-| 11 patches (`README.md`) | **23 rules, 23 matched, 0 skipped** — `bundle-selftest.txt` (re-run 2026-11-11) lists all 23 ids and `RESULT: DIFFERENT` at 5,362,362<!--f:bundle_chars--> live chars, because `client-patches.quarantine` serves the vendor bundle. This document's earlier "16 matched, 7 skipped" was the 1.74.9 bundle |
-| 276 checks (`README.md`) | **2,507<!--f:gate_checks--> checks / 0 failed** in `agent.regression` (measured 2026-10-30; `README.md` §15 corrected the same day) |
-| 892 / 1,024 / 1,241 / 1,486 / 1,503 / 1,514 / 1,517 / 1,527 / 1,537 checks (this document's own earlier snapshots, `AI_ARCHITECTURE.md`) | **2,507<!--f:gate_checks--> checks** — the gate grows every session; quote the number you just ran |
+| 16 tools (`docs/archive/STATUS.md`) | **31<!--f:tools--> tools** |
+| 18 tools (`docs/archive/now.md`, older command notes) | **31<!--f:tools--> tools** |
+| 21 tools (older docs) | **31<!--f:tools--> tools** |
+| 25 tools (`CURRENT.md`, `CAPABILITY_REGISTRY.md`, this document — all corrected 2026-10-30) | **31<!--f:tools--> tools** — `ui.tap`, `ui.icons` and `shop.buy` were added with the tutorial work and never propagated to the prose; the gate has asserted 28 since (`regression.py:208`). `TRAINING_PLAN.md`'s "25 tools × 8 causes × 13 families" is a description of when that corpus was cut, not a registry claim |
+| 11 patches (`README.md`) | **23 rules, 23 matched, 0 skipped** — `bundle-selftest.txt` (re-run 2026-11-11) lists all 23 ids and `RESULT: DIFFERENT` at 5,365,678<!--f:bundle_chars--> live chars, because `client-patches.quarantine` serves the vendor bundle. This document's earlier "16 matched, 7 skipped" was the 1.74.9 bundle |
+| 276 checks (`README.md`) | **2,468<!--f:gate_checks--> checks / 0 failed** in `agent.regression` (measured 2026-10-30; `README.md` §15 corrected the same day) |
+| 892 / 1,024 / 1,241 / 1,486 / 1,503 / 1,514 / 1,517 / 1,527 / 1,537 checks (this document's own earlier snapshots, `AI_ARCHITECTURE.md`) | **2,468<!--f:gate_checks--> checks** — the gate grows every session; quote the number you just ran |
 | 13 patch rules / 11 active | **23 rules** after 1.74.10 |
 | 288 MB `setup.exe` (`README.md`) | **224,413,696 B = 214.0 MiB** since the stale `builder/Build.exe` was recompiled; it carries a 213.8 MB standalone-WebView2 payload (the 100.1 MiB / 105.7 MB / 288 MB numbers were earlier builds — `README.md` now gives the measured byte count) |
 | G1–G34 (`KNOWN_GAPS.md`, this document until now) | **G1–G69**, 6,619 lines |
@@ -5899,11 +5899,11 @@ What is measured now, with the number and where it came from:
 - **the training corpus is honest for the first time**: five label defects were found and
   fixed in sequence (G41 leakage across days, G42 walking, G43 pre-action snapshot, G65
   refused calls credited as met, G60 volatile call identity, G68 dropped skill instance),
-  ending at 10,968<!--f:transition_rows--> rows / 1,679<!--f:transition_claims_met--> claims met with `label_version: 3`;
+  ending at 11,147<!--f:transition_rows--> rows / 1,680<!--f:transition_claims_met--> claims met with `label_version: 3`;
 - **four routes to a learned veto were measured and all four failed their own bar**
   (G57 encoder, G59 frozen forest, G66 count calibration at equal budget, G67 state
   block). `agent/gate.py` shadows the incumbent counter and refuses nothing;
-- **the gate is green**: `python -m agent.regression` → **2,507<!--f:gate_checks--> checks / 0 failed, exit
+- **the gate is green**: `python -m agent.regression` → **2,468<!--f:gate_checks--> checks / 0 failed, exit
   0** on this tree. Four defects were found and fixed while writing this snapshot: Kaggle
   toolkit drift on `tools/quest_witness.py` (cured with `sync_kaggle_toolkit --write`), the
   `session_report.py` millisecond crash that made every protocol capture unreadable, the
@@ -5937,7 +5937,7 @@ Honest scorecard (0–10, measured, not aspirational):
 
 **The dream model** is not a bigger network. It is one always-on per-instance brain
 that sees the client's own state (quest graph and dialogs, battle log and challenges,
-map interactives, inventory/market), chooses among the 28<!--f:tools--> tools, lets the solver own
+map interactives, inventory/market), chooses among the 31<!--f:tools--> tools, lets the solver own
 legality and the learned critic own plan choice, and improves from the outcome rows it
 writes. Every input that model needs is now captured; what it lacks is volume of lived
 outcomes and promotion gates for the learned heads. The gap is data and verification,

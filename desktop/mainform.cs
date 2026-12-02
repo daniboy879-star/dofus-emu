@@ -841,7 +841,7 @@ namespace DofusFarm.UI
             _grid.ColumnHeadersDefaultCellStyle.ForeColor = ColMuted;
 
 #if MAJORSILENCE_FORMS
-            _grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold).Typeface;
+            _grid.ColumnHeadersDefaultCellStyle.Font = SkiaSharp.SKTypeface.FromFamilyName("Segoe UI", SkiaSharp.SKFontStyle.Bold);
 #else
             _grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
 #endif
@@ -3203,7 +3203,7 @@ namespace DofusFarm.UI
 
 
 #if MAJORSILENCE_FORMS
-                                    row.Cells["CustomName"].Style.Font = _customNameFont.Typeface;
+                                    row.Cells["CustomName"].Style.Font = SkiaSharp.SKTypeface.FromFamilyName("Segoe UI", SkiaSharp.SKFontStyle.Bold);
 #else
                                     row.Cells["CustomName"].Style.Font = _customNameFont;
 #endif

@@ -417,7 +417,7 @@ Proof, not trust:
 DofusFarm.exe --bundle-selftest
 :: rules: 23
 :: matched: 0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 20 … 31
-:: patched 5,365,614 chars, live 5,362,362<!--f:bundle_chars--> chars
+:: patched 5,365,614 chars, live 5,365,678<!--f:bundle_chars--> chars
 :: RESULT: DIFFERENT
 ```
 
@@ -815,7 +815,7 @@ rule/model/human disagreement is a training sample.
 
 ```bash
 cd dofus-network
-python -m agent.regression                         # 2,507<!--f:gate_checks--> checks / 0 failed, offline (loop + verifier + tools + dialog + prompt/mob + recovery + waits + dialog labels + label reader + brain autostart + readiness + board replay + calibration/worker gates incl. the enforced promotion bar + the gate-shadow wiring + the priced alternative; delegates node JS suites, `go test` for the relay, the C# host compile and the Kaggle-mirror drift check)
+python -m agent.regression                         # 2,468<!--f:gate_checks--> checks / 0 failed, offline (loop + verifier + tools + dialog + prompt/mob + recovery + waits + dialog labels + label reader + brain autostart + readiness + board replay + calibration/worker gates incl. the enforced promotion bar + the gate-shadow wiring + the priced alternative; delegates node JS suites, `go test` for the relay, the C# host compile and the Kaggle-mirror drift check)
 python -m advisor selftest                         # 91 check sites, offline (knowledge repo only)
 python -m agent.verifier --stats
 python -m agent.verifier --label 98106503 4 failed "the listing never appeared"
@@ -1032,7 +1032,7 @@ python -m advisor selftest
 > The previous three-command gate — `agent.smoke_verifier`, `agent.selftest`,
 > `networkhealth.selftest` — no longer exists; all three were removed 2026-10-25.
 > `agent.regression` rebuilds the loop/verifier contract (verdicts,
-> nested-alias changes, the claim-proof, the **28<!--f:tools-->**-tool vocabulary equality, dialog
+> nested-alias changes, the claim-proof, the **31<!--f:tools-->**-tool vocabulary equality, dialog
 > question tie-break, prompt/named-mob fidelity, the verifier-model
 > guard, the recovery layer's no-repeat/terminate invariant, the failure-cause
 > labels, absent-client rescue, repair credit, idle waits, dialog outcome labels, the settle
@@ -1071,7 +1071,7 @@ python -m advisor selftest
 
 | file | what is in it |
 |---|---|
-| `dofus-network/docs/CURRENT.md` | **the running-system map** — services/ports, the 7-stage loop, think-token pacing, model inventory, combat pipeline, the 28<!--f:tools--> tools |
+| `dofus-network/docs/CURRENT.md` | **the running-system map** — services/ports, the 7-stage loop, think-token pacing, model inventory, combat pipeline, the 31<!--f:tools--> tools |
 | `dofus-network/docs/KNOWN_GAPS.md` | **honest limits, G1–G69** — keep-alive fixed live (G1), equip shipped and its tutorial wall explained (G2/G62), refusal text now read (G64), no vision (G4), forecaster dark (G5), live fight proven (G7), tests restored (G8) |
 | `dofus-network/docs/AI_ARCHITECTURE.md` | the map of the learned agent: what a default run loads, the opt-in lanes, and the frozen research |
 | `dofus-network/docs/BASELINE.md` | the recorded live baseline (criterion 5 of Full Auto), measured before changes |
