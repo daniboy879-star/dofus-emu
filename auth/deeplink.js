@@ -72,7 +72,10 @@ async function main() {
     try {
       const r = await cmd('Runtime.evaluate', { expression: 'location.href', returnByValue: true });
       if (r.result && r.result.value && r.result.value !== 'about:blank') lastUrl = r.result.value;
-    } catch (e) {}
+    } catch (e) {
+        // Log deeplink read error but continue polling
+        console.warn(`Error reading deeplink: ${e && e.message || e}`);
+    }
     await sleep(500);
   }
   console.log(JSON.stringify({ found, lastUrl }));

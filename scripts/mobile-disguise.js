@@ -1259,7 +1259,10 @@
                                 try {
                                     if (typeof ie.actorManager.unpause === 'function') ie.actorManager.unpause();
                                     if (ie.actorManager.userActor) ie.actorManager.userActor.moving = false;
-                                } catch(e){}
+                                } catch(e) {
+                                    // Log actor manager error but don't block map loading
+                                    console.warn(`Actor manager error during map load: ${e && e.message || e}`);
+                                }
                             }
                             ie._isMapLoading = false;
                             ie._loadingFadeInTransitionRunning = false;
@@ -1268,10 +1271,16 @@
                         _mapStallStart = 0;
                     }
                 }
-            } catch(e) {}
+            } catch(e) {
+                // Log map watchdog error but don't block map loading
+                console.warn(`Map watchdog error: ${e && e.message || e}`);
+            }
         };
         window.__agentRegisterPeriodicTick(_mapWatchdogTick);
-    } catch (e) {}
+    } catch (e) {
+        // Log periodic tick registration error but don't block map loading
+        console.warn(`Periodic tick registration error: ${e && e.message || e}`);
+    }
 
     // 20. Fetch intercept — silence all /logger POSTs
     try {

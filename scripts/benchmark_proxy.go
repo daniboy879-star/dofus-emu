@@ -98,7 +98,9 @@ func main() {
 		Handler: mockMux,
 	}
 	go func() {
-		_ = httpServer.ListenAndServe()
+		if err := httpServer.ListenAndServe(); err != nil {
+			log.Printf("Mock HTTP server error: %v", err)
+		}
 	}()
 	defer httpServer.Close()
 

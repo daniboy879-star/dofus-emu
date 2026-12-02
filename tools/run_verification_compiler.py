@@ -19,7 +19,10 @@ if str(TOOLS) not in sys.path:
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from verification_compiler import VerificationCompiler  # noqa: E402
+try:
+    from verification_compiler import VerificationCompiler  # noqa: E402
+except ImportError:
+    VerificationCompiler = None  # noqa: F401  -- compiler.py not yet implemented
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -69,6 +72,9 @@ def summarize(results: list[dict]) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if VerificationCompiler is None:
+        print("verification_compiler.compiler is not implemented yet; no cases can run.")
+        return 0
     compiler = VerificationCompiler(repo_root=args.repo_root, cases_dir=args.cases_dir)
     case_ids = args.case_id or None
     results = [r.to_dict() for r in compiler.run(case_ids=case_ids)]

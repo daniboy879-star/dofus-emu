@@ -3,6 +3,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using DofusFarm.Engine;
@@ -41,7 +43,44 @@ namespace DofusFarm
 
             int webPort = GetIntEnv(args, "DOFUS_WEB_PORT", 8765);
             string html = BuildControlCenterHtml(webPort);
-            string dataUrl = "data:text/html," + Uri.EscapeDataString(html);
+
+            // Serve the dashboard via a local HTTP listener so Photino gets a
+            // proper http:// startup URL (data: and file:// are rejected on Linux).
+            int dashPort = 0;
+            var listener = new HttpListener();
+            for (int p = 18765; p < 18865; p++)
+            {
+                try
+                {
+                    listener.Prefixes.Add("http://127.0.0.1:" + p + "/");
+                    listener.Start();
+                    dashPort = p;
+                    break;
+                }
+                catch { listener.Prefixes.Clear(); }
+            }
+            if (dashPort == 0)
+                throw new Exception("Could not bind a local port for the Control Center dashboard.");
+
+            var dashCts = new CancellationTokenSource();
+            Task.Run(async () =>
+            {
+                while (!dashCts.IsCancellationRequested)
+                {
+                    try
+                    {
+                        var ctx = await listener.GetContextAsync();
+                        var buf = Encoding.UTF8.GetBytes(html);
+                        ctx.Response.ContentType = "text/html; charset=utf-8";
+                        ctx.Response.ContentLength64 = buf.Length;
+                        await ctx.Response.OutputStream.WriteAsync(buf, 0, buf.Length);
+                        ctx.Response.OutputStream.Close();
+                    }
+                    catch { }
+                }
+            }, dashCts.Token);
+
+            string dashUrl = "http://127.0.0.1:" + dashPort + "/";
 
             _window = new PhotinoWindow()
                 .SetTitle("Dofus Farm — Control Center")
@@ -49,7 +88,7 @@ namespace DofusFarm
                 .SetSize(1000, 700)
                 .SetResizable(true)
                 .SetLogVerbosity(0)
-                .Load(dataUrl);
+                .Load(dashUrl);
 
             _window.RegisterWebMessageReceivedHandler((sender, message) =>
             {
@@ -59,10 +98,12 @@ namespace DofusFarm
 
             _window.RegisterWindowClosingHandler((sender, args) => { _window = null; return false; });
 
-            try { _window.SetMaximized(true); } catch { }
+            try { _window.SetMaximized(true); } catch (Exception ex) { Debug.WriteLine("[WARN] ControlCenter SetMaximized: " + ex.Message); }
 
-            Console.WriteLine("[DofusFarm] Control Center on http://127.0.0.1:" + webPort);
+            Console.WriteLine("[DofusFarm] Control Center on " + dashUrl);
             _window.WaitForClose();
+            try { dashCts.Cancel(); } catch { }
+            try { listener.Stop(); listener.Close(); } catch { }
             return 0;
         }
 

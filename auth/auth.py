@@ -15,6 +15,7 @@ import argparse
 import base64
 import hashlib
 import json
+import logging
 import os
 import secrets
 import sys
@@ -24,6 +25,8 @@ import urllib.request
 from pathlib import Path
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 TOKEN_FILE = ROOT / "auth" / "token.json"
@@ -49,7 +52,9 @@ def load_token() -> dict | None:
         return None
     try:
         return json.loads(TOKEN_FILE.read_text(encoding="utf-8"))
-    except Exception:
+    except (json.JSONDecodeError, OSError) as e:
+        # Log corrupted or unreadable token file, but don't crash
+        logger.warning(f"Failed to load token from {TOKEN_FILE}: {e}")
         return None
 
 
@@ -117,8 +122,11 @@ def poll_local_code(timeout_s: int) -> str | None:
                 code = (q.get("code") or [None])[0]
                 if code:
                     return code
-        except Exception:
-            pass
+        except (urllib.error.URLError, json.JSONDecodeError, OSError) as e:
+            # Log polling error but continue waiting for the deeplink callback
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.warning(f"OAuth poll error: {e}")
         time.sleep(1)
     return None
 

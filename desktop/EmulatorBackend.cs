@@ -134,7 +134,11 @@ namespace DofusFarm.Engine
                     return _engine.GetInstances().Any(i => string.Equals(i.Name, instanceId, StringComparison.OrdinalIgnoreCase) && i.IsRunning)
                         ? ClientInstanceState.Running : ClientInstanceState.Stopped;
                 }
-                catch { return ClientInstanceState.Stopped; }
+                catch (Exception ex) when (ex is Exception)
+                {
+                    OnLog?.Invoke($"[WARN] EmulatorBackend.GetInstanceState: {ex.Message}");
+                    return ClientInstanceState.Stopped;
+                }
             }
 
             if (state != ClientInstanceState.Running) return state;

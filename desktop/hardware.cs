@@ -134,7 +134,7 @@ namespace DofusFarm.Hardware
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { Debug.WriteLine("[WARN] hardware cpu probe: " + ex.Message); }
         }
 
         private static void DetectLinuxMemory(HardwareSpecs specs)
@@ -159,7 +159,7 @@ namespace DofusFarm.Hardware
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { Debug.WriteLine("[WARN] hardware memory probe: " + ex.Message); }
         }
 #endif
 

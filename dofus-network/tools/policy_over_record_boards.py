@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List
 
 REPO_ROOT = Path(__file__).resolve().parent.parent      # .../dofus-network
-DEFAULT_LOG = Path(os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\fight_boards.jsonl"))
+DEFAULT_LOG = Path(os.environ.get("DOFUS_FIGHT_BOARDS_LOG",
+                 os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\fight_boards.jsonl")))
 ASSUMPTION = ("missing max_hp := current hp (a lower bound, not a confirmed maximum); "
               "missing self max_ap/max_mp := my_stats.action_points/movement_points "
               "(unverified budget proxies)")

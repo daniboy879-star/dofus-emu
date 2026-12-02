@@ -37,7 +37,7 @@ from typing import Any, Dict, List, Optional
 import logging
 logger = logging.getLogger(__name__)
 
-URL = "https://www.kaggle.com/mcp"
+URL = os.environ.get("KAGGLE_MCP_URL", "https://www.kaggle.com/mcp")
 PROTOCOL = "2025-06-18"
 
 REPO_ROOT = Path(__file__).resolve().parent.parent

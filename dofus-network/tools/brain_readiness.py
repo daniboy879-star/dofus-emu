@@ -24,7 +24,8 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-DEFAULT_LOG = Path(os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\fight_boards.jsonl"))
+DEFAULT_LOG = Path(os.environ.get("DOFUS_FIGHT_BOARDS_LOG",
+                 os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\fight_boards.jsonl")))
 REPO_ROOT = Path(__file__).resolve().parent.parent      # .../dofus-network
 # The fields the contract needs per fighter, in the order a reader should fix them.
 REQUIRED = ("max_hp", "ap", "max_ap", "mp", "max_mp", "initiative")

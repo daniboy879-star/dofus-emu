@@ -12,6 +12,11 @@ import unittest
 
 import numpy as np
 
+try:  # torch is deliberately not in the shipped gate requirements
+    import torch
+except ImportError:
+    torch = None
+
 from ai.capability_head import (
     DESCRIPTOR_DIM,
     descriptor_table,
@@ -57,8 +62,8 @@ class TestCapabilityHead(unittest.TestCase):
         self.assertEqual(matrix.shape, (len(names), DESCRIPTOR_DIM))
         self.assertTrue(np.isfinite(matrix).all())
 
+    @unittest.skipIf(torch is None, "torch is not installed")
     def test_capability_head_grows_without_changing_weights(self) -> None:
-        torch = __import__("torch")
         from ai.capability_torch import build_head
 
         torch.manual_seed(3)

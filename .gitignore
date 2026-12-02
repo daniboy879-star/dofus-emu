@@ -107,6 +107,9 @@ proxies.txt.pre-pool.bak
 /.build-cache.txt
 /builder/build-manifest.json
 /build/
+/dist/
+/desktop/generated/
+/dofus-network/generated/
 
 # Tool caches and git rewrite scratch
 .cache_ggshield

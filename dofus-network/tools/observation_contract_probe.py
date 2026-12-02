@@ -33,7 +33,8 @@ from combat.observation import (board_block, build_observation,        # noqa: E
                                 contract_from_board, live_view,
                                 validate_observation)
 
-DEFAULT_LOG = Path(os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\fight_boards.jsonl"))
+DEFAULT_LOG = Path(os.environ.get("DOFUS_FIGHT_BOARDS_LOG",
+                 os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\fight_boards.jsonl")))
 
 
 def load_boards(paths: List[Path]) -> List[Board]:

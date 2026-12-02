@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -36,7 +37,7 @@ namespace DofusFarm
                         if (kv.Key != null) _values[kv.Key] = kv.Value;
                     }
                 }
-                catch { /* ignore corrupt config; start empty */ }
+                catch (Exception ex) { Debug.WriteLine("[WARN] AppConfig load: " + ex.Message); }
             }
         }
 
@@ -63,7 +64,7 @@ namespace DofusFarm
                     new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(ConfigPath, json);
             }
-            catch { /* best-effort persistence; in-memory override still works */ }
+            catch (Exception ex) { Debug.WriteLine("[WARN] AppConfig save: " + ex.Message); }
         }
     }
 }

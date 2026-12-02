@@ -30,10 +30,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+DEFAULT_SOURCE_ENV = "DOFUS_AUTOPILOT_LOGS"
 DEFAULT_SOURCES = [
-    Path(os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\autopilot.dofus-02.jsonl")),
-    Path(os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\autopilot.dofus-05.jsonl")),
-    Path(os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\autopilot.dofus-03.jsonl")),
+    Path(p) for p in os.environ.get(DEFAULT_SOURCE_ENV,
+        ";".join([
+            os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\autopilot.dofus-02.jsonl"),
+            os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\autopilot.dofus-05.jsonl"),
+            os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\autopilot.dofus-03.jsonl"),
+        ])).split(";") if p
 ]
 OUT = REPO_ROOT / "data" / "replay" / "planner_obs.jsonl"
 PER_SESSION = 30

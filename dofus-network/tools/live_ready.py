@@ -38,7 +38,7 @@ from agent.command_shadow import DEFAULT_MODEL as COMMAND_SHADOW_MODEL  # noqa: 
 
 PAGE = ROOT.parent / "scripts" / "mobile-disguise.js"
 SETUP = ROOT.parent / "setup.exe"
-BRAIN_URL = "http://127.0.0.1:8891/health"
+BRAIN_URL = os.environ.get("DOFUS_BRAIN_URL", "http://127.0.0.1:8891/health")
 
 
 def _entry(level: str, name: str, detail: str) -> Dict[str, str]:

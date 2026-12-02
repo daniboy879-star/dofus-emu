@@ -343,7 +343,7 @@ namespace DofusFarm.Engine
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex) { Debug.WriteLine("[WARN] priority governor command line: " + ex.Message); }
 #endif
             }
             catch { return null; }

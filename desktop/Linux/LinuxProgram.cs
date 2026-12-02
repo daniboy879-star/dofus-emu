@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using DofusFarm.Engine;
@@ -62,9 +63,29 @@ namespace DofusFarm
 
                 if (!headless)
                 {
-                    // Shared Photino Control Center — identical UI on Windows and Linux.
-                    return ControlCenter.Run(args, repoRoot, _backend, _engine,
-                        _proxySupervisor, _watchdog, _bridge);
+                    try
+                    {
+                        // Shared Photino Control Center — identical UI on Windows and Linux.
+                        return ControlCenter.Run(args, repoRoot, _backend, _engine,
+                            _proxySupervisor, _watchdog, _bridge);
+                    }
+                    catch (Exception ex)
+                    {
+                        // Start-menu launches have no terminal: write the failure to a log
+                        // so it is diagnosable instead of a silent disappearance.
+                        try
+                        {
+                            string logDir = Path.Combine(Environment.GetFolderPath(
+                                Environment.SpecialFolder.LocalApplicationData), "DofusFarm");
+                            Directory.CreateDirectory(logDir);
+                            File.WriteAllText(Path.Combine(logDir, "startup_error.txt"),
+                                "[FATAL] Control Center failed to start: " + ex + "\n" +
+                                "Falling back to headless mode.\n", Encoding.UTF8);
+                        }
+                        catch { }
+                        Console.Error.WriteLine("[FATAL] Control Center failed: " + ex);
+                        Console.WriteLine("[DofusFarm.Linux] Falling back to headless mode.");
+                    }
                 }
 
                 Console.WriteLine("[DofusFarm.Linux] Headless mode: bridge+web server only (no GUI window)");
@@ -121,7 +142,15 @@ namespace DofusFarm
                     return;
                 }
             }
-            catch { }
+            catch (System.Net.Sockets.SocketException ex) when (ex.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionRefused)
+            {
+                // Connection refused means the server is not running or not listening yet
+                // Other socket errors may indicate a different issue
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[WARN] Web server check error: {ex.Message}");
+            }
 
             var psi = new ProcessStartInfo();
             psi.FileName = "node";
@@ -312,12 +341,22 @@ namespace DofusFarm
                     if (outp.IndexOf(soName, StringComparison.OrdinalIgnoreCase) >= 0) return true;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[WARN] HasLibrary check failed: {ex.Message}");
+            }
             // Fallback: common paths
             string[] dirs = { "/usr/lib", "/usr/lib64", "/lib", "/lib64", "/usr/local/lib" };
             foreach (var d in dirs)
             {
-                try { if (Directory.Exists(d) && Directory.GetFiles(d, soName + "*").Length > 0) return true; } catch { }
+                try
+                {
+                    if (Directory.Exists(d) && Directory.GetFiles(d, soName + "*").Length > 0) return true;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[WARN] Library check fallback error in {d}: {ex.Message}");
+                }
             }
             return false;
         }
@@ -334,7 +373,11 @@ namespace DofusFarm
                     return p.ExitCode == 0;
                 }
             }
-            catch { return false; }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[WARN] CommandExists check failed for '{name}': {ex.Message}");
+                return false;
+            }
         }
 
         private static string DetectPackageManager()

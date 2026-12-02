@@ -31,7 +31,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent      # .../dofus-network
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-DEFAULT_LOG = Path(os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\fight_boards.jsonl"))
+DEFAULT_LOG = Path(os.environ.get("DOFUS_FIGHT_BOARDS_LOG",
+                 os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\fight_boards.jsonl")))
 OUT_PATH = REPO_ROOT / "data" / "brain_ram_baseline.json"
 
 

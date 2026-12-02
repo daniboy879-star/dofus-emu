@@ -60,7 +60,7 @@ namespace DofusFarm.Native
 
         public void EnsureDeviceWindowInteractive(IntPtr hWnd)
         {
-            try { Win32.EnsureDeviceWindowInteractive(hWnd); } catch { }
+            try { Win32.EnsureDeviceWindowInteractive(hWnd); } catch (Exception ex) { Debug.WriteLine("[WARN] Platform EnsureDeviceWindowInteractive: " + ex.Message); }
         }
 
         public void FocusWindow(IntPtr hWnd)
@@ -72,7 +72,7 @@ namespace DofusFarm.Native
                 Win32.SetForegroundWindow(hWnd);
                 Win32.EnsureDeviceWindowInteractive(hWnd);
             }
-            catch { }
+            catch (Exception ex) { Debug.WriteLine("[WARN] Platform FocusWindow: " + ex.Message); }
         }
 
         public bool CreateHardLink(string dst, string src) => Win32.CreateHardLink(dst, src, IntPtr.Zero);
@@ -98,7 +98,7 @@ namespace DofusFarm.Native
 
         public void ConfigSetValue(string key, object value)
         {
-            try { AppConfig.Current.Set(key, value?.ToString()); } catch { }
+            try { AppConfig.Current.Set(key, value?.ToString()); } catch (Exception ex) { Debug.WriteLine("[WARN] Platform ConfigSetValue: " + ex.Message); }
         }
 
         private static object GetProp(object obj, string name)
@@ -122,7 +122,7 @@ namespace DofusFarm.Native
                 if (collection == null) return;
                 foreach (object raw in collection)
                 {
-                    try { onObject(raw); } catch { }
+                    try { onObject(raw); } catch (Exception ex) { Debug.WriteLine("[WARN] Platform query object: " + ex.Message); }
                 }
             }
             catch (Exception ex) { Debug.WriteLine("[WARN] WindowsPlatformHost.QueryWmi: " + ex.Message); }
@@ -135,7 +135,7 @@ namespace DofusFarm.Native
             {
                 var names = new List<string>();
                 QueryWmi("SELECT Name FROM Win32_VideoController", 5, mo => {
-                    try { names.Add((GetProp(mo, "Name") ?? "").ToString()); } catch { }
+                    try { names.Add((GetProp(mo, "Name") ?? "").ToString()); } catch (Exception ex) { Debug.WriteLine("[WARN] Platform video controller names: " + ex.Message); }
                 });
                 return names;
             }
@@ -148,28 +148,28 @@ namespace DofusFarm.Native
             try
             {
                 QueryWmi("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem", 4, mo => {
-                    try { long v; if (long.TryParse((GetProp(mo, "TotalPhysicalMemory") ?? "0").ToString(), out v)) bytes = v; } catch { }
+                    try { long v; if (long.TryParse((GetProp(mo, "TotalPhysicalMemory") ?? "0").ToString(), out v)) bytes = v; } catch (Exception ex) { Debug.WriteLine("[WARN] Platform memory parse: " + ex.Message); }
                 });
             }
-            catch { }
+            catch (Exception ex) { Debug.WriteLine("[WARN] Platform GetTotalPhysicalMemoryMb: " + ex.Message); }
             return bytes > 0 ? bytes / (1024 * 1024) : 0;
         }
 
         public void QueryWmiProcesses(string whereClause, Action<int, string> onProc)
         {
             QueryWmi("SELECT ProcessId, CommandLine FROM Win32_Process WHERE " + whereClause, 2, raw => {
-                try { onProc(Convert.ToInt32(raw.GetType().GetProperty("ProcessId").GetValue(raw, null)), (raw.GetType().GetProperty("CommandLine").GetValue(raw, null) ?? "").ToString()); } catch { }
+                try { onProc(Convert.ToInt32(raw.GetType().GetProperty("ProcessId").GetValue(raw, null)), (raw.GetType().GetProperty("CommandLine").GetValue(raw, null) ?? "").ToString()); } catch (Exception ex) { Debug.WriteLine("[WARN] Platform QueryWmiProcesses: " + ex.Message); }
             });
         }
 
         public void ApplyFarmLayout(IList<int> pids, bool edgeToEdge)
         {
-            try { Win32.ApplyFarmLayout(pids, edgeToEdge); } catch { }
+            try { Win32.ApplyFarmLayout(pids, edgeToEdge); } catch (Exception ex) { Debug.WriteLine("[WARN] Platform ApplyFarmLayout: " + ex.Message); }
         }
 
         public void ApplyCascadeLayout(IList<int> pids)
         {
-            try { Win32.ApplyCascadeLayout(pids); } catch { }
+            try { Win32.ApplyCascadeLayout(pids); } catch (Exception ex) { Debug.WriteLine("[WARN] Platform ApplyCascadeLayout: " + ex.Message); }
         }
     }
 #endif
@@ -211,7 +211,7 @@ namespace DofusFarm.Native
 
         public void ConfigSetValue(string key, object value)
         {
-            try { AppConfig.Current.Set(key, value?.ToString()); } catch { }
+            try { AppConfig.Current.Set(key, value?.ToString()); } catch (Exception ex) { Debug.WriteLine("[WARN] Platform ConfigSetValue: " + ex.Message); }
         }
 
         public IList<string> GetVideoControllerNames() { return new List<string>(); }
@@ -233,7 +233,7 @@ namespace DofusFarm.Native
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { Debug.WriteLine("[WARN] Platform GetFreeMemoryMb: " + ex.Message); }
             return 0;
         }
 

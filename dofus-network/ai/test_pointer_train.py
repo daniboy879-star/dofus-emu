@@ -14,16 +14,24 @@ import sys
 import unittest
 from pathlib import Path
 
-import torch
+try:  # torch is deliberately not in the shipped gate requirements
+    import torch
+except ImportError:
+    torch = None
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from ai import train_entity_pointer as t  # noqa: E402
-from ai.pointer_augment import Augmenter  # noqa: E402
+try:
+    from ai import train_entity_pointer as t  # noqa: E402
+    from ai.pointer_augment import Augmenter  # noqa: E402
+except ImportError:  # torch is not installed: the pointer stack cannot load
+    t = None
+    Augmenter = None
 
 
+@unittest.skipIf(torch is None or t is None, "torch is not installed")
 class TestPointerTrain(unittest.TestCase):
     def test_row_variants_share_the_label(self) -> None:
         row = self._rows(1)[0]
