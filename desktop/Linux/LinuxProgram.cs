@@ -439,15 +439,72 @@ namespace DofusFarm
 
         private static string FindRepoRoot()
         {
-            string dir = AppContext.BaseDirectory;
-            for (int i = 0; i < 8; i++)
+            // 1) Explicit env var (set by wrapper script / user)
+            try
             {
-                if (File.Exists(Path.Combine(dir, "tools", "sync_client_build.py"))) return dir;
-                var parent = Directory.GetParent(dir);
-                if (parent == null) break;
-                dir = parent.FullName;
+                string env = Environment.GetEnvironmentVariable("DOFUS_RIG_ROOT");
+                if (!string.IsNullOrWhiteSpace(env))
+                {
+                    env = Path.GetFullPath(env.Trim());
+                    if (IsRepoRoot(env)) return env;
+                }
             }
+            catch { }
+
+            // 2) Persisted config file written by compile.sh
+            try
+            {
+                string cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "dofus-rig", "repo_root");
+                if (File.Exists(cfg))
+                {
+                    string p = File.ReadAllText(cfg).Trim();
+                    if (!string.IsNullOrWhiteSpace(p))
+                    {
+                        p = Path.GetFullPath(p);
+                        if (IsRepoRoot(p)) return p;
+                    }
+                }
+            }
+            catch { }
+
+            // 3) Walk up from AppContext.BaseDirectory and CWD
+            string fromBase = WalkUpForRepo(AppContext.BaseDirectory);
+            if (fromBase != null) return fromBase;
+            string fromCwd = WalkUpForRepo(Directory.GetCurrentDirectory());
+            if (fromCwd != null) return fromCwd;
+
             return Directory.GetCurrentDirectory();
+        }
+
+        private static bool IsRepoRoot(string dir)
+        {
+            try
+            {
+                return !string.IsNullOrWhiteSpace(dir)
+                    && Directory.Exists(dir)
+                    && (File.Exists(Path.Combine(dir, "tools", "linux-web-server.js"))
+                        || File.Exists(Path.Combine(dir, "DofusFarm.Desktop.csproj"))
+                        || File.Exists(Path.Combine(dir, "tools", "sync_client_build.py")));
+            }
+            catch { return false; }
+        }
+
+        private static string WalkUpForRepo(string start)
+        {
+            try
+            {
+                string dir = Path.GetFullPath(start);
+                for (int i = 0; i < 10; i++)
+                {
+                    if (IsRepoRoot(dir)) return dir;
+                    var parent = Directory.GetParent(dir);
+                    if (parent == null) break;
+                    dir = parent.FullName;
+                }
+            }
+            catch { }
+            return null;
         }
 
         private static void Shutdown()

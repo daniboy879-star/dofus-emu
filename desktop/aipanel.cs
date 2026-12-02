@@ -831,9 +831,9 @@ namespace DofusFarm.UI
             // three controls. Reading a control off the UI thread is undefined even when
             // it does not throw, so the harvest marshals itself instead of trusting every
             // caller to be the UI thread.
-            if (IsHandleCreated && InvokeRequired)
+            if (!UiThread.OnUiThread)
             {
-                try { Invoke((MethodInvoker)HarvestUiIntoSettings); } catch (Exception ex) { Debug.WriteLine("[WARN] aipanel: " + ex.Message); }
+                try { UiThread.SafeInvoke(HarvestUiIntoSettings); } catch (Exception ex) { Debug.WriteLine("[WARN] aipanel: " + ex.Message); }
                 return;
             }
             _settings.Mode = _cmbMode.SelectedIndex == 2 ? "auto" : (_cmbMode.SelectedIndex == 1 ? "order" : "off");
@@ -2300,7 +2300,7 @@ namespace DofusFarm.UI
                         Append("[ai] " + id + " finished: " + reason);
                 }
                 TryIdleTraining();
-                try { BeginInvoke((MethodInvoker)delegate { SetRunningUi(false); }); } catch (Exception ex) { Debug.WriteLine("[WARN] aipanel: " + ex.Message); }
+                try { UiThread.SafeBeginInvoke(delegate { SetRunningUi(false); }); } catch (Exception ex) { Debug.WriteLine("[WARN] aipanel: " + ex.Message); }
             }
         }
 
@@ -2455,7 +2455,7 @@ namespace DofusFarm.UI
         private void UpdateServiceUi()
         {
             if (_lblServices == null || _lblServices.IsDisposed) return;
-            if (InvokeRequired)
+            if (!UiThread.OnUiThread)
             {
                 try { UiDispatcher.Instance.Post("aipanel-services", UpdateServiceUi); }
                 catch (Exception ex) { Debug.WriteLine("[WARN] aipanel: " + ex.Message); }
@@ -2591,7 +2591,7 @@ namespace DofusFarm.UI
             }
             catch (Exception ex) { Debug.WriteLine("[WARN] aipanel: " + ex.Message); }
             if (had) TryIdleTraining();
-            try { BeginInvoke((MethodInvoker)delegate { SetRunningUi(false); }); } catch (Exception ex) { Debug.WriteLine("[WARN] aipanel: " + ex.Message); }
+            try { UiThread.SafeBeginInvoke(delegate { SetRunningUi(false); }); } catch (Exception ex) { Debug.WriteLine("[WARN] aipanel: " + ex.Message); }
         }
 
         private void StopBrainProcess()
@@ -2662,7 +2662,7 @@ namespace DofusFarm.UI
                 if (_log != null) _log("[AI] loop finished");
                 try
                 {
-                    BeginInvoke((MethodInvoker)delegate { SetRunningUi(false); });
+                    UiThread.SafeBeginInvoke(delegate { SetRunningUi(false); });
                 }
                 catch (Exception ex) { Debug.WriteLine("[WARN] aipanel: " + ex.Message); }
             }
@@ -2818,9 +2818,9 @@ namespace DofusFarm.UI
         /// </summary>
         private void SetRunningUiSafe(bool running)
         {
-            if (IsHandleCreated && InvokeRequired)
+            if (!UiThread.OnUiThread)
             {
-                try { BeginInvoke((MethodInvoker)delegate { SetRunningUi(running); }); return; }
+                try { UiThread.SafeBeginInvoke(delegate { SetRunningUi(running); }); return; }
                 catch { Debug.WriteLine("[WARN] aipanel: InvokeFailed"); return; }
             }
             SetRunningUi(running);
@@ -2863,7 +2863,7 @@ namespace DofusFarm.UI
                     Append(part);
                 return;
             }
-            if (InvokeRequired)
+            if (!UiThread.OnUiThread)
             {
                 UiDispatcher.Instance.Post(delegate { Append(line); });
                 return;

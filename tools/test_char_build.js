@@ -79,9 +79,9 @@ check('the keep-alive timer is the call site',
         return src.slice(at, at + 1600).indexOf('self.autoBuild()') >= 0;
     })());
 
-check('char.build stays out of the fixed 27-tool vocabulary',
+check('char.build stays out of the fixed 31-tool vocabulary',
     caps.capabilities.filter(function (c) { return c.id === 'char.build'; }).length === 0
-    && caps.capabilities.length === 28, String(caps.capabilities.length));
+    && caps.capabilities.length === 31, String(caps.capabilities.length));
 check('char.build is reachable through a directive alias',
     /'CHAR_BUILD': 'char\.build'/.test(src));
 

@@ -794,7 +794,7 @@ namespace DofusFarm.UI
 
 
 
-            _grid = new DataGridView
+            _grid = new SafeDataGridView
 
             {
 

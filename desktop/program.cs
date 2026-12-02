@@ -23,11 +23,6 @@ namespace DofusFarm
     static class Program
     {
         private static Mutex _singleInstanceMutex = null;
-        private static LinuxWebViewBackend _backend;
-        private static FarmEngine _engine;
-        private static ProxySupervisor _proxySupervisor;
-        private static FarmWatchdog _watchdog;
-        private static AgentDirectiveBridge _bridge;
 
         private static void SafeLogFatal(string prefix, string msg)
         {
@@ -123,12 +118,6 @@ namespace DofusFarm
                     return a;
             }
             return null;
-        }
-
-        private static string SlotToInstance(int slot)
-        {
-            if (slot <= 0) return "dofus-01";
-            return "dofus-" + slot.ToString("D2");
         }
 
         private static void FocusExistingInstance()
@@ -542,31 +531,8 @@ namespace DofusFarm
                     + " (WebView2 requires STA)");
 
                 Platform.SetHost(new WindowsPlatformHost());
-
-                string repoRoot = AppContext.BaseDirectory;
-                string probe = repoRoot;
-                for (int i = 0; i < 8; i++)
-                {
-                    if (File.Exists(Path.Combine(probe, "tools", "sync_client_build.py")))
-                    { repoRoot = probe; break; }
-                    var parent = Directory.GetParent(probe);
-                    if (parent == null) break;
-                    probe = parent.FullName;
-                }
-
-                _backend = new LinuxWebViewBackend(repoRoot, msg => Console.WriteLine(msg));
-                _engine = new FarmEngine();
-                _proxySupervisor = ProxySupervisor.Instance;
-                _proxySupervisor.Bind(_engine, msg => Console.WriteLine(msg));
-                _proxySupervisor.Start();
-                _watchdog = new FarmWatchdog(_engine);
-                _watchdog.OnLog += msg => Console.WriteLine(msg);
-                _watchdog.Start();
-                _bridge = new AgentDirectiveBridge(_backend, SlotToInstance, msg => Console.WriteLine(msg));
-                _bridge.Start();
-
-                return ControlCenter.Run(args, repoRoot, _backend, _engine,
-                    _proxySupervisor, _watchdog, _bridge);
+                Application.Run(new MainForm());
+                return 0;
             }
             finally
             {

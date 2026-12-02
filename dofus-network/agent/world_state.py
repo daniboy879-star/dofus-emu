@@ -157,6 +157,13 @@ IGNORED_TOP: Dict[str, str] = {
     "client_errors": "recorder health, not world state",
     "cell": "legacy duplicate of position.cell",
     "map_id": "legacy duplicate of position.map_id",
+    # Harness-added provenance / memory verdicts, not client observation fields:
+    # `auth` is recorder identity, `known_solution`/`already_failed` are memory
+    # verdicts the autopilot stamps onto the observation before recording it. They
+    # are not world state and must not appear as "unknown" in the closed-schema audit.
+    "auth": "recorder identity, not an observation feature",
+    "known_solution": "memory verdict written by the autopilot, not client state",
+    "already_failed": "memory verdict written by the autopilot, not client state",
     # Named 2026-11-10 by the gate's coverage sample, which found all four in the
     # recorded corpus and none in this table. Naming them does not make them
     # encoded; it makes the gap reviewable instead of invisible, which is the

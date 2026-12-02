@@ -100,6 +100,39 @@ namespace DofusFarm.UI
             Post(action);
         }
 
+        /// <summary>Run on the UI thread. Inline if already there. Synchronous for callers that need the result before continuing.</summary>
+        public static void SafeInvoke(Action action)
+        {
+            if (action == null) return;
+            if (OnUiThread) { action(); return; }
+            if (_captured) { UiDispatcher.Instance.Send(action); return; }
+#if WINDOWS
+            if (_main != null && _main.IsHandleCreated)
+            {
+                try { _main.Invoke(action); return; } catch (Exception ex) { Debug.WriteLine("[WARN] UiThread.SafeInvoke: " + ex.Message); }
+            }
+#endif
+            action();
+        }
+
+        /// <summary>Run on the UI thread and return a value. Inline if already there.</summary>
+        public static T SafeInvoke<T>(Func<T> func)
+        {
+            if (func == null) return default(T);
+            if (OnUiThread) return func();
+            T result = default(T);
+            SafeInvoke(delegate { result = func(); });
+            return result;
+        }
+
+        /// <summary>Queue on the UI thread. Always async/deferred; safe to call from any thread.</summary>
+        public static void SafeBeginInvoke(Action action)
+        {
+            if (action == null) return;
+            if (_captured) { UiDispatcher.Instance.Post(action); return; }
+            Post(action);
+        }
+
         public static string Apartment()
         {
             try { return Thread.CurrentThread.GetApartmentState().ToString(); }

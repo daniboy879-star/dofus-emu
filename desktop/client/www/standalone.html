@@ -49,17 +49,17 @@
          copy for the Android path. Do not add a <script src> for it here again —
          loading it twice ran the whole agent twice (two FarmBot.init(), two
          connection bindings, one HUD). -->
-    <script type="text/javascript" src="js/cordova-standalone-shim.js?v=8cc6e7305a"></script>
+    <script type="text/javascript" src="js/cordova-standalone-shim.js?v=2e3ce312e7"></script>
     <script type="text/javascript" src="js/cdn-relay-shim.js?v=15987b8d29"></script>
     <script type="text/javascript" src="js/wizassets-shim.js?v=65faafc48f"></script>
     <script type="text/javascript" src="js/debug-overlay.js?v=fe541ef5f5"></script>
     <!-- App-compat layer for Ankama's builds: binds by name at the facade and the XHR seam, and
          runs pristine when it cannot resolve. Must precede build/script.js so the window.dofus
          trap is installed before the bundle creates it. See js/compat-shim.js. -->
-    <script type="text/javascript" src="js/compat-shim.js?v=3252385525"></script>
+    <script type="text/javascript" src="js/compat-shim.js?v=cee15f7f57"></script>
 </head>
 <body class="dofusBody">
-    <script type="text/javascript" src="build/script.js?v=993874754d"></script>
+    <script type="text/javascript" src="build/script.js?v=6d190ed4cb"></script>
     <script type="text/javascript">
         (function() {
             // The game creates the map widgets (mapBorder1/2, screenLeftover, sidebarBackground)

@@ -661,7 +661,7 @@ namespace DofusFarm.UI
             try
             {
                 if (IsDisposed || !IsHandleCreated) return;
-                BeginInvoke((MethodInvoker)delegate
+                UiThread.SafeBeginInvoke(delegate
                 {
                     _netState.Text = text;
                     _netState.ForeColor = colour;

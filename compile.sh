@@ -54,11 +54,21 @@ else
 fi
 
 echo "[4/4] Installing binary, icon, and desktop entry..."
-mkdir -p "$INSTALL_DIR" "$HOME/.local/bin" "$ICON_DIR" "$HOME/.local/share/applications"
+mkdir -p "$INSTALL_DIR" "$HOME/.local/bin" "$ICON_DIR" "$HOME/.local/share/applications" "$HOME/.config/dofus-rig"
 cp -rf "$ROOT_DIR/dist/linux/." "$INSTALL_DIR/"
 
 BIN_PATH="$INSTALL_DIR/DofusFarm"
-ln -sf "$BIN_PATH" "$BIN_LINK"
+
+# Persist repo root for launches from outside the repo (terminal from ~, etc.)
+printf '%s\n' "$ROOT_DIR" > "$HOME/.config/dofus-rig/repo_root"
+
+# Wrapper so CLI launches always know the repo root.
+cat << WRAPPER > "$BIN_LINK"
+#!/usr/bin/env bash
+export DOFUS_RIG_ROOT="$ROOT_DIR"
+exec "$BIN_PATH" "\$@"
+WRAPPER
+chmod +x "$BIN_LINK"
 
 ICON_SRC="$ROOT_DIR/icon.png"
 if [[ ! -f "$ICON_SRC" ]]; then
