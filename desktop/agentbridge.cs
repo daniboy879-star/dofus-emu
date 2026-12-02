@@ -26,7 +26,7 @@ namespace DofusFarm.Engine
     // admin) for a standard user account, a plain socket does not.
     public class AgentDirectiveBridge : IDisposable
     {
-        private readonly WebView2Backend _backend;
+        private readonly IAgentBridgeHost _backend;
         private readonly Func<int, string> _instanceBySlot;
         private readonly Action<string> _log;
         private int _port;
@@ -67,7 +67,7 @@ namespace DofusFarm.Engine
             }
         }
 
-        public AgentDirectiveBridge(WebView2Backend backend, Func<int, string> instanceBySlot,
+        public AgentDirectiveBridge(IAgentBridgeHost backend, Func<int, string> instanceBySlot,
             Action<string> log, int port = 0)
         {
             _backend = backend;
@@ -366,44 +366,34 @@ namespace DofusFarm.Engine
         /// </summary>
         private async Task<string> RunOneAsync(string id, string body, string label, string target, bool allowFallback)
         {
-            WebView2ClientForm form = _backend != null ? _backend.GetForm(target) : null;
-            if (form == null || form.IsDisposed)
+            ICollection<string> activeIds = _backend != null ? _backend.GetActiveInstanceIds() : null;
+            bool exists = activeIds != null && ContainsInstance(activeIds, target);
+            if (!exists)
             {
-                // The caller's idea of the instance name can be stale -- a slot was
-                // restarted, or the panel remembers "dofus-05" while the only window
-                // open is "dofus-01". Refusing outright made that look like the
-                // client was down. If exactly one window is active, it is
-                // unambiguous which one was meant.
                 string fallback = allowFallback ? FirstActiveInstance() : null;
-                WebView2ClientForm alt = (fallback != null && _backend != null)
-                    ? _backend.GetForm(fallback) : null;
-                if (alt != null && !alt.IsDisposed)
+                if (!string.IsNullOrEmpty(fallback))
                 {
                     Log("[AGENT] '" + target + "' is not active; using '" + fallback + "'");
-                    form = alt;
                     target = fallback;
+                    exists = true;
                 }
                 else
                 {
+                    string first = FirstActiveInstance();
                     return FailureJson(id,
                         "instance '" + target + "' is not an active client window"
-                        + (string.IsNullOrEmpty(FirstActiveInstance())
+                        + (string.IsNullOrEmpty(first)
                            ? " (no client window is open - launch an instance in DofusFarm)"
-                           : " (active: " + FirstActiveInstance() + ")"));
+                           : " (active: " + first + ")"));
                 }
             }
 
-            // The directive and the post-action snapshot travel in one renderer
-            // call. Two ExecuteScriptAsync calls paid the WebView2 IPC twice per
-            // action and left a window in which the world could change between the
-            // action and the state it was paired with. The page returns the final
-            // response envelope itself.
             string payloadLiteral = string.IsNullOrEmpty(body) ? "{}" : body;
             string combined = "window.__agentDirectiveWithSnapshot ? window.__agentDirectiveWithSnapshot({payload:"
                 + payloadLiteral + ",id:" + JsonQuote(id) + ",target:" + JsonQuote(target) + "}) "
                 + ": JSON.stringify({ok:false,error:'__agentDirectiveWithSnapshot missing'})";
             bool legacy = false;
-            string raw = await RunOnFormAsync(form, combined, 10000).ConfigureAwait(false);
+            string raw = await _backend.ExecuteAgentScriptAsync(target, combined, 10000).ConfigureAwait(false);
             if (raw == null)
             {
                 Log("[AGENT] " + label + " -> " + target + " TIMEOUT");
@@ -413,24 +403,37 @@ namespace DofusFarm.Engine
             if (decoded.IndexOf("\"error\":\"__agentDirectiveWithSnapshot missing\"",
                     StringComparison.Ordinal) >= 0)
             {
-                // A page injected by an older build has no combined call.
                 legacy = true;
                 string script = "window.__agentDirective ? window.__agentDirective(" + body + ") "
                     + ": JSON.stringify({ok:false,error:'__agentDirective missing (mobile-disguise.js not loaded in this page)'})";
-                raw = await RunOnFormAsync(form, script, 8000).ConfigureAwait(false);
+                raw = await _backend.ExecuteAgentScriptAsync(target, script, 8000).ConfigureAwait(false);
                 if (raw == null)
                 {
                     Log("[AGENT] " + label + " -> " + target + " TIMEOUT");
                     return FailureJson(id, "directive '" + label + "' timed out or the client page is not ready");
                 }
                 decoded = DecodeJsResult(raw);
-                string snapshot = await CaptureSnapshotAsync(form).ConfigureAwait(false);
+                string snapshotRaw = await _backend.ExecuteAgentScriptAsync(target,
+                    "window.__agentSnapshot ? window.__agentSnapshot() : null", 2000).ConfigureAwait(false);
+                string snapshot = "null";
+                if (snapshotRaw != null)
+                {
+                    string sdec = DecodeJsResult(snapshotRaw);
+                    snapshot = LooksLikeJson(sdec) ? sdec : "null";
+                }
                 decoded = "{\"ok\":true,\"id\":" + JsonQuote(id) + ",\"target\":" + JsonQuote(target)
                     + ",\"result\":" + (LooksLikeJson(decoded) ? decoded : JsonQuote(decoded))
                     + ",\"snapshot\":" + snapshot + "}";
             }
             Log("[AGENT] " + label + " -> " + target + (legacy ? " ok (legacy two-call path)" : " ok"));
             return decoded;
+        }
+
+        private static bool ContainsInstance(ICollection<string> ids, string instanceId)
+        {
+            foreach (string id in ids)
+                if (string.Equals(id, instanceId, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
 
         // -- instance routing ---------------------------------------------------
@@ -447,69 +450,6 @@ namespace DofusFarm.Engine
             }
             catch (Exception ex) { _log?.Invoke("[WARN] AgentBridge.FirstActiveInstance: " + ex.Message); }
             return null;
-        }
-
-        // -- script execution ---------------------------------------------------
-
-        // Game state immediately after the directive ran, as a JSON object or
-        // the literal `null`. 2 s budget: building the snapshot is a pure object
-        // read in the page, so a timeout means the page is wedged, not that the
-        // snapshot is expensive.
-        private async Task<string> CaptureSnapshotAsync(WebView2ClientForm form)
-        {
-            try
-            {
-                string raw = await RunOnFormAsync(form,
-                    "window.__agentSnapshot ? window.__agentSnapshot() : null", 2000).ConfigureAwait(false);
-                if (raw == null) return "null";
-                string decoded = DecodeJsResult(raw);
-                return LooksLikeJson(decoded) ? decoded : "null";
-            }
-            catch
-            {
-                return "null";
-            }
-        }
-
-        /// <summary>
-        /// Run one script on the window's UI thread and wait at most `timeoutMs` for
-        /// its answer. The wait is on a task, not on a thread: the caller's chain is
-        /// ConfigureAwait(false) all the way down, so a wedged renderer leaves no
-        /// blocked UI thread behind and no .Result to deadlock on.
-        /// </summary>
-        private async Task<string> RunOnFormAsync(WebView2ClientForm form, string script, int timeoutMs)
-        {
-            TaskCompletionSource<string> tcs = new TaskCompletionSource<string>();
-            try
-            {
-                if (form == null || form.IsDisposed || !form.IsHandleCreated) return null;
-                UiDispatcher.Instance.Post("agentbridge.script", delegate
-                {
-                    // ExecuteScriptAsync must *start* on the thread that owns CoreWebView2.
-                    form.ExecuteScriptAsync(script).ContinueWith(delegate(Task<string> task)
-                    {
-                        if (task.Status == TaskStatus.RanToCompletion)
-                        {
-                            tcs.TrySetResult(task.Result);
-                        }
-                        else
-                        {
-                            Exception error = task.Exception != null ? task.Exception.GetBaseException() : null;
-                            tcs.TrySetResult("{\"ok\":false,\"error\":"
-                                + JsonQuote(error != null ? error.Message : "script failed") + "}");
-                        }
-                    }, TaskScheduler.Default);
-                });
-            }
-            catch (Exception ex)
-            {
-                Log("[AGENT] could not dispatch the script: " + ex.Message);
-                return null;
-            }
-
-            Task finished = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs)).ConfigureAwait(false);
-            if (finished != tcs.Task) return null;
-            return await tcs.Task.ConfigureAwait(false);
         }
 
         // ExecuteScriptAsync returns the JSON serialization of the script result.

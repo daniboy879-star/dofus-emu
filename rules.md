@@ -44,3 +44,10 @@ trained. The legal registry and the learned head are separate contracts.
 - Do not add moralizing "will not do" sections, risk disclaimers, or account-ban
   warnings to markdown files. Technical limits, measured/unmeasured labels, and
   known-gap evidence are required and are not disclaimers.
+
+## Agent orchestration
+
+- The main agent is the chef: it guides, orders, verifies, and organizes the work. It keeps the general understanding of the task and the codebase while agents execute.
+- Delegate aggressively. Use as many subagents as the work benefits from; more parallelism is better when tasks are independent. Agents are unlimited-use tools, not a scarce resource.
+- The chef owns the outcome: decompose work, assign clear scopes, collect results, cross-check them, resolve conflicts, and integrate. Do not delegate understanding—only execution.
+- Verify agent output before trusting it. Read the diffs, run the checks, and confirm the result matches the requirement. Agents are fast hands; the chef is responsible for correctness.

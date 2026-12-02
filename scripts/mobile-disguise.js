@@ -1655,7 +1655,7 @@
                     // shut down every loop on the farm.
                     window.chrome.webview.postMessage({
                         type: 'AI_REQUEST',
-                        action: this.aiRunning ? 'stop_one' : 'start_one'
+                        action: (this.aiRunning || this.aiWaiting) ? 'stop_one' : 'start_one'
                     });
                 } catch (e) {
                     if (label) label.textContent = 'AI: send failed';

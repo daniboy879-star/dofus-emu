@@ -8,13 +8,14 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using DofusFarm.UI;
 using Microsoft.Web.WebView2.Core;
 
 namespace DofusFarm.Engine
 {
-    public class WebView2Backend : IClientBackend
+    public class WebView2Backend : IClientBackend, IAgentBridgeHost
     {
         private readonly ConcurrentDictionary<string, WebView2ClientForm> _activeForms = new ConcurrentDictionary<string, WebView2ClientForm>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, ClientInstanceState> _states = new ConcurrentDictionary<string, ClientInstanceState>(StringComparer.OrdinalIgnoreCase);
@@ -692,6 +693,41 @@ namespace DofusFarm.Engine
                 SafeUiInvoke(form, () => { UiDispatcher.Instance.Guard("backend.instance",
                     delegate { return form.ExecuteScriptAsync(script); }); });
             }
+        }
+
+        public async Task<string> ExecuteAgentScriptAsync(string instanceId, string script, int timeoutMs)
+        {
+            WebView2ClientForm form;
+            if (string.IsNullOrEmpty(instanceId) || !_activeForms.TryGetValue(instanceId, out form) || form == null || form.IsDisposed)
+                return null;
+
+            TaskCompletionSource<string> tcs = new TaskCompletionSource<string>();
+            try
+            {
+                if (!form.IsHandleCreated) return null;
+                UiDispatcher.Instance.Post("agentbridge.script", delegate
+                {
+                    form.ExecuteScriptAsync(script).ContinueWith(delegate(Task<string> task)
+                    {
+                        if (task.Status == TaskStatus.RanToCompletion)
+                            tcs.TrySetResult(task.Result);
+                        else
+                        {
+                            Exception error = task.Exception != null ? task.Exception.GetBaseException() : null;
+                            tcs.TrySetResult("{\"ok\":false,\"error\":\"" + (error != null ? error.Message.Replace("\"", "'") : "script failed") + "\"}");
+                        }
+                    }, TaskScheduler.Default);
+                });
+            }
+            catch (Exception ex)
+            {
+                OnLog?.Invoke("[AGENT] could not dispatch script to " + instanceId + ": " + ex.Message);
+                return null;
+            }
+
+            Task finished = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs)).ConfigureAwait(false);
+            if (finished != tcs.Task) return null;
+            return await tcs.Task.ConfigureAwait(false);
         }
 
         private void SetState(string instanceId, ClientInstanceState newState)

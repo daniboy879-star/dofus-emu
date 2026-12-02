@@ -27,16 +27,18 @@
 //                    throws reports the exception and returns, instead of taking the
 //                    process down through an unobserved `async void`.
 //
-// The pump is a WinForms timer created on the UI thread, so `Drain` always runs where
-// controls may be touched. When no message loop exists yet (early startup, a unit
-// probe) `Drain()` can be called directly.
+// The pump is a WinForms timer on Windows, or a System.Threading.Timer on Linux.
+// When no message loop exists yet (early startup, a unit probe) `Drain()` can be
+// called directly.
 
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+#if WINDOWS
 using System.Windows.Forms;
+#endif
 
 namespace DofusFarm.UI
 {
@@ -76,7 +78,11 @@ namespace DofusFarm.UI
         private readonly List<LogItem> _logs = new List<LogItem>(256);
         private readonly List<string> _batch = new List<string>(256);
 
+#if WINDOWS
         private System.Windows.Forms.Timer _pump;
+#else
+        private System.Threading.Timer _pump;
+#endif
         private int _uiThreadId;
 
         private long _posted;
@@ -101,17 +107,36 @@ namespace DofusFarm.UI
 
             if (_pump == null)
             {
+#if WINDOWS
                 _pump = new System.Windows.Forms.Timer();
                 _pump.Interval = FrameMilliseconds;
                 _pump.Tick += delegate { Drain(); };
+#else
+                _pump = new System.Threading.Timer(delegate { Drain(); }, null, FrameMilliseconds, FrameMilliseconds);
+#endif
             }
+#if WINDOWS
             if (!_pump.Enabled) _pump.Start();
+#endif
         }
 
         /// <summary>Stops the pump and drains what is already queued. Safe to call twice.</summary>
         public void Stop()
         {
-            try { if (_pump != null) _pump.Stop(); } catch (Exception ex) { Debug.WriteLine("[WARN] uidispatcher: " + ex.Message); }
+            try
+            {
+                if (_pump != null)
+                {
+#if WINDOWS
+                    _pump.Stop();
+#else
+                    _pump.Change(Timeout.Infinite, Timeout.Infinite);
+                    _pump.Dispose();
+                    _pump = null;
+#endif
+                }
+            }
+            catch (Exception ex) { Debug.WriteLine("[WARN] uidispatcher: " + ex.Message); }
             try { Drain(); } catch (Exception ex) { Debug.WriteLine("[WARN] uidispatcher: " + ex.Message); }
         }
 
@@ -146,8 +171,6 @@ namespace DofusFarm.UI
                     WorkItem existing;
                     if (_byKey.TryGetValue(key, out existing))
                     {
-                        // Keep the queued position, adopt the newest payload: the point of
-                        // coalescing is that the last writer wins, not that the queue grows.
                         existing.Action = action;
                         existing.Label = label;
                         _posted++;
@@ -179,9 +202,6 @@ namespace DofusFarm.UI
             if (action == null) return;
             if (OnUiThread) { Execute(action, "send"); return; }
 
-            // Posted-and-awaited rather than Control.Invoke: Invoke on a form whose handle is
-            // gone throws, and on a busy pump it can deadlock the caller. A bounded wait gives
-            // the caller an answer either way.
             ManualResetEventSlim done = new ManualResetEventSlim(false);
             Post("send-wait", null, delegate
             {
@@ -230,7 +250,6 @@ namespace DofusFarm.UI
             if (task == null) return;
             task.ContinueWith(delegate(Task t)
             {
-                // OnlyOnFaulted: the delegate still sees a faulted task, so unwrap here.
                 ReportUnhandled(label, t.Exception);
             }, CancellationToken.None,
                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
@@ -308,9 +327,6 @@ namespace DofusFarm.UI
                 _logs.Clear();
             }
 
-            // Consecutive lines for the same sink travel as one call. A directive that logs
-            // 200 lines therefore costs one sink call, not 200, and the sink keeps the order
-            // the producer wrote them in.
             int start = 0;
             while (start < items.Count)
             {
@@ -345,14 +361,12 @@ namespace DofusFarm.UI
 
         private void EnsurePump()
         {
-            if (_pump != null || _uiThreadId == 0) return;
-            // No pump yet: the UI thread will call Start() during Capture()/form construction.
-            // Until then nothing may block a background producer.
+            // Pump is started by Start(). Nothing to do here; background producers
+            // must never block waiting for a pump.
         }
 
         // -- diagnostics --------------------------------------------------------
 
-        /// <summary>One line an operator can paste when the UI feels "slow".</summary>
         public string StatsLine()
         {
             lock (_gate)
@@ -387,5 +401,3 @@ namespace DofusFarm.UI
         }
     }
 }
-
-

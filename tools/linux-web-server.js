@@ -160,18 +160,52 @@ const server = http.createServer(async (req, res) => {
     }
     const ext = path.extname(safePath).toLowerCase();
     let body = data;
-    if (ext === '.html' && parsedUrl.searchParams.get('capture') === '1') {
-      const injectParams = new URLSearchParams();
-      for (const k of ['instance', 'generation', 'clientVersion', 'pageFrom']) {
-        const v = parsedUrl.searchParams.get(k);
-        if (v != null) injectParams.set(k, v);
+    if (ext === '.html') {
+      const wantsCapture = parsedUrl.searchParams.get('capture') === '1';
+      const wantsAgent = parsedUrl.searchParams.get('agent') === '1';
+      const wantsHostShim = wantsAgent || parsedUrl.searchParams.get('hostshim') === '1';
+      let inject = '';
+      if (wantsHostShim) {
+        inject += '<script>(function(){'
+          + 'if(!window.chrome)window.chrome={};'
+          + 'if(!window.chrome.webview){window.chrome.webview={postMessage:function(msg){'
+          + 'try{var s=typeof msg==="string"?msg:JSON.stringify(msg);'
+          + 'if(window.external&&window.external.sendMessage){window.external.sendMessage(s);}'
+          + 'else if(typeof window.__linuxHostPostMessage==="function"){window.__linuxHostPostMessage(s);}'
+          + '}catch(e){}}};}'
+          + 'window.__hostEvalBridge=window.__hostEvalBridge||{};'
+          + 'function __recv(m){try{var d=typeof m==="string"?JSON.parse(m):m;'
+          + 'if(d&&d.__hostEval){var r;try{r=eval(d.script);}catch(e){r={__err:String(e)}};'
+          + 'var p;try{p=JSON.stringify(r);}catch(e){try{p=JSON.stringify(String(r));}catch(e2){p="null";}}'
+          + 'if(p===undefined)p="null";'
+          + 'var out=JSON.stringify({__hostEvalResult:d.__hostEval,result:p});'
+          + 'if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage(out);'
+          + 'return;}}catch(e){} if(window.__onHostMessage)try{window.__onHostMessage(m);}catch(e){}}'
+          + 'function _attachRecv(){try{'
+          + 'if(window.external&&typeof window.external.receiveMessage==="function"){'
+          + 'try{window.external.receiveMessage(function(m){__recv(m);});}catch(e){}'
+          + '}' 
+          + '}catch(e){}}'
+          + '_attachRecv();setTimeout(_attachRecv,50);setTimeout(_attachRecv,200);'
+          + 'window.addEventListener("message",function(e){if(e&&e.data)__recv(e.data);});'
+          + '})();</script>';
       }
-      const qs = injectParams.toString();
-      const src = '/__capture/inject.js' + (qs ? '?' + qs : '');
-      const agentScripts = parsedUrl.searchParams.get('agent') === '1'
-        ? '<script src="/__agent/contracts.generated.js"></script><script src="/__agent/mobile-disguise.js"></script>'
-        : '';
-      body = Buffer.from(String(data).replace(/<head>/i, `<head><script src="${src}"></script>${agentScripts}`));
+      if (wantsCapture) {
+        const injectParams = new URLSearchParams();
+        for (const k of ['instance', 'generation', 'clientVersion', 'pageFrom']) {
+          const v = parsedUrl.searchParams.get(k);
+          if (v != null) injectParams.set(k, v);
+        }
+        const qs = injectParams.toString();
+        const src = '/__capture/inject.js' + (qs ? '?' + qs : '');
+        inject += `<script src="${src}"></script>`;
+      }
+      if (wantsAgent) {
+        inject += '<script src="/__agent/contracts.generated.js"></script><script src="/__agent/mobile-disguise.js"></script>';
+      }
+      if (inject) {
+        body = Buffer.from(String(data).replace(/<head>/i, `<head>${inject}`));
+      }
     }
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
     res.end(body);

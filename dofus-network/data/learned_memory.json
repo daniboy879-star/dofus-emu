@@ -65,6 +65,14 @@
     "tool": "quest.advance"
    }
   },
+  "\u001f\u001f\u001f163709953": {
+   "ui.press_escape|{}": {
+    "args": {},
+    "count": 2,
+    "last": 1796220873.516,
+    "tool": "ui.press_escape"
+   }
+  },
   "3841\u001f0\u001f4531\u001f147062786": {
    "nav.goto|{}": {
     "args": {
@@ -2016,6 +2024,17 @@
     "last": 1794433722.895,
     "tool": "quest.advance"
    }
+  },
+  "4821\u001f0\u001f5575\u001f163709953": {
+   "quest.advance|{\"objective_id\": 16357, \"quest_id\": 4821}": {
+    "args": {
+     "objective_id": 16357,
+     "quest_id": 4821
+    },
+    "count": 2,
+    "last": 1796220894.432,
+    "tool": "quest.advance"
+   }
   }
  },
  "evidence_outcomes": {
@@ -2989,7 +3008,7 @@
    "verdict": null
   }
  },
- "saved_at": 1795363614.829,
+ "saved_at": 1796221026.131,
  "solutions": {
   "\u001f\u001f\u001f145490944": {
    "quest.advance|{\"npc_id\": 3888, \"quest_id\": 4262}": {
@@ -6477,6 +6496,16 @@
     "last": 1794444941.688,
     "tool": "quest.advance",
     "wins": 13
+   }
+  },
+  "4821\u001f0\u001f5575\u001f163709953": {
+   "nav.goto|{}": {
+    "args": {
+     "cell": 275
+    },
+    "last": 1796220895.868,
+    "tool": "nav.goto",
+    "wins": 1
    }
   }
  },

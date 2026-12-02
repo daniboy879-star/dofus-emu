@@ -199,20 +199,18 @@ async function main() {
   fs.mkdirSync(PROFILE, { recursive: true });
   const headed = /^(0|false|no)$/i.test(process.env.DOFUS_HEADLESS || '') || /^(1|true|yes)$/i.test(process.env.DOFUS_HEADED || '');
   const args = [
-    ...(headed ? [] : ['--headless=new']),
+    ...(headed ? ['--start-maximized', '--app=about:blank'] : ['--headless=new', '--disable-gpu', '--use-gl=swiftshader', '--window-size=1280,720']),
     `--remote-debugging-port=${CDP_PORT}`,
     `--user-data-dir=${PROFILE}`,
     '--no-sandbox',
     '--disable-dev-shm-usage',
-    ...(headed ? [] : ['--disable-gpu', '--use-gl=swiftshader']),
-    '--window-size=1280,720',
     '--autoplay-policy=no-user-gesture-required',
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding',
     '--force-device-scale-factor=1',
-    'about:blank'
+    ...(headed ? [] : ['about:blank'])
   ];
   if (!CHROME) {
     throw new Error('No Chromium/Chrome found. Set DOFUS_CHROME or install chromium/google-chrome-stable.');
@@ -264,6 +262,19 @@ async function main() {
       const where = entry.url ? ` (${entry.url})` : '';
       log(`log.${entry.level}: ${entry.text}${where}`.slice(0, 2000));
     }
+    if (msg.method === 'Runtime.bindingCalled' && msg.params && msg.params.name === '__linuxHostPostMessage') {
+      try {
+        const payload = JSON.parse(msg.params.payload || '{}');
+        if (payload && payload.type === 'AI_REQUEST') {
+          const wantRunning = payload.action === 'start_one';
+          log(`linux host AI_REQUEST: ${payload.action}`);
+          cmd('Runtime.evaluate', {
+            expression: `window.__agent && typeof window.__agent.setAiState === 'function' && window.__agent.setAiState(${wantRunning}, false)`,
+            returnByValue: true
+          }).catch(() => {});
+        }
+      } catch (e) {}
+    }
   });
   const cmd = (method, params) => new Promise((resolve, reject) => {
     const n = ++id;
@@ -271,8 +282,28 @@ async function main() {
     ws.send(JSON.stringify({ id: n, method, params: params || {} }));
   });
   await cmd('Runtime.enable');
+  await cmd('Runtime.addBinding', { name: '__linuxHostPostMessage' });
   await cmd('Page.enable');
   await cmd('Log.enable');
+
+  await cmd('Page.addScriptToEvaluateOnNewDocument', {
+    source: `
+      (function() {
+        if (!window.chrome) window.chrome = {};
+        if (!window.chrome.webview) {
+          window.chrome.webview = {
+            postMessage: function(msg) {
+              try {
+                if (typeof window.__linuxHostPostMessage === 'function') {
+                  window.__linuxHostPostMessage(typeof msg === 'string' ? msg : JSON.stringify(msg));
+                }
+              } catch (e) {}
+            }
+          };
+        }
+      })();
+    `
+  });
 
   // The hook has to exist before any page script runs: the game captures its
   // WebSocket reference at bundle evaluation time. Injecting after navigate (or

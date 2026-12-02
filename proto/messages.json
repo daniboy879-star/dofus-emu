@@ -10,7 +10,7 @@
   "note": "No numeric message registry exists in this build; id is the wire message name. Types are observed, not declared."
  },
  "counts": {
-  "messages": 825,
+  "messages": 843,
   "client_only": 252,
   "server_only": 569,
   "both": 0,
@@ -68,7 +68,57 @@
    "id_kind": "wire_name",
    "name": "AccountCapabilitiesMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "accountId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "tutorialAvailable",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "breedsVisible",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "breedsAvailable",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "status",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "accountRights",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "maxCharacterCount",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 3,
    "source": [
@@ -181,7 +231,50 @@
    "id_kind": "wire_name",
    "name": "AchievementListMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "finishedAchievementsIds",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "rewardableAchievements",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "accountAchievements",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "accountAchievementsRewardable",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "achievementCategoriesToHide",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "enrichData",
+     "types": [
+      "object"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -287,7 +380,22 @@
    "id_kind": "wire_name",
    "name": "AlignmentRankUpdateMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "alignmentRank",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "verbose",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -744,7 +852,15 @@
    "id_kind": "wire_name",
    "name": "AlmanachCalendarDateMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "date",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -785,14 +901,16 @@
     {
      "name": "ticket",
      "types": [
-      "unknown"
+      "unknown",
+      "str"
      ],
      "source": "client/beautified/script.js:6028"
     },
     {
      "name": "lang",
      "types": [
-      "unknown"
+      "unknown",
+      "str"
      ],
      "source": "client/beautified/script.js:6028"
     }
@@ -836,21 +954,24 @@
     {
      "name": "latency",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:11731"
     },
     {
      "name": "sampleCount",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:11731"
     },
     {
      "name": "max",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:11731"
     }
@@ -882,7 +1003,8 @@
     {
      "name": "quiet",
      "types": [
-      "unknown"
+      "unknown",
+      "bool"
      ],
      "source": "client/beautified/script.js:5786"
     }
@@ -901,7 +1023,15 @@
    "id_kind": "wire_name",
    "name": "BasicPongMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "quiet",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 3,
    "source": [
@@ -915,7 +1045,22 @@
    "id_kind": "wire_name",
    "name": "BasicTimeMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "timestamp",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "timezoneOffset",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -1200,7 +1345,8 @@
     {
      "name": "mapId",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:162739"
     }
@@ -1256,7 +1402,43 @@
    "id_kind": "wire_name",
    "name": "CharacterCreationRequestMessage",
    "direction": "client",
-   "fields": [],
+   "fields": [
+    {
+     "name": "name",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "breed",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "sex",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "colors",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "cosmeticId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 1,
    "observed_handler_sites": 0,
    "source": [
@@ -1268,7 +1450,15 @@
    "id_kind": "wire_name",
    "name": "CharacterCreationResultMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "result",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 3,
    "source": [
@@ -1339,14 +1529,16 @@
     {
      "name": "id",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:65646"
     },
     {
      "name": "doTutorial",
      "types": [
-      "unknown"
+      "unknown",
+      "bool"
      ],
      "source": "client/beautified/script.js:65646"
     }
@@ -1511,7 +1703,8 @@
     {
      "name": "id",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:65752"
     }
@@ -1554,7 +1747,29 @@
    "id_kind": "wire_name",
    "name": "CharactersListMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "hasStartupActions",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "characters",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "characterSlots",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 3,
    "source": [
@@ -1595,7 +1810,15 @@
    "id_kind": "wire_name",
    "name": "CharacterStatsListMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "stats",
+     "types": [
+      "object"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 4,
    "source": [
@@ -1685,7 +1908,85 @@
    "id_kind": "wire_name",
    "name": "ChatServerMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "id",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "channel",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "content",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "urls",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "timestamp",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "fingerprint",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "senderId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "senderName",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "senderAccountId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "guildInfo",
+     "types": [
+      "object"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "isServerNewbie",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -1697,7 +1998,92 @@
    "id_kind": "wire_name",
    "name": "ChatServerWithObjectMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "id",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "channel",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "content",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "urls",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "timestamp",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "fingerprint",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "senderId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "senderName",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "senderAccountId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "guildInfo",
+     "types": [
+      "object"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "isServerNewbie",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "objects",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -1776,7 +2162,8 @@
     {
      "name": "key",
      "types": [
-      "unknown"
+      "unknown",
+      "str"
      ],
      "source": "client/beautified/script.js:65723"
     }
@@ -2210,7 +2597,15 @@
    "id_kind": "wire_name",
    "name": "EmoteListMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "emoteIds",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -2282,7 +2677,22 @@
    "id_kind": "wire_name",
    "name": "EnabledChannelsMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "channels",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "disallowed",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -3895,7 +4305,15 @@
    "id_kind": "wire_name",
    "name": "FarmSelectionMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "farmInstanceId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 3,
    "source": [
@@ -4083,7 +4501,15 @@
    "id_kind": "wire_name",
    "name": "FriendsListMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "friendsList",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -4143,7 +4569,15 @@
    "id_kind": "wire_name",
    "name": "FriendWarnOnConnectionStateMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "enable",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -5598,7 +6032,8 @@
     {
      "name": "cellId",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:162975"
     }
@@ -5615,7 +6050,22 @@
    "id_kind": "wire_name",
    "name": "GameMapMovementMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "keyMovements",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "actorId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 3,
    "source": [
@@ -5633,14 +6083,16 @@
     {
      "name": "keyMovements",
      "types": [
-      "unknown"
+      "unknown",
+      "array"
      ],
      "source": "client/beautified/script.js:162700"
     },
     {
      "name": "mapId",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:162700"
     }
@@ -5751,7 +6203,57 @@
    "id_kind": "wire_name",
    "name": "GameRolePlayArenaUpdatePlayerInfosMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "rank",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "bestDailyRank",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "bestRank",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "victoryCount",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "arenaFightcount",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "hasClaimedDailyReward",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "rankType",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -6668,7 +7170,15 @@
    "id_kind": "wire_name",
    "name": "GuildMemberWarnOnConnectionStateMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "enable",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -6829,7 +7339,22 @@
    "id_kind": "wire_name",
    "name": "HelloConnectMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "salt",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "key",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -7129,7 +7654,22 @@
    "id_kind": "wire_name",
    "name": "HeroSubscriptionMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "serviceIsAvailable",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "endDate",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -7387,7 +7927,78 @@
    "id_kind": "wire_name",
    "name": "IdentificationSuccessMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "login",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "nickname",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "accountId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "communityId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "hasRights",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "secretQuestion",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "subscriptionEndDate",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "wasAlreadyConnected",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "accountCreation",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "hasConsoleRight",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 4,
    "source": [
@@ -7527,7 +8138,15 @@
    "id_kind": "wire_name",
    "name": "IgnoredListMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "ignoredList",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -7642,7 +8261,22 @@
    "id_kind": "wire_name",
    "name": "InventoryContentMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "objects",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "kamas",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -7773,7 +8407,22 @@
    "id_kind": "wire_name",
    "name": "InventoryWeightMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "weight",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "weightMax",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -7785,7 +8434,43 @@
    "id_kind": "wire_name",
    "name": "InviteCodeErrorMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "errorCode",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "NeedsBPE",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "MinimumCharacterLevel",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "MinimumCharacterAgeInMonths",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "operator",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -8395,7 +9080,22 @@
    "id_kind": "wire_name",
    "name": "LifePointsRegenBeginMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "characterId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "regenRate",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -8615,7 +9315,99 @@
    "id_kind": "wire_name",
    "name": "MapComplementaryInformationsDataMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "subAreaId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "mapId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "houses",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "actors",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "interactiveElements",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "statedElements",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "obstacles",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "fights",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "tacticalModeId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "instantiated",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "parallel",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "heroRestrictions",
+     "types": [
+      "object"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "coloredCells",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 4,
    "source": [
@@ -8660,7 +9452,8 @@
     {
      "name": "mapId",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:49057"
     }
@@ -8677,7 +9470,36 @@
    "id_kind": "wire_name",
    "name": "MapNpcsQuestStatusUpdateMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "mapId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "npcsIdsWithQuest",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "questFlags",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "npcsIdsWithoutQuest",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -9492,7 +10314,15 @@
    "id_kind": "wire_name",
    "name": "NotificationListMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "flags",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -9613,7 +10443,8 @@
     {
      "name": "npcMapId",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:62622"
     }
@@ -9633,7 +10464,15 @@
    "id_kind": "wire_name",
    "name": "ObjectAddedMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "object",
+     "types": [
+      "object"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -9658,7 +10497,22 @@
    "id_kind": "wire_name",
    "name": "ObjectAveragePricesMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "ids",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "avgPrices",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -10158,7 +11012,8 @@
     {
      "name": "options",
      "types": [
-      "unknown"
+      "unknown",
+      "str"
      ],
      "source": "client/beautified/script.js:65251"
     }
@@ -11158,7 +12013,15 @@
    "id_kind": "wire_name",
    "name": "PrismsListMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "prisms",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 3,
    "source": [
@@ -11232,7 +12095,36 @@
    "id_kind": "wire_name",
    "name": "QuestListMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "finishedQuestsIds",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "finishedQuestsCounts",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "activeQuests",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "startableQuestsIds",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -11276,7 +12168,8 @@
     {
      "name": "questId",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:114980"
     },
@@ -11325,7 +12218,15 @@
    "id_kind": "wire_name",
    "name": "QuestStartedMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "questId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -11357,7 +12258,15 @@
    "id_kind": "wire_name",
    "name": "QuestStepInfoMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "infos",
+     "types": [
+      "object"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -11373,7 +12282,8 @@
     {
      "name": "questId",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:89705"
     }
@@ -11404,7 +12314,22 @@
    "id_kind": "wire_name",
    "name": "QuestStepValidatedMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "questId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "stepId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -11441,7 +12366,22 @@
    "id_kind": "wire_name",
    "name": "QueueStatusMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "position",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "total",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -11454,7 +12394,22 @@
    "id_kind": "wire_name",
    "name": "RealEstatePropertiesMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "houses",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "farm",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 4,
    "source": [
@@ -11549,7 +12504,43 @@
    "id_kind": "wire_name",
    "name": "SelectedServerDataMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "serverId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "address",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "port",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "canCreateNewCharacter",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "ticket",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -11578,7 +12569,8 @@
     {
      "name": "number",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:48783"
     }
@@ -11606,7 +12598,50 @@
    "id_kind": "wire_name",
    "name": "ServerBonusMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "jobXpBonus",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "dropBonus",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "levelExperienceBonusIsDisabled",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "kolossium1VS1IsHighlighted",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "kolossium3VS3IsHighlighted",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "unlimitedDungeons",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -11644,7 +12679,15 @@
    "id_kind": "wire_name",
    "name": "ServerKpiSessionStartedMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "kpiSessionId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -11656,7 +12699,15 @@
    "id_kind": "wire_name",
    "name": "ServerOptionalFeaturesMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "features",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -11673,7 +12724,8 @@
     {
      "name": "serverId",
      "types": [
-      "unknown"
+      "unknown",
+      "int"
      ],
      "source": "client/beautified/script.js:6036"
     }
@@ -11689,7 +12741,15 @@
    "id_kind": "wire_name",
    "name": "ServerSessionConstantsMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "variables",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -11702,7 +12762,29 @@
    "id_kind": "wire_name",
    "name": "ServerSettingsMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "lang",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "community",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "gameType",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -11715,7 +12797,15 @@
    "id_kind": "wire_name",
    "name": "ServersListMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "servers",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 4,
    "source": [
@@ -11743,7 +12833,15 @@
    "id_kind": "wire_name",
    "name": "SetCharacterRestrictionsMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "restrictions",
+     "types": [
+      "object"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -11809,7 +12907,29 @@
    "id_kind": "wire_name",
    "name": "ShinyConfigurationStatusMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "shinyDropProbability",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "shinyEventActive",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "shinyEventEndTimestamp",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -11867,7 +12987,36 @@
    "id_kind": "wire_name",
    "name": "ShortcutBarContentMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "entityId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "entityType",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "barType",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "shortcuts",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -11879,7 +13028,36 @@
    "id_kind": "wire_name",
    "name": "ShortcutBarRefreshMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "entityId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "entityType",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "barType",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "shortcut",
+     "types": [
+      "object"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -12170,7 +13348,15 @@
    "id_kind": "wire_name",
    "name": "SpellChangeSuccessMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "spells",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -12221,7 +13407,22 @@
    "id_kind": "wire_name",
    "name": "SpellListMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "spellPrevisualization",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "spells",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -12262,7 +13463,15 @@
    "id_kind": "wire_name",
    "name": "SpouseStatusMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "hasSpouse",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 3,
    "source": [
@@ -12461,7 +13670,15 @@
    "id_kind": "wire_name",
    "name": "SubscriptionStatusMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "levels",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -12770,7 +13987,36 @@
    "id_kind": "wire_name",
    "name": "TextInformationMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "msgType",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "msgId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "parameters",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "text",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -12809,7 +14055,36 @@
    "id_kind": "wire_name",
    "name": "TitlesAndOrnamentsListMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "titles",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "ornaments",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "activeTitle",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "activeOrnament",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 2,
    "source": [
@@ -12904,7 +14179,15 @@
    "id_kind": "wire_name",
    "name": "TowerOfAscensionResultsMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "steps",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -12916,7 +14199,15 @@
    "id_kind": "wire_name",
    "name": "TrustStatusMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "trusted",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 3,
    "source": [
@@ -13008,7 +14299,15 @@
    "id_kind": "wire_name",
    "name": "UpdateMonsterDropChanceBonusMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "monsterDropBonuses",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -13046,7 +14345,22 @@
    "id_kind": "wire_name",
    "name": "UpdateTimedBuffTimeMessage",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "updatedTime",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "buffType",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 1,
    "source": [
@@ -13132,7 +14446,36 @@
    "id_kind": "wire_name",
    "name": "socket_close",
    "direction": "server",
-   "fields": [],
+   "fields": [
+    {
+     "name": "type",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "code",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "reason",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "client_close",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    }
+   ],
    "observed_send_sites": 0,
    "observed_handler_sites": 0,
    "source": [
@@ -13165,6 +14508,383 @@
      "source": "runtime"
     }
    ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "ProtocolRequired",
+   "id_kind": "wire_name",
+   "name": "ProtocolRequired",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "requiredVersion",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "currentVersion",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "CredentialsAcknowledgementMessage",
+   "id_kind": "wire_name",
+   "name": "CredentialsAcknowledgementMessage",
+   "direction": "server",
+   "fields": [],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "HelloGameMessage",
+   "id_kind": "wire_name",
+   "name": "HelloGameMessage",
+   "direction": "server",
+   "fields": [],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "BasicAckMessage",
+   "id_kind": "wire_name",
+   "name": "BasicAckMessage",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "seq",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "lastPacketId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "BasicNoOperationMessage",
+   "id_kind": "wire_name",
+   "name": "BasicNoOperationMessage",
+   "direction": "server",
+   "fields": [],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "serverDisconnecting",
+   "id_kind": "wire_name",
+   "name": "serverDisconnecting",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "reason",
+     "types": [
+      "str"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "FriendWarnOnLevelGainStateMessage",
+   "id_kind": "wire_name",
+   "name": "FriendWarnOnLevelGainStateMessage",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "enable",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "FriendGuildWarnOnAchievementCompleteStateMessage",
+   "id_kind": "wire_name",
+   "name": "FriendGuildWarnOnAchievementCompleteStateMessage",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "enable",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "OnConnectionEventMessage",
+   "id_kind": "wire_name",
+   "name": "OnConnectionEventMessage",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "eventType",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "CharacterCapabilitiesMessage",
+   "id_kind": "wire_name",
+   "name": "CharacterCapabilitiesMessage",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "guildEmblemSymbolCategories",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "MailStatusMessage",
+   "id_kind": "wire_name",
+   "name": "MailStatusMessage",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "unread",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "total",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "BreedLineageUnlockedMessage",
+   "id_kind": "wire_name",
+   "name": "BreedLineageUnlockedMessage",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "breedLineageTypeId",
+     "types": [
+      "array"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "maturityId",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "unlockableBreedLineageCount",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "forceUi",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    },
+    {
+     "name": "isUiTutorial",
+     "types": [
+      "bool"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "setShopDetailsSuccess",
+   "id_kind": "wire_name",
+   "name": "setShopDetailsSuccess",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "shopDetails",
+     "types": [
+      "object"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "bakHardToSoftCurrentRateSuccess",
+   "id_kind": "wire_name",
+   "name": "bakHardToSoftCurrentRateSuccess",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "rate",
+     "types": [
+      "double"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "bakSoftToHardCurrentRateSuccess",
+   "id_kind": "wire_name",
+   "name": "bakSoftToHardCurrentRateSuccess",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "rate",
+     "types": [
+      "double"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "moneyGoultinesAmountSuccess",
+   "id_kind": "wire_name",
+   "name": "moneyGoultinesAmountSuccess",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "goultinesAmount",
+     "types": [
+      "int"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "laddersPlayerRankError",
+   "id_kind": "wire_name",
+   "name": "laddersPlayerRankError",
+   "direction": "server",
+   "fields": [
+    {
+     "name": "reason",
+     "types": [
+      "object"
+     ],
+     "source": "runtime"
+    }
+   ],
+   "observed_send_sites": 0,
+   "observed_handler_sites": 0,
+   "source": [
+    "runtime"
+   ]
+  },
+  {
+   "id": "GameMapMovementConfirmMessagе",
+   "id_kind": "wire_name",
+   "name": "GameMapMovementConfirmMessagе",
+   "direction": "client",
+   "fields": [],
    "observed_send_sites": 0,
    "observed_handler_sites": 0,
    "source": [

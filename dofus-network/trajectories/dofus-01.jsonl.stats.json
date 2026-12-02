@@ -1,1 +1,1 @@
-{"instance": "dofus-01", "size": 52380356, "counters": {"lines": 5529, "ok": 1835, "fail": 6}, "tools": {"nav.goto": 1048, "quest.advance": 444, "safe.stop": 82, "state.snapshot": 71, "fight.join": 12, "ui.tap": 2, "tap.interactive": 14, "quest.list": 168}}
+{"instance":"dofus-01","size":52613060,"counters":{"lines":5537,"ok":1837,"fail":6},"tools":{"nav.goto":1048,"quest.advance":445,"safe.stop":83,"state.snapshot":71,"fight.join":12,"ui.tap":2,"tap.interactive":14,"quest.list":168}}

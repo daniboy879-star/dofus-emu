@@ -170,7 +170,10 @@ def merge_segments(rows: list[dict]) -> list[dict]:
             gap = (cur_start - prev_end).total_seconds()
             if gap < MERGE_GAP_S:
                 prev["session_end"] = r.get("session_end")
-                prev["duration_s"] = int((parse_ts(prev["session_end"], None) - parse_ts(prev["session_start"], None)).total_seconds())
+                end_dt = parse_ts(prev["session_end"], None)
+                start_dt = parse_ts(prev["session_start"], None)
+                if end_dt is not None and start_dt is not None:
+                    prev["duration_s"] = int((end_dt - start_dt).total_seconds())
                 prev["zone_id"] = r.get("zone_id", prev.get("zone_id"))
                 prev["close_reason"] = r.get("close_reason", prev.get("close_reason"))
                 prev["merged"] = True
