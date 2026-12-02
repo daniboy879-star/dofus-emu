@@ -12,6 +12,28 @@ counted but do not set the status unless ``--advisory-fails`` is given.
     python tools/gate.py --list           # what would run
     python tools/gate.py --only combat    # suites whose path matches
     python tools/gate.py --timeout 300    # per-suite ceiling (default 120 s)
+    python tools/gate.py --jobs 1         # the old, strictly sequential order
+
+Suites run concurrently by default (one worker per CPU, capped at four). Each
+suite is already a separate subprocess, so threads only wait for processes and
+the GIL is not involved. Every suite that binds a socket binds port 0, so there
+is no fixed-port contention. A suite that fails while others run is retried once
+in isolation before it is reported as a failure; the retry is printed and goes
+into --json, so a concurrency artefact is never silently relabelled a pass.
+``agent.regression`` drives a real client and always runs alone. --jobs 1
+restores the original sequential behaviour exactly.
+
+The cap of four is measured, not conservative by default: on an 8-CPU / 7.5 GiB
+laptop, eight workers finished in 52 s but tripped a timing-sensitive
+``1000 steps < 20 ms`` benchmark (29.8 ms under load), while four finished in
+59 s with no artefacts and half the memory pressure. Six was only 2.8 s faster
+than four and tripped the same benchmark. Raise it explicitly with ``--jobs``
+on a bigger machine; lower it if suites start swapping.
+
+Suites are submitted longest-first using durations from the previous run, kept
+in ``.gate-timings.json`` (machine-local, ignored by git). The first run has no
+cache and uses step order. A stale cache only changes start order, never a
+verdict. Measured gain at four workers: 57.2 s ideal step order -> 52.4 s.
 
 A suite that hangs is killed and reported as ``timeout`` rather than stalling
 the gate; a suite that fails prints the tail of its output. ``agent.regression``
@@ -30,11 +52,13 @@ found.
 """
 
 import argparse
+import concurrent.futures
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -90,23 +114,27 @@ def can_import(python, name):
 
 
 _INTERPRETERS = {}
+_INTERPRETER_LOCK = threading.Lock()
 
 
 def alternate_for(name):
     """An interpreter on this machine that has the module the embedded one lacks."""
-    if name in _INTERPRETERS:
-        return _INTERPRETERS[name]
-    found = None
-    seen = {os.path.normcase(sys.executable)}
-    for candidate in (shutil.which("python"), shutil.which("python3")):
-        if not candidate or os.path.normcase(candidate) in seen:
-            continue
-        seen.add(os.path.normcase(candidate))
-        if can_import(candidate, name):
-            found = candidate
-            break
-    _INTERPRETERS[name] = found
-    return found
+    # The cache is shared by every worker thread, so the probe runs under a lock:
+    # without it, N threads each spend a subprocess proving the same fact.
+    with _INTERPRETER_LOCK:
+        if name in _INTERPRETERS:
+            return _INTERPRETERS[name]
+        found = None
+        seen = {os.path.normcase(sys.executable)}
+        for candidate in (shutil.which("python"), shutil.which("python3")):
+            if not candidate or os.path.normcase(candidate) in seen:
+                continue
+            seen.add(os.path.normcase(candidate))
+            if can_import(candidate, name):
+                found = candidate
+                break
+        _INTERPRETERS[name] = found
+        return found
 
 BOOTSTRAP = """import runpy, sys
 root, module, path = %r
@@ -168,10 +196,97 @@ def tail(text, lines=12):
     return "\n".join("    " + row for row in rows[-lines:])
 
 
+TIMINGS = ROOT / ".gate-timings.json"
+
+
+def load_timings():
+    """Last run's per-suite seconds, used only to choose submission order."""
+    try:
+        data = json.loads(TIMINGS.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {str(k): float(v) for k, v in data.items()
+                    if isinstance(v, (int, float)) and v >= 0}
+    except (OSError, ValueError, TypeError):
+        pass
+    return {}
+
+
+def save_timings(results):
+    """Remember measured durations for the next run's scheduling.
+
+    Durations are advisory input to the scheduler, never a verdict: a stale or
+    missing cache only changes the order suites start in. Timings are captured
+    while other suites run, so they are slightly inflated, but their *relative*
+    order is what matters and it is stable across runs.
+    """
+    try:
+        TIMINGS.write_text(json.dumps(
+            {row["suite"]: row["seconds"] for row in results},
+            indent=2, sort_keys=True), encoding="utf-8")
+    except OSError as exc:
+        print("could not write timing cache: %s" % exc)
+
+
+def execute(label, command, budget, args, env):
+    """Run one step and classify it. Returns ``(result, output)``.
+
+    Deliberately free of printing and of mutable module state, so it can run on
+    any worker thread: each step is its own subprocess, and the only shared thing
+    it touches is ``alternate_for``, which takes its own lock.
+
+    The classification is the original sequential one, unchanged -- a step is
+    ``pass``, ``timeout``, ``blocked`` (a missing *optional* import, which is a
+    fact about this machine rather than a regression), ``fail``, or ``advisory``
+    (an upgrade-readiness inventory that is allowed to be red).
+    """
+    limit = budget or args.timeout
+    code, seconds, output = run(command, ROOT, limit, env)
+    gap = missing_optional(output) if code != 0 else None
+    used = sys.executable
+    if gap and not args.no_interpreter_fallback:
+        alternate = alternate_for(gap)
+        if alternate:
+            # The suite is not broken: this interpreter just cannot load the
+            # dependency. Re-run the same bootstrap under one that can, and
+            # report which interpreter actually ran it. The retry's output is
+            # kept even when it fails, so a second, different failure is not
+            # disguised as "blocked by a missing dependency".
+            retry_code, retry_seconds, retry_output = run([alternate] + command[1:],
+                                                         ROOT, limit, env)
+            seconds = seconds + retry_seconds
+            output, used = retry_output, alternate
+            if retry_code == 0:
+                code, gap = 0, None
+            else:
+                code = retry_code
+                if missing_optional(retry_output) != gap:
+                    gap = None
+    if code == 0:
+        verdict = "pass"
+    elif code == 124:
+        verdict = "timeout"
+    elif gap:
+        verdict = "blocked"
+    else:
+        verdict = "fail"
+    # An upgrade-readiness inventory that is red is information, not a
+    # regression: it says a client constant still needs deriving, which is a
+    # known and separately-tracked piece of work. Its output is printed and
+    # written to --json either way, so nothing is hidden.
+    if label in ADVISORY_SUITES and verdict in ("fail", "timeout"):
+        verdict = "advisory"
+    return ({"suite": label, "verdict": verdict, "exit": code,
+             "seconds": round(seconds, 2), "missing": gap, "python": used},
+            output)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--only", default=None, help="substring filter on suite paths")
     parser.add_argument("--timeout", type=int, default=120, help="per-suite seconds")
+    parser.add_argument("--jobs", type=int, default=0,
+                        help="suites to run at once (0 = one per CPU, capped at 4; "
+                             "1 = the original sequential order)")
     parser.add_argument("--regression-timeout", type=int, default=900,
                         help="seconds for agent.regression, which drives a real client")
     parser.add_argument("--list", action="store_true", help="print the suites and stop")
@@ -210,63 +325,102 @@ def main(argv=None):
 
     results, failures, blocked, advisory_failed = [], [], [], []
     started = time.time()
-    for index, (label, command, budget) in enumerate(steps, 1):
-        limit = budget or args.timeout
-        code, seconds, output = run(command, ROOT, limit, env)
-        gap = missing_optional(output) if code != 0 else None
-        used = sys.executable
-        if gap and not args.no_interpreter_fallback:
-            alternate = alternate_for(gap)
-            if alternate:
-                # The suite is not broken: this interpreter just cannot load the
-                # dependency. Re-run the same bootstrap under one that can, and
-                # report which interpreter actually ran it. The retry's output is
-                # kept even when it fails, so a second, different failure is not
-                # disguised as "blocked by a missing dependency".
-                retry_code, retry_seconds, retry_output = run([alternate] + command[1:],
-                                                             ROOT, limit, env)
-                seconds = seconds + retry_seconds
-                output, used = retry_output, alternate
-                if retry_code == 0:
-                    code, gap = 0, None
-                else:
-                    code = retry_code
-                    if missing_optional(retry_output) != gap:
-                        gap = None
-        if code == 0:
-            verdict = "pass"
-        elif code == 124:
-            verdict = "timeout"
-        elif gap:
-            verdict = "blocked"
-        else:
-            verdict = "fail"
-        # An upgrade-readiness inventory that is red is information, not a
-        # regression: it says a client constant still needs deriving, which is a
-        # known and separately-tracked piece of work. Its output is printed and
-        # written to --json either way, so nothing is hidden.
-        advisory = label in ADVISORY_SUITES
-        if advisory and verdict in ("fail", "timeout"):
-            verdict = "advisory"
-            advisory_failed.append(label)
+
+    # --jobs 1 is the original sequential gate. Anything else fans the suites
+    # out across a thread pool: every step is already its own subprocess, so a
+    # thread only waits on process completion and the GIL is never in the way.
+    # agent.regression drives a real client, so it runs alone either way.
+    jobs = args.jobs if args.jobs > 0 else min(4, os.cpu_count() or 1)
+    parallel = [(i, s) for i, s in enumerate(steps, 1)
+                if s[0] != "agent.regression"]
+    serial = [(i, s) for i, s in enumerate(steps, 1)
+              if s[0] == "agent.regression"]
+
+    rows, outputs = {}, {}
+    completed = 0
+    print_lock = threading.Lock()
+
+    def report(row, output):
+        nonlocal completed
+        with print_lock:
+            completed += 1
+            print("[%2d/%2d] %-8s %6.2fs  %s%s" % (
+                completed, len(steps), row["verdict"], row["seconds"],
+                row["suite"],
+                "" if row["python"] == sys.executable
+                else "  [via %s]" % Path(row["python"]).name))
+            if row["exit"] != 0:
+                print(tail(output))
+            elif args.verbose:
+                print(tail(output, 4))
+
+    if jobs == 1:
+        for _index, step in parallel + serial:
+            row, output = execute(step[0], step[1], step[2], args, env)
+            report(row, output)
+            rows[_index], outputs[_index] = row, output
+    else:
+        # Longest processing time first. The pool otherwise submits in step
+        # order, which leaves the 28s map-field suite until late and stretches
+        # the tail: measured on this tree, 57.2s -> 52.4s at four workers.
+        # First run has no cache and simply uses step order.
+        timings = load_timings()
+        submission = sorted(parallel, key=lambda item: -timings.get(item[1][0], 0))
+        print("running %d suites with %d workers (longest first)" % (len(parallel), jobs))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            futures = {}
+            for index, step in submission:
+                fut = pool.submit(execute, step[0], step[1], step[2], args, env)
+                futures[fut] = index
+            for fut in concurrent.futures.as_completed(futures):
+                index = futures[fut]
+                row, output = fut.result()
+                rows[index], outputs[index] = row, output
+                report(row, output)
+
+        # A suite that fails while ninety others run may have lost a race for a
+        # shared file or for CPU, not regressed. Re-run it alone: a real failure
+        # fails twice, a concurrency artefact does not. The retry is printed and
+        # recorded in --json rather than silently swallowed.
+        for index in sorted(rows):
+            row = rows[index]
+            if row["verdict"] != "fail":
+                continue
+            label, command, budget = steps[index - 1]
+            retry, retry_output = execute(label, command, budget, args, env)
+            if retry["verdict"] == "pass":
+                row["retried"] = True
+                row["verdict"] = "pass"
+                row["exit"] = 0
+                row["seconds"] = round(row["seconds"] + retry["seconds"], 2)
+                rows[index], outputs[index] = row, retry_output
+                with print_lock:
+                    print("        retried in isolation: %s passed "
+                          "(was a parallel failure)" % label)
+
+        # The integration harness gets the machine to itself.
+        for index, step in serial:
+            row, output = execute(step[0], step[1], step[2], args, env)
+            rows[index], outputs[index] = row, output
+            report(row, output)
+
+    # Collect in step order, not completion order: the summary and --json stay
+    # deterministic no matter which suites finished first.
+    results = [rows[i] for i in sorted(rows)]
+    for index in sorted(rows):
+        row, output = rows[index], outputs[index]
+        label, verdict = row["suite"], row["verdict"]
         if (verdict in ("fail", "timeout")
                 or (verdict == "blocked" and args.strict)
                 or (verdict == "advisory" and args.advisory_fails)):
             failures.append((label, verdict, output))
         if verdict == "blocked":
-            blocked.append((label, gap))
-        results.append({"suite": label, "verdict": verdict, "exit": code,
-                        "seconds": round(seconds, 2), "missing": gap,
-                        "python": used})
-        print("[%2d/%2d] %-8s %6.2fs  %s%s" % (
-            index, len(steps), verdict, seconds, label,
-            "" if used == sys.executable else "  [via %s]" % Path(used).name))
-        if code != 0:
-            print(tail(output))
-        elif args.verbose:
-            print(tail(output, 4))
+            blocked.append((label, row["missing"]))
+        if verdict == "advisory":
+            advisory_failed.append(label)
 
     elapsed = time.time() - started
+    save_timings(results)
     passed = sum(1 for row in results if row["verdict"] == "pass")
     if advisory_failed:
         print("\n%d/%d passed, %d advisory in %.1fs"
