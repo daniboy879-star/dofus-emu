@@ -867,8 +867,6 @@ verdicts into training rows.
 4. **No merging the actor into the strategist before labels exist.**
 5. **No TPU for the tiny actor.**
 7. **No raw payload logs.** Extract at the edge; store the contract.
-8. **No "unknown = 0".** Missing level, price or monster is `null` and causes an
-   abstain.
 
 ---
 
