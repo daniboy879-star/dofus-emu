@@ -703,7 +703,7 @@ namespace DofusFarm.Engine {
                 try {
                     ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
                 } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
-                var req = (HttpWebRequest)WebRequest.Create("https://api.ipify.org");
+                var req = (HttpWebRequest)WebRequest.Create(Environment.GetEnvironmentVariable("DOFUS_IP_API_URL") ?? "https://api.ipify.org");
                 req.Proxy = new WebProxy(proxyUrl);
                 req.Timeout = timeoutMs;
                 req.ReadWriteTimeout = timeoutMs;

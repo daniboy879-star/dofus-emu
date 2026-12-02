@@ -1,4 +1,3 @@
-#if LINUX
 using System;
 using System.Collections.Concurrent;
 using System.Threading;
@@ -92,7 +91,8 @@ namespace DofusFarm.Engine
             if (string.IsNullOrEmpty(baseUrl))
             {
                 // Default: local web server
-                baseUrl = "http://127.0.0.1:8765/standalone.html";
+                int webPort = int.TryParse(Environment.GetEnvironmentVariable("DOFUS_WEB_PORT"), out var _wp) ? _wp : 8765;
+                baseUrl = "http://127.0.0.1:" + webPort + "/standalone.html";
             }
             // Ensure agent=1 and hostshim=1 for bridge parity
             string sep = baseUrl.Contains("?") ? "&" : "?";
@@ -328,4 +328,3 @@ namespace DofusFarm.Engine
         }
     }
 }
-#endif

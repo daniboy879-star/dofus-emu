@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using DofusFarm.Engine;
 using DofusFarm.Native;
 using DofusFarm.UI;
 
@@ -22,6 +23,11 @@ namespace DofusFarm
     static class Program
     {
         private static Mutex _singleInstanceMutex = null;
+        private static LinuxWebViewBackend _backend;
+        private static FarmEngine _engine;
+        private static ProxySupervisor _proxySupervisor;
+        private static FarmWatchdog _watchdog;
+        private static AgentDirectiveBridge _bridge;
 
         private static void SafeLogFatal(string prefix, string msg)
         {
@@ -117,6 +123,12 @@ namespace DofusFarm
                     return a;
             }
             return null;
+        }
+
+        private static string SlotToInstance(int slot)
+        {
+            if (slot <= 0) return "dofus-01";
+            return "dofus-" + slot.ToString("D2");
         }
 
         private static void FocusExistingInstance()
@@ -342,8 +354,8 @@ namespace DofusFarm
 
         private static int RunSoakSlot(string[] args)
         {
-            string slot = args.Length > 1 ? args[1] : "dofus-01";
-            int port = 8081;
+            string slot = args.Length > 1 ? args[1] : Environment.GetEnvironmentVariable("DOFUS_DEFAULT_INSTANCE") ?? "dofus-01";
+            int port = int.TryParse(Environment.GetEnvironmentVariable("DOFUS_SOAK_PORT"), out var _p) ? _p : 8081;
             if (args.Length > 2) int.TryParse(args[2], out port);
             int durationSec = 30;
             if (args.Length > 3) int.TryParse(args[3], out durationSec);
@@ -434,25 +446,22 @@ namespace DofusFarm
         // to a helper method inserted above Main, so the process started in MTA and
         // every WebView2 init failed with RPC_E_CHANGED_MODE (0x80010106).
         [STAThread]
-        static void Main(string[] args)
+        static int Main(string[] args)
         {
             if (args != null && args.Length > 0 &&
                 string.Equals(args[0], "--soak-slot", StringComparison.OrdinalIgnoreCase))
             {
-                Environment.Exit(RunSoakSlot(args));
-                return;
+                return RunSoakSlot(args);
             }
             if (args != null && args.Length > 0 &&
                 string.Equals(args[0], "--bundle-selftest", StringComparison.OrdinalIgnoreCase))
             {
-                Environment.Exit(BundleSelfTest());
-                return;
+                return BundleSelfTest();
             }
             if (args != null && args.Length > 0 &&
                 string.Equals(args[0], "--oauth-selftest", StringComparison.OrdinalIgnoreCase))
             {
-                Environment.Exit(OAuthSelfTest());
-                return;
+                return OAuthSelfTest();
             }
             if (args != null && args.Length > 0 &&
                 string.Equals(args[0], "--ai-status-selftest", StringComparison.OrdinalIgnoreCase))
@@ -467,8 +476,7 @@ namespace DofusFarm
                     for (int i = 1; i < args.Length; i++)
                         if (!args[i].StartsWith("--")) { instance = args[i]; break; }
                 bool askedForInstance = instance != null;
-                Environment.Exit(AiStatusSelfTest(running, instance, askedForInstance));
-                return;
+                return AiStatusSelfTest(running, instance, askedForInstance);
             }
 
             Application.EnableVisualStyles();
@@ -494,7 +502,7 @@ namespace DofusFarm
                 if (!string.IsNullOrEmpty(resetName)) forwarded = "reset:" + resetName;
                 if (!string.IsNullOrEmpty(forwarded)) WriteLaunchRequest(forwarded);
                 FocusExistingInstance();
-                return;
+                return 0;
             }
 
             // Rotate an oversized log once at startup (single writer is
@@ -521,50 +529,44 @@ namespace DofusFarm
                     Exception ex = e.ExceptionObject as Exception;
                     string msg = ex != null ? ex.ToString() : "Unknown fatal error";
                     SafeLogFatal("FATAL", msg);
-                    MessageBox.Show("Fatal Error: " + (ex != null ? ex.Message : "Unknown"), "Dofus Farm Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 };
 
                 Application.ThreadException += delegate (object sender, ThreadExceptionEventArgs e)
                 {
                     string msg = e.Exception != null ? e.Exception.ToString() : "Unknown UI error";
                     SafeLogFatal("UI_ERROR", msg);
-                    string exMsg = e.Exception != null ? e.Exception.Message : "Unknown error";
-                    MessageBox.Show("UI Error: " + exMsg, "Dofus Farm Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 };
 
-                // The UI thread is the only one that may host WebView2. Capture its
-                // SynchronizationContext before the message loop starts, so every
-                // later dispatch (client windows, dialogs) lands there by construction
-                // instead of by inspecting Application.OpenForms.
                 UI.UiThread.Capture();
                 SafeLogFatal("START", "UI thread apartment: " + UI.UiThread.Apartment()
                     + " (WebView2 requires STA)");
-                var mainForm = new MainForm();
-                UI.UiThread.SetMainForm(mainForm);
-                // Headless fleet hook: `--launch <instance>` opens one client through
-                // the same path the Launch button uses (including the AI autostart).
-                // Unattended runs and the tooling need this; before it, starting a
-                // client required a human click on an owner-drawn grid cell.
-                string launchName = LaunchNameFromArgs(args);
-                if (launchName != null)
+
+                Platform.SetHost(new WindowsPlatformHost());
+
+                string repoRoot = AppContext.BaseDirectory;
+                string probe = repoRoot;
+                for (int i = 0; i < 8; i++)
                 {
-                    string wanted = launchName;
-                    mainForm.Shown += delegate
-                    {
-                        try
-                        {
-                            mainForm.BeginInvoke((Action)(delegate
-                            {
-                                mainForm.LaunchInstanceFromCommandLine(wanted);
-                            }));
-                        }
-                        catch (Exception ex) { Debug.WriteLine("[WARN] program: " + ex.Message); }
-                    };
+                    if (File.Exists(Path.Combine(probe, "tools", "sync_client_build.py")))
+                    { repoRoot = probe; break; }
+                    var parent = Directory.GetParent(probe);
+                    if (parent == null) break;
+                    probe = parent.FullName;
                 }
-                Application.Run(mainForm);
-                // Hand the last frame to the controls before the handles die: a status
-                // line queued in the final second is otherwise lost with the process.
-                UI.UiDispatcher.Instance.Stop();
+
+                _backend = new LinuxWebViewBackend(repoRoot, msg => Console.WriteLine(msg));
+                _engine = new FarmEngine();
+                _proxySupervisor = ProxySupervisor.Instance;
+                _proxySupervisor.Bind(_engine, msg => Console.WriteLine(msg));
+                _proxySupervisor.Start();
+                _watchdog = new FarmWatchdog(_engine);
+                _watchdog.OnLog += msg => Console.WriteLine(msg);
+                _watchdog.Start();
+                _bridge = new AgentDirectiveBridge(_backend, SlotToInstance, msg => Console.WriteLine(msg));
+                _bridge.Start();
+
+                return ControlCenter.Run(args, repoRoot, _backend, _engine,
+                    _proxySupervisor, _watchdog, _bridge);
             }
             finally
             {

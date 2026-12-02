@@ -98,7 +98,7 @@ namespace DofusFarm
 
         private static string SlotToInstance(int slot)
         {
-            if (slot <= 0) return "dofus-01";
+            if (slot <= 0) return Environment.GetEnvironmentVariable("DOFUS_DEFAULT_INSTANCE") ?? "dofus-01";
             return "dofus-" + slot.ToString("D2");
         }
 
