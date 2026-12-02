@@ -9,12 +9,14 @@ using System.ComponentModel;
 using System.Diagnostics;
 
 using System.Drawing;
-using ContentAlignment = Majorsilence.Forms.ContentAlignment;
 #if MAJORSILENCE_FORMS
+using ContentAlignment = Majorsilence.Forms.ContentAlignment;
 using Majorsilence.Forms.Drawing;
-#endif
-
 using Majorsilence.Forms.Drawing.Drawing2D;
+#else
+using ContentAlignment = System.Drawing.ContentAlignment;
+using System.Drawing.Drawing2D;
+#endif
 
 using System.IO;
 
@@ -230,9 +232,9 @@ namespace DofusFarm.UI
 
         private SettingsPage _pageSettings;
         private Label _aiLive;
-        private Majorsilence.Forms.Timer _aiLiveTimer;
+        private WF.Timer _aiLiveTimer;
         private Label _netLive;
-        private Majorsilence.Forms.Timer _netLiveTimer;
+        private WF.Timer _netLiveTimer;
         private int _netBusy;
         // Same port as AiPanel.BrainPort, restated because that const is private to another
         // class. If the two ever part, the file fallback still paints the pipeline's last real
@@ -258,7 +260,7 @@ namespace DofusFarm.UI
 
 
 
-        private Majorsilence.Forms.Timer _syncTimer;
+        private WF.Timer _syncTimer;
 
         private string _lastStateSignature = "";
 
@@ -395,7 +397,7 @@ namespace DofusFarm.UI
 
         }
 
-        private Majorsilence.Forms.Timer _launchRequestTimer;
+        private WF.Timer _launchRequestTimer;
 
         // A second `DofusFarm.exe --launch <name>` forwards the name through this
         // file (see Program.WriteLaunchRequest) instead of having it dropped by the
@@ -414,7 +416,7 @@ namespace DofusFarm.UI
                     Environment.SpecialFolder.LocalApplicationData), "DofusFarm");
                 string path = Path.Combine(dir, "launch_request.txt");
                 string deepLinkPath = Path.Combine(dir, "oauth_deeplink.txt");
-                _launchRequestTimer = new Majorsilence.Forms.Timer();
+                _launchRequestTimer = new WF.Timer();
                 _launchRequestTimer.Interval = 1000;
                 _launchRequestTimer.Tick += delegate
                 {
@@ -984,7 +986,7 @@ namespace DofusFarm.UI
 
             int refreshMs = RuntimeSettings.Current.RefreshMs;
 
-            _syncTimer = new Majorsilence.Forms.Timer { Interval = refreshMs > 0 ? refreshMs : 4000 };
+            _syncTimer = new WF.Timer { Interval = refreshMs > 0 ? refreshMs : 4000 };
 
             _syncTimer.Tick += OnSyncTimerTick;
 
@@ -1306,7 +1308,7 @@ namespace DofusFarm.UI
             _aiLive.Font = new Font("Consolas", 8.5f);
             _navPanel.Controls.Add(_aiLive);
 
-            _aiLiveTimer = new Majorsilence.Forms.Timer();
+            _aiLiveTimer = new WF.Timer();
             _aiLiveTimer.Interval = 1000;
             _aiLiveTimer.Tick += delegate { RefreshAiLive(); };
             _aiLiveTimer.Start();
@@ -1326,7 +1328,7 @@ namespace DofusFarm.UI
             _netLive.Font = new Font("Consolas", 8.5f);
             _navPanel.Controls.Add(_netLive);
 
-            _netLiveTimer = new Majorsilence.Forms.Timer();
+            _netLiveTimer = new WF.Timer();
             _netLiveTimer.Interval = 15000;
             _netLiveTimer.Tick += delegate { RefreshNetLive(); };
             _netLiveTimer.Start();
@@ -2209,6 +2211,11 @@ namespace DofusFarm.UI
             {
                 if (!RuntimeSettings.Current.AutoAi || _aiPanel == null) return;
                 if (string.IsNullOrEmpty(instanceName)) return;
+                if (!_aiPanel.AiEnabledFor(instanceName))
+                {
+                    Log(instanceName + ": AI is switched off for this instance; not starting");
+                    return;
+                }
                 bool armed = false;
                 foreach (string id in _aiPanel.AiStartSet(instanceName))
                 {

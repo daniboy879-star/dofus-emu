@@ -517,6 +517,11 @@ def rank_dialog(obs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if marked:
             tied = marked
         open_ended = [reply for reply in tied if reply["closing"] < 0.5]
+        if not open_ended:
+            # A neutral continuous closing score (== 0.5) is ambiguous: fall back
+            # to the discrete closing-phrase list so a courtesy line ("good luck")
+            # is not mistaken for an open-ended question while an objective is open.
+            open_ended = [reply for reply in tied if not _is_closing(reply["text"])]
         if open_ended:
             tied = open_ended
 

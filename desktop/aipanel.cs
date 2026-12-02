@@ -376,7 +376,7 @@ namespace DofusFarm.UI
         private readonly ServiceHealth _sentinelService = new ServiceHealth("sentinel");
         private CancellationTokenSource _streamCts;
         private int _streamsStarted;
-        private Majorsilence.Forms.Timer _serviceTimer;
+        private WF.Timer _serviceTimer;
         // The sentinel is the brain daemon, and `NetworkSettings.BrainPort` is where
         // that port is decided -- it already reads `DOFUS_BRAIN_PORT`. This class kept
         // its own copy, including a literal the port audit then flagged; a second
@@ -545,7 +545,7 @@ namespace DofusFarm.UI
             _lblServices.Location = new Point(640, 27);
             row3.Controls.Add(_lblServices);
 
-            _serviceTimer = new Majorsilence.Forms.Timer();
+            _serviceTimer = new WF.Timer();
             _serviceTimer.Interval = 1000;
             _serviceTimer.Tick += delegate { UpdateServiceUi(); };
             _serviceTimer.Start();

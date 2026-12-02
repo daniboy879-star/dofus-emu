@@ -2344,8 +2344,13 @@ def test_patch_rules_are_idempotent() -> None:
     # written first and quietly dropped rule 10 from the FIRST pass, because the vendor
     # bundle already contains that snippet. The guard belongs to self-embedding rules only.
     r10 = [r for r in rules if str(r["id"]) == "10"][0]
-    vendor = ROOT / "desktop" / "client" / "www" / "build" / "script.js.bak"
-    if vendor.exists():
+    build = ROOT / "desktop" / "client" / "www" / "build"
+    vendor = next(build.glob("script.js.vendor-*"), None)
+    if vendor is None:
+        # No unpatched vendor bundle on disk: the rule-vs-vendor comparison cannot
+        # run, so skip it rather than asserting against an already-patched copy.
+        logger.debug("SKIP: no unpatched vendor bundle in %s", build)
+        return
         text = vendor.read_text(encoding="utf-8", errors="surrogateescape")
         effect_present = (r10.get("new") or r10.get("replacement", "")) in text
         anchor_present = r10["old"] in text if r10["kind"] != "boundary" else True
@@ -7027,7 +7032,12 @@ def test_planner_replay() -> None:
     live = [path for path in freezer.DEFAULT_SOURCES if path.is_file()]
     live_bytes = sum(path.stat().st_size for path in live)
     if not live:
-        _delegation("planner corpus refresh", False, tmp,
+        # No live autopilot logs on this host: the frozen corpus cannot be re-derived
+        # here, so the delegation is skipped. `tmp` is just a scratch dir and always
+        # exists, so it must not be reported as "sources present" -- the real sources
+        # (the live logs) are absent, which is a legitimate environment skip, not a
+        # silent vanish.
+        _delegation("planner corpus refresh", False, tmp / "__no_live_logs__",
                     "no live autopilot logs on this machine, so the frozen corpus cannot "
                     "be re-derived here")
     elif live_bytes > 200 * 1024 * 1024:

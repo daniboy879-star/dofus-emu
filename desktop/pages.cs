@@ -118,7 +118,7 @@ namespace DofusFarm.UI
         {
             // Fully qualified: inside UiKit, the bare name "TextBox" also matches
             // the RichTextBox factory below.
-            var t = new Majorsilence.Forms.TextBox();
+            var t = new WF.TextBox();
             t.Text = text ?? "";
             t.Location = new Point(x, y);
             t.Size = new Size(w, 24);
@@ -980,7 +980,7 @@ namespace DofusFarm.UI
         private readonly string _baseDir;
         private readonly RichTextBox _app;
         private readonly RichTextBox _ai;
-        private readonly Majorsilence.Forms.Timer _timer;
+        private readonly WF.Timer _timer;
 
         public LogsPage(string baseDir)
         {
@@ -1021,7 +1021,7 @@ namespace DofusFarm.UI
             open.Location = new Point(770, 340);
             Controls.Add(open);
 
-            _timer = new Majorsilence.Forms.Timer();
+            _timer = new WF.Timer();
             _timer.Interval = 4000;
             _timer.Tick += delegate { if (Visible) Reload(); };
             _timer.Start();

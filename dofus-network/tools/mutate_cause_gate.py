@@ -187,7 +187,7 @@ CFARM = ROOT.parent / "desktop" / "farmengine.cs"
 CWEB2 = ROOT.parent / "desktop" / "WebView2ClientForm.cs"
 # The entry point (argv, the single-instance mutex and the hand-off to the running app)
 # and the uninstaller (what must not outlive the app). The OAuth callback crosses both.
-CPROG = ROOT.parent / "desktop" / "Program.cs"
+CPROG = ROOT.parent / "desktop" / "program.cs"
 CUNINST = ROOT.parent / "desktop" / "uninstaller.cs"
 CSPROG = ROOT.parent / "desktop" / "program.cs"
 TDS = ROOT / "agent" / "tool_dataset.py"

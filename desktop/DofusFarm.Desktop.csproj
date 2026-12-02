@@ -39,6 +39,7 @@
 
   <!-- Cross-platform core for Linux -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <Compile Include="GlobalUsings.cs" />
     <Compile Include="AppConfig.cs" />
     <Compile Include="ControlCenter.cs" />
     <Compile Include="IClientBackend.cs" />
@@ -76,6 +77,7 @@
 
   <!-- Windows build: all original desktop files -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <Compile Include="GlobalUsings.cs" />
     <Compile Include="AccountIsolation.cs" />
     <Compile Include="AppConfig.cs" />
     <Compile Include="ControlCenter.cs" />
