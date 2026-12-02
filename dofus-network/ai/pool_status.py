@@ -64,7 +64,7 @@ def read_ini() -> dict:
                 key, _, value = line.partition("=")
                 out[key.strip()] = value.strip()
     except OSError as exc:
-        logger.warning("[pool_status] ini read failed: %s", exc)
+        logger.debug("[pool_status] INI read failed, using defaults: %s", exc)
     return out
 
 

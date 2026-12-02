@@ -285,7 +285,7 @@ class TrajectoryRecorder:
             tmp.write_bytes(_fast_dumps(payload))
             tmp.replace(self._checkpoint_path)
         except OSError as exc:
-            logger.warning(f"Trajectory checkpoint save failed: {exc}")
+            logger.debug(f"Trajectory checkpoint save failed: {exc}")
 
     def _scan_from(self, offset: int) -> None:
         try:
@@ -295,7 +295,7 @@ class TrajectoryRecorder:
                     self._scan_line(raw)
                 self._scan_pos = handle.tell()
         except OSError as exc:
-            logger.warning(f"Could not scan existing trajectory file: {exc}")
+            logger.debug(f"Could not scan existing trajectory file: {exc}")
             return
         self._save_checkpoint()
 
@@ -357,7 +357,7 @@ class TrajectoryRecorder:
                 self._save_checkpoint()
                 logger.info(f"Rotated trajectory log to {rotated.name}")
         except OSError as exc:
-            logger.warning(f"Trajectory rotation failed: {exc}")
+            logger.debug(f"Trajectory rotation failed: {exc}")
 
     # -- public API ----------------------------------------------------------
 

@@ -656,7 +656,7 @@ def _store_los(map_id: Optional[int], los: np.ndarray) -> None:
         np.savez_compressed(path, los=los, version=np.int32(LOS_VERSION))
     except Exception as exc:
         # A read-only tree is not a reason to fail a decision.
-        logger.warning("[map_field] cache write failed: %s", exc)
+        logger.debug("[map_field] cache write failed: %s", exc)
 
 
 # ---------------------------------------------------------------------------

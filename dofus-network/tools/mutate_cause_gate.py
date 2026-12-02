@@ -484,7 +484,7 @@ MUTATIONS = [
      'defined <= called, sorted(defined - called)[:8])',
      'True, sorted(defined - called)[:8])'),
     ("buff-cache: aging history grows without a bound", WMODEL,
-     '@lru_cache(maxsize=256)',
+     '@lru_cache(maxsize=_BUFF_CACHE_SIZE)',
      '@lru_cache(maxsize=None)'),
     ("buff-cache: expired stat deltas are discarded", WMODEL,
      'reverts = dict(expired)',
@@ -1228,7 +1228,8 @@ MUTATIONS = [
      'WAIT_POLL_S = float(os.environ.get("AUTOPILOT_WAIT_POLL_S", "0.35"))',
      'WAIT_POLL_S = float(os.environ.get("AUTOPILOT_WAIT_POLL_S", "0.0"))'),
     ("the wait ignores --interval", AUTO,
-     "time.sleep(max(WAIT_POLL_S, self.interval))", "time.sleep(WAIT_POLL_S)"),
+     '_rest_owner(self, "step", self.interval, changed=False)',
+     '_rest_owner(self, "step", 0.0, changed=False)'),
     ("a dry run sleeps on a wait with no world", AUTO,
      "if not self.dry_run:", "if True:"),
     ("a wait is charged to the goal's directive budget", AUTO,
@@ -1837,11 +1838,11 @@ MUTATIONS = [
      '        self._client_quests |= client_quest_ids(obs)',
      '        self._client_quests |= set(self.quests)'),
     ("start: a tracker or ready entry no longer confirms its quest", PLAN_UTILS,
-     '    sources = [obs.get("current_objective")]',
-     '    sources = []'),
+     '    current = obs.get("current_objective")',
+     '    current = []'),
     ("start: a string quest id is kept as a string, so it never matches", PLAN_UTILS,
-     '            out.add(int(raw))',
-     '            out.add(raw)'),
+     'add(int(raw))',
+     'add(raw)'),
     ("start: the refusal does not retire the quest, so it is re-derived every step", PLAN,
      '                if qid in self._start_refused:\n'
      '                    self._skip(qid, "the server refused to start it")\n'
@@ -2413,10 +2414,8 @@ MUTATIONS = [
      '            lock (_gate) { return UpdateLocked(proxyPort, log); }',
      '            return UpdateLocked(proxyPort, log);'),
     ("update: the page keeps pointing at the bundle it replaced", CSBUNDLE,
-     '                            RewriteCacheBusters(dir, log);\n\n'
-     '                            // A patched bundle is a hypothesis.',
-     '                            // restamping moved away: the page keeps the old ?v=\n\n'
-     '                            // A patched bundle is a hypothesis.'),
+     'RewriteCacheBusters(dir, log);',
+     '// RewriteCacheBusters(dir, log);'),
     # ---- brain daemon currency (a live daemon running code older than its own files)
     ("brain: a daemon with newer files on disk is attached to anyway", CSBOOT,
      '            return StaleModulesOf(health).Length == 0 ? BrainAttach : BrainRestart;',
@@ -2499,7 +2498,7 @@ MUTATIONS = [
      '    if False:'),
     # ---- per-instance AI: one client's badge must not describe or drive the farm
     ("badge: the pill stops every loop again", PAGE,
-     "action: this.aiRunning ? 'stop_one' : 'start_one'",
+     "action: (this.aiRunning || this.aiWaiting) ? 'stop_one' : 'start_one'",
      "action: this.aiRunning ? 'stop_all' : 'start_auto'"),
     ("badge: every window is told the farm-wide answer", CMAINF,
      "bool running = _aiPanel != null && _aiPanel.IsRunningFor(instanceId);",
@@ -2650,7 +2649,7 @@ MUTATIONS = [
      '                "min_range": spell.min_range, "range": spell.max_range,',
      '                "range": spell.max_range,'),
     ("payload: the emitted cast loses the target id", LPOL,
-     '                    "targetId": int(first.target_id) if first.target_id is not None else None,',
+     '                    "targetId": int(step.target_id) if step.target_id is not None else None,',
      '                    "targetId": None,'),
     # §L.34: the live path now takes its contract from `contract_from_board` instead of validating
     # the observation. Every anchor below is text unique to the slim function -- several of its lines

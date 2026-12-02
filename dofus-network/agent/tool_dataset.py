@@ -302,7 +302,7 @@ def _observation_text(observation: Any, limit: int = 1200) -> Optional[str]:
             lines.append("world: " + world_line)
     except Exception as exc:
         # perception must never break rendering
-        logger.warning("[tool_dataset] world_text render failed: %s", exc)
+        logger.debug("[tool_dataset] world_text render failed: %s", exc)
 
     last_nav = observation.get("last_nav")
     if isinstance(last_nav, dict) and last_nav:
@@ -329,7 +329,7 @@ def _observation_text(observation: Any, limit: int = 1200) -> Optional[str]:
             rendered.add("quest_working_set")
     except Exception as exc:
         # perception must never break rendering
-        logger.warning("[tool_dataset] quest_working_set render failed: %s", exc)
+        logger.debug("[tool_dataset] quest_working_set render failed: %s", exc)
 
     inventory = observation.get("inventory")
     if isinstance(inventory, dict):

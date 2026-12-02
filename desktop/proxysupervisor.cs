@@ -308,6 +308,18 @@ namespace DofusFarm.Engine
 
         public ProxyCandidate EnsureActive(bool forceRefresh)
         {
+            // mode=direct is a decision, not a failed probe. It used to fall
+            // through to the pool, so with every pool entry dead the supervisor
+            // reported "no healthy egress" and the launcher refused to start a
+            // client -- on a machine that had explicitly asked to go direct.
+            NetworkSettings cfg = NetworkSettings.For(NetworkSettings.AppBase);
+            if (NetworkSettings.NormalizeMode(cfg.Mode) == NetworkSettings.ModeDirect)
+            {
+                ProxyCandidate d = DirectCandidate();
+                lock (_gate) { _candidates.Clear(); _candidates.Add(d); _active = d; _lastAppliedUrl = ""; }
+                return d;
+            }
+
             ProxyCandidate current = Active;
             if (!forceRefresh && current != null && current.Healthy)
             {
@@ -353,6 +365,12 @@ namespace DofusFarm.Engine
             try
             {
                 NetworkSettings s = NetworkSettings.For(NetworkSettings.AppBase);
+                // Direct has nothing to health-check: probing an empty Url made
+                // the supervisor log "upstream  stopped answering" every cycle.
+                if (NetworkSettings.NormalizeMode(s.Mode) == NetworkSettings.ModeDirect)
+                {
+                    return;
+                }
                 if (NetworkSettings.NormalizeMode(s.Mode) != NetworkSettings.ModeAuto)
                 {
                     // Explicit modes are the user's decision: health-check only,
@@ -416,11 +434,20 @@ namespace DofusFarm.Engine
 
             try
             {
+                NetworkSettings modeCheck = NetworkSettings.For(NetworkSettings.AppBase);
+                if (NetworkSettings.NormalizeMode(modeCheck.Mode) == NetworkSettings.ModeDirect)
+                {
+                    ProxyCandidate d = DirectCandidate();
+                    lock (_gate) { _candidates.Clear(); _candidates.Add(d); _active = d; _lastAppliedUrl = ""; _lastRefreshUtc = DateTime.UtcNow; }
+                    Log("egress: direct (mode=direct, no tunnel)");
+                    return d;
+                }
+
                 var list = BuildCandidates();
                 if (list.Count == 0)
                 {
                     lock (_gate) { _candidates.Clear(); _active = null; }
-                    Log("no egress candidates: bin\\warp is missing and proxies.txt is empty.");
+                    Log("no egress candidates: no userspace tunnel installed and proxies.txt is empty.");
                     return null;
                 }
 
@@ -589,6 +616,24 @@ namespace DofusFarm.Engine
             {
                 Interlocked.Exchange(ref _refreshing, 0);
             }
+        }
+
+        /// <summary>
+        /// The synthetic egress for mode=direct: no hop, no probe, always healthy.
+        /// An empty Url is what the relay reads as "dial the real address".
+        /// </summary>
+        private static ProxyCandidate DirectCandidate()
+        {
+            return new ProxyCandidate
+            {
+                Url = "",
+                Source = "direct",
+                ExitIp = "",
+                LatencyMs = 0,
+                Healthy = true,
+                Note = "no tunnel (mode=direct)",
+                CheckedUtc = DateTime.UtcNow
+            };
         }
 
         private List<ProxyCandidate> BuildCandidates()

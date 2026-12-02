@@ -22,6 +22,12 @@ $RECYCLE.BIN/
 *.temp
 ~$*
 
+# Python virtualenvs. scripts/install-python-ai.sh creates one at the repo root
+# when the distro Python is PEP 668 "externally managed" -- a machine-local
+# install, never part of the tree.
+.venv/
+venv/
+
 # Visual Studio / .NET build artifacts
 *.user
 *.suo

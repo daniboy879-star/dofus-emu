@@ -96,7 +96,7 @@ class KnowledgeStore:
                     fact = Fact(**raw)
                     self._facts[(fact.kind, fact.key)] = fact
         except OSError as exc:
-            logger.warning("[knowledge_store] load failed: %s", exc)
+            logger.debug("[knowledge_store] load failed: %s", exc)
 
     def _append(self, fact: Fact) -> None:
         try:
@@ -104,7 +104,7 @@ class KnowledgeStore:
             with self.path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(fact.as_dict(), ensure_ascii=False) + "\n")
         except OSError as exc:
-            logger.warning("[knowledge_store] append failed: %s", exc)
+            logger.debug("[knowledge_store] append failed: %s", exc)
 
     def _maybe_compact(self) -> None:
         """Bound the append-only log without needing an operator.
@@ -120,7 +120,7 @@ class KnowledgeStore:
             if self.path.exists() and self.path.stat().st_size >= COMPACT_BYTES:
                 self.compact()
         except OSError as exc:
-            logger.warning("[knowledge_store] maybe_compact failed: %s", exc)
+            logger.debug("[knowledge_store] maybe_compact failed: %s", exc)
 
     def compact(self) -> int:
         """Rewrite the log with only the live facts. Returns how many were dropped.
@@ -137,7 +137,7 @@ class KnowledgeStore:
                     fh.write(json.dumps(fact.as_dict(), ensure_ascii=False) + "\n")
             tmp.replace(self.path)
         except OSError as exc:
-            logger.warning("[knowledge_store] compact failed: %s", exc)
+            logger.debug("[knowledge_store] compact failed: %s", exc)
         return len(self._facts)
 
     # -- writing -----------------------------------------------------------

@@ -14,6 +14,7 @@ namespace DofusFarm.Engine
         private Thread _thread;
         private volatile bool _ready;
         private volatile bool _closed;
+        private volatile bool _closedNotified;
         private int _evalSeq;
         private readonly ConcurrentDictionary<int, TaskCompletionSource<string>> _pendingEvals = new ConcurrentDictionary<int, TaskCompletionSource<string>>();
 
@@ -58,7 +59,7 @@ namespace DofusFarm.Engine
                 {
                     _closed = true;
                     _ready = false;
-                    try { OnClosed?.Invoke(_options.InstanceId); } catch { }
+                    NotifyClosed();
                     return false;
                 });
 
@@ -75,6 +76,12 @@ namespace DofusFarm.Engine
             catch (Exception ex)
             {
                 Log("Photino window error: " + ex.ToString());
+                // A window that never opened must not leave the backend reporting
+                // Running: the launcher then treats a phantom instance as live and
+                // refuses to restart it.
+                _closed = true;
+                _ready = false;
+                NotifyClosed();
             }
             finally
             {
@@ -83,6 +90,14 @@ namespace DofusFarm.Engine
                 foreach (var kv in _pendingEvals) kv.Value.TrySetResult(null);
                 _pendingEvals.Clear();
             }
+        }
+
+        /// <summary>Fire OnClosed at most once, from whichever path closed the window.</summary>
+        private void NotifyClosed()
+        {
+            if (_closedNotified) return;
+            _closedNotified = true;
+            try { OnClosed?.Invoke(_options.InstanceId); } catch { }
         }
 
         private string BuildEntryUrl()

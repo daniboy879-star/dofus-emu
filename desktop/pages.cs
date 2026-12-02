@@ -861,7 +861,10 @@ namespace DofusFarm.UI
             try
             {
                 if (Directory.Exists(path) || File.Exists(path))
-                    Process.Start("explorer.exe", "\"" + path + "\"");
+                {
+                    if (!PlatformPaths.OpenInFileManager(path) && _log != null)
+                        _log("[SETTINGS] no file manager launcher available; path is " + path);
+                }
                 else if (_log != null) _log("[SETTINGS] not found: " + path);
             }
             catch (Exception ex)
@@ -1013,7 +1016,7 @@ namespace DofusFarm.UI
                 try
                 {
                     string dir = Path.Combine(_baseDir, "dofus-network", "trajectories");
-                    if (Directory.Exists(dir)) Process.Start("explorer.exe", "\"" + dir + "\"");
+                    if (Directory.Exists(dir)) PlatformPaths.OpenInFileManager(dir);
                 }
                 catch (Exception ex) { Debug.WriteLine("[WARN] LogsPage.OpenFolder: " + ex.Message); }
             });

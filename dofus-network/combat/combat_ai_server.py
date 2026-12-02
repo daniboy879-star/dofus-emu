@@ -168,12 +168,12 @@ def _close_log_locked(flush: bool = True) -> None:
         if flush:
             handle.flush()
     except OSError as exc:
-        logger.warning("[combat_ai_server] log flush failed: %s", exc)
+        logger.debug("[combat_ai_server] log flush failed: %s", exc)
     finally:
         try:
             handle.close()
         except OSError as exc:
-            logger.warning("[combat_ai_server] log close failed: %s", exc)
+            logger.debug("[combat_ai_server] log close failed: %s", exc)
 
 
 def _open_log_locked() -> None:
@@ -204,7 +204,7 @@ def _rotate_log_locked() -> None:
                     f"{LOG_PATH.stem}.{stamp}-{suffix}{LOG_PATH.suffix}")
             LOG_PATH.rename(rotated)
     except OSError as exc:
-        logger.warning("[combat_ai_server] log rotation failed: %s", exc)
+        logger.debug("[combat_ai_server] log rotation failed: %s", exc)
     _LOG_BYTES = 0
     _open_log_locked()
 
@@ -240,13 +240,13 @@ def _log_decision(payload: Dict[str, Any], decision: Dict[str, Any]) -> Dict[str
                 _LOG_PENDING = 0
     except OSError as exc:
         # An unwritable log must never stop the fight API.
-        logger.warning("[combat_ai_server] log flush failed: %s", exc)
+        logger.debug("[combat_ai_server] log flush failed: %s", exc)
         with _LOG_LOCK:
             try:
                 _close_log_locked(flush=False)
             except Exception as exc:
                 # best effort close
-                logger.warning("[combat_ai_server] log close failed: %s", exc)
+                logger.debug("[combat_ai_server] log close failed: %s", exc)
     return record
 
 
@@ -261,7 +261,7 @@ def _flush_decision_log() -> None:
             _SHADOW_AUDITOR.flush()
     except Exception as exc:
         # shutdown must not raise
-        logger.warning("[combat_ai_server] shadow auditor flush failed: %s", exc)
+        logger.debug("[combat_ai_server] shadow auditor flush failed: %s", exc)
 
 
 _LEARNER = None
@@ -483,7 +483,7 @@ def decide(payload: Dict[str, Any]) -> Dict[str, Any]:
         credit = _learner().observe(payload)
     except Exception as exc:
         # a learner must never stop a fight
-        logger.warning("[combat_ai_server] learner observe failed: %s", exc)
+        logger.debug("[combat_ai_server] learner observe failed: %s", exc)
     # Same ordering, different question: the learner prices a whole enemy turn,
     # this prices one monster. Both have to run before the decision, because the
     # solver reads the per-monster table to decide where to stand this turn.
@@ -491,7 +491,7 @@ def decide(payload: Dict[str, Any]) -> Dict[str, Any]:
         _threat_observer().observe(payload)
     except Exception as exc:
         # a threat model must never stop a fight
-        logger.warning("[combat_ai_server] threat observer failed: %s", exc)
+        logger.debug("[combat_ai_server] threat observer failed: %s", exc)
     if POLICY is None:
         return {"ok": False, "action": None, "reason": "policy_not_loaded",
                 "latency_ms": 0.0}
@@ -515,7 +515,7 @@ def decide(payload: Dict[str, Any]) -> Dict[str, Any]:
         _shadow_auditor().observe(record)
     except Exception as exc:
         # an auditor must never stop a fight
-        logger.warning("[combat_ai_server] shadow auditor failed: %s", exc)
+        logger.debug("[combat_ai_server] shadow auditor failed: %s", exc)
     return decision
 
 

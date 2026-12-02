@@ -434,7 +434,7 @@ class HumanLabels:
                         reasons=("human:" + str(row.get("note", "")),) if row.get("note") else ("human",),
                     )
         except OSError as exc:
-            logger.warning("[verifier] human labels read failed: %s", exc)
+            logger.debug("[verifier] human labels read failed: %s", exc)
 
     def get(self, session: str, index: int) -> Optional[Verdict]:
         self._reload_if_changed()
@@ -736,7 +736,7 @@ def _main(argv: list[str]) -> int:
             try:
                 limit = int(args[i + 2])
             except ValueError as exc:
-                logger.warning("[verifier] limit parse failed: %s", exc)
+                logger.debug("[verifier] limit parse failed: %s", exc)
         rows = [r for r in read_steps(log) if str(r.get("session")) == sid]
         if not rows:
             logger.debug("no steps for session %s in %s" % (sid, log))

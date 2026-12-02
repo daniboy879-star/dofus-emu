@@ -88,7 +88,7 @@ def run_token(path: Path = TOKEN_FILE, now: Optional[float] = None,
                 path.write_text(json.dumps({"token": token, "created": stamp,
                                             "pid": os.getpid()}), encoding="utf-8")
             except OSError as exc:
-                logger.warning("[orchestrator] token write failed: %s", exc)
+                logger.warning("[orchestrator] Token write failed, using in-memory token: %s", exc)
     os.environ[SESSION_TOKEN_ENV] = token
     return token
 

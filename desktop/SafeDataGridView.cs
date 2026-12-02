@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 
 namespace DofusFarm.UI
@@ -25,11 +26,12 @@ namespace DofusFarm.UI
             {
                 base.OnMouseMove(e);
             }
-            catch (ArgumentOutOfRangeException)
+            catch (ArgumentOutOfRangeException ex)
             {
                 // Majorsilence.Forms 26.11.20: GetToolTipText(Point) can index
                 // an internal list out of range during mouse move. Swallow to keep
                 // the grid alive; hover state may be stale for this one event.
+                Debug.WriteLine("[WARN] SafeDataGridView OnMouseMove: " + ex.Message);
             }
         }
 #endif

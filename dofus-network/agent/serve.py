@@ -523,7 +523,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                         "(experience store: %d params, %d events seen)",
                         len(store), store.events_seen)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("schedule wiring failed: %s; running without objective context", exc)
+            logger.debug("schedule wiring failed: %s; running without objective context", exc)
 
     server = AgentHTTPServer((args.host, args.port), runtime, recorder,
                              brain=BrainDaemon(
@@ -544,7 +544,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             start_watchdog(interval_s=float(os.environ.get("DOFUS_NET_INTERVAL", "120")),
                            log=logger.info)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("net watchdog not started: %s: %s", type(exc).__name__, exc)
+            logger.debug("net watchdog not started: %s: %s", type(exc).__name__, exc)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

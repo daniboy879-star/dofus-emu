@@ -291,6 +291,8 @@ class NNPlanner(QuestPlanner):
                     except (OSError, ValueError):
                         probe = None
             use_hidden = bool(steering or probe)
+            # Prefer the hidden model when steering/probe is available;
+            # it exposes the pre-logit tensor needed for activation steering.
             self.session = onnx_session(str(hidden_path if use_hidden else path))
             self.hidden_output = ""
             self.hidden_index = -1
@@ -302,6 +304,8 @@ class NNPlanner(QuestPlanner):
                     self.hidden_output = wanted
                     self.hidden_index = names.index(wanted)
                 else:
+                    # Hidden output not found in this session try the base model
+ # as a fallback so the planner still runs rather than silently failing.
                     use_hidden = False
                     steering = None
                     probe = None
@@ -701,7 +705,7 @@ class NNPlanner(QuestPlanner):
                 logits = legality_mask(logits, self.tools, obs)
             except Exception as exc:
                 # legality must never break planning
-                logger.warning("[planner_nn] legality mask failed: %s", exc)
+                logger.debug("[planner_nn] legality mask failed: %s", exc)
             # The dedicated model also predicts whether this step advances the
             # objective. Recorded for calibration and checked below as a progress-gate
             # veto: when self.last_value < 0.25 (or streak >= 2), the agent defers.
@@ -733,7 +737,7 @@ class NNPlanner(QuestPlanner):
                                     scores[self.tools.index(hyp.tool)] = float("-inf")
                     except Exception as exc:
                         # ledger must never break planning
-                        logger.warning("[planner_nn] ledger sync failed: %s", exc)
+                        logger.debug("[planner_nn] ledger sync failed: %s", exc)
             policy_tool = self.tools[int(max(range(len(scores)),
                                              key=lambda i: scores[i]))]
             stacked = self._stack_choice(x[0], logits)
@@ -809,7 +813,7 @@ class NNPlanner(QuestPlanner):
                 try:
                     super().note_result(tool, ok, note, obs, kwargs.get("detail"))
                 except Exception as exc:
-                    logger.warning("[planner_nn] note_result failed: %s", exc)
+                    logger.debug("[planner_nn] note_result failed: %s", exc)
         elif "failed" in kwargs or "latency_s" in kwargs:
             latency_s = float(kwargs.get("latency_s", 0.0))
             failed = bool(kwargs.get("failed", False))
@@ -880,7 +884,7 @@ class NNPlanner(QuestPlanner):
                     try:
                         need = self.store.get("npc_map", "npc:%d" % int(npc))
                     except Exception as exc:
-                        logger.warning("[planner_nn] store get failed: %s", exc)
+                        logger.debug("[planner_nn] store get failed: %s", exc)
                         need = None
             if need is not None:
                 try:

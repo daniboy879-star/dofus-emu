@@ -87,7 +87,7 @@ def _audit(event: str, args) -> None:
                 cur["spawn"].add(str(argv))
     except Exception as exc:
         # an audit hook that raises kills the process
-        logger.warning("[witness] audit hook failed: %s", exc)
+        logger.debug("[witness] audit hook failed: %s", exc)
 
 
 def install() -> bool:

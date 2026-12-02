@@ -797,7 +797,7 @@ class Autopilot:
                 self._measured_build_hash = build_hash
                 self._measured_logger = MeasuredTrajectoryLogger(self._measured_out, build_hash=build_hash)
             except Exception as exc:  # noqa: BLE001 - measured capture must not break default run
-                logger.warning("[autopilot] measured logger unavailable: %s: %s", type(exc).__name__, exc)
+                logger.debug("[autopilot] measured logger unavailable: %s: %s", type(exc).__name__, exc)
         if self._gate3_measured:
             try:
                 from agent.target_enricher import TargetEnricher
@@ -807,7 +807,7 @@ class Autopilot:
                 tdb = text_db or _default_measured_db("text.db")
                 self._target_enricher = TargetEnricher(qdb, wdb, tdb)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("[autopilot] target enricher unavailable: %s: %s", type(exc).__name__, exc)
+                logger.debug("[autopilot] target enricher unavailable: %s: %s", type(exc).__name__, exc)
             # Inbound Primus hook: wrap observation ingestion so open probes see messages before routing.
             try:
                 _orig_note = self.runtime.note_observation
@@ -1102,7 +1102,7 @@ class Autopilot:
                 self.log_path.rename(rotated)
                 self._log_size = 0
         except OSError as exc:
-            logger.warning("[autopilot] log rotation failed: %s", exc)
+            logger.debug("[autopilot] log rotation failed: %s", exc)
 
     def _append_log_line(self, blob: bytes) -> None:
         self._rotate_log()
@@ -1535,7 +1535,7 @@ class Autopilot:
                 writer(observation, source="live")
             except Exception as exc:
                 # a log failure must not fail a step
-                logger.warning("[autopilot] observation writer failed: %s", exc)
+                logger.debug("[autopilot] observation writer failed: %s", exc)
 
     def _sync_evidence_credit(self) -> None:
         drain = getattr(self.runtime, "drain_evidence_revisions", None)
@@ -1667,7 +1667,7 @@ class Autopilot:
                 writer(best, source="live")
             except Exception as exc:
                 # a log failure must not fail a step
-                logger.warning("[autopilot] settled writer failed: %s", exc)
+                logger.debug("[autopilot] settled writer failed: %s", exc)
 
     def observe(self, max_age_ms: float = OBS_FRESH_MS,
                 record: bool = True) -> Optional[Dict[str, Any]]:
@@ -1749,7 +1749,7 @@ class Autopilot:
             prepared = _apply_qws(prepared)
         except Exception as exc:
             # the working set must never break a step
-            logger.warning("[autopilot] quest_workspace apply failed: %s", exc)
+            logger.debug("[autopilot] quest_workspace apply failed: %s", exc)
         self._prepared_obs = prepared
         return prepared
 
@@ -2384,7 +2384,7 @@ class Autopilot:
                         self.runtime.policy.last_stack = None
                     except Exception as exc:
                         # only the learned planner has one
-                        logger.warning("[autopilot] last_stack clear failed: %s", exc)
+                        logger.debug("[autopilot] last_stack clear failed: %s", exc)
                     # A stall already in progress is the only time the luminance
                     # guard is allowed to look at pixels; the guard itself decides
                     # whether the frame is a fault.
@@ -2403,8 +2403,8 @@ class Autopilot:
                             tap.arm_goal(goal, before)
                             objective = tap.blueprint()
                         except Exception as exc:  # noqa: BLE001 - context must not stop a run
-                            logger.warning("[autopilot] schedule context skipped: %s: %s",
-                                           type(exc).__name__, exc)
+                            logger.debug("[autopilot] schedule context skipped: %s: %s",
+                                         type(exc).__name__, exc)
                     call = self._policy_choose(goal, before or {}, tools, objective)
                     if getattr(self, "_gate3_measured", False):
                         call, measured_decision_result, measured_decision_id = self._measured_decision(before or {}, goal, call)
@@ -2629,7 +2629,7 @@ class Autopilot:
                             reporter(call.tool, False, refusal, before or {})
                         except Exception as exc:
                             # history must not kill a run
-                            logger.warning("[autopilot] reporter failed: %s", exc)
+                            logger.debug("[autopilot] reporter failed: %s", exc)
                     decision = self.controller.on_step(
                         Verdict("blocked", 0.9, None, False, "guard"),
                         call.tool, False, refusal, before, None)
@@ -2885,7 +2885,7 @@ class Autopilot:
                             reporter(*reported)
                     except Exception as exc:
                         # policy history must not kill a run
-                        logger.warning("[autopilot] reporter failed: %s", exc)
+                        logger.debug("[autopilot] reporter failed: %s", exc)
 
                 note = ""
                 dialog_decision = getattr(self.runtime.policy, "last_dialog_decision", None)
@@ -2979,7 +2979,7 @@ class Autopilot:
                         self.on_step(step)
                     except Exception as exc:
                         # a UI callback must not kill the run
-                        logger.warning("[autopilot] on_step callback failed: %s", exc)
+                        logger.debug("[autopilot] on_step callback failed: %s", exc)
 
                 # ---- agent 2 decides what happens next ----------------------
                 # First credit the previous decision with this outcome, then ask
@@ -3273,7 +3273,7 @@ class Autopilot:
                                           source="live")
         except Exception as exc:
             # never raises
-            logger.warning("[autopilot] stop_client failed: %s", exc)
+            logger.debug("[autopilot] stop_client failed: %s", exc)
 
     def _acquire_run_lock(self) -> bool:
         """Become the only loop driving this instance, or stand down.
@@ -3312,7 +3312,7 @@ class Autopilot:
                 try:
                     handle.close()
                 except OSError as exc:
-                    logger.warning("[autopilot] handle close failed: %s", exc)
+                    logger.debug("[autopilot] Handle close failed, continuing: %s", exc)
             return False
         self._lock_handle = handle
         self._lock_path = path
@@ -3345,22 +3345,22 @@ class Autopilot:
                     handle.seek(0)
                     msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
             except OSError as exc:
-                logger.warning("[autopilot] lock unlock failed: %s", exc)
+                logger.debug("[autopilot] lock unlock failed: %s", exc)
             try:
                 handle.close()
             except OSError as exc:
-                logger.warning("[autopilot] handle close failed: %s", exc)
+                logger.debug("[autopilot] handle close failed: %s", exc)
             self._lock_handle = None
         try:
             if getattr(self, "_lock_path", None) is not None:
                 self._lock_path.unlink(missing_ok=True)
         except OSError as exc:
-            logger.warning("[autopilot] lock path unlink failed: %s", exc)
+            logger.debug("[autopilot] lock path unlink failed: %s", exc)
         try:
             if getattr(self, "_lock_path_global", None) is not None:
                 self._lock_path_global.unlink(missing_ok=True)
         except OSError as exc:
-            logger.warning("[autopilot] global lock path unlink failed: %s", exc)
+            logger.debug("[autopilot] global lock path unlink failed: %s", exc)
 
     def _warn_if_no_bridge(self) -> None:
         """Wait for the capture browser when requested, then fail closed."""
@@ -4678,7 +4678,7 @@ class Autopilot:
             from agent.policy_loop import select_action
             from agent.state_seeker import state_seeking_fallback
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[autopilot] measured policy modules unavailable: %s", exc)
+            logger.debug("[autopilot] measured policy modules unavailable: %s", exc)
             return call, None, decision_id
 
         candidates: List[Dict[str, Any]] = []
@@ -4705,7 +4705,7 @@ class Autopilot:
                 ranker_disabled=True,
             )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[autopilot] measured select_action failed: %s", exc)
+            logger.debug("[autopilot] measured select_action failed: %s", exc)
             return call, None, decision_id
 
         chosen = decision_result.chosen if isinstance(getattr(decision_result, "chosen", None), dict) else {}
@@ -4776,7 +4776,7 @@ class Autopilot:
                 activity=activity,
             )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[autopilot] measured log_step failed: %s", exc)
+            logger.debug("[autopilot] measured log_step failed: %s", exc)
 
     def _measured_flush_completed(self, fallback_verdict: str = "noop", fallback_delta: Optional[Dict[str, Any]] = None) -> None:
         if not self._measured_enabled():
@@ -4932,7 +4932,7 @@ class Autopilot:
                                  float(label == "advanced") if label is not None else None,
                                  revision["revision"])
         except (OSError, ValueError) as exc:
-            logger.warning("repair evidence revision was not saved: %s", exc)
+            logger.debug("repair evidence revision was not saved: %s", exc)
 
     def _apply_decision(self, decision: Decision, goal: str, call: ToolCall) -> str:
         """Turn agent 2's decision into what the actor does on the next step.
@@ -4973,7 +4973,7 @@ class Autopilot:
                     self.on_replan(decision.reason, decision)
                 except Exception as exc:
                     # a host callback must not kill the run
-                    logger.warning("[autopilot] on_replan callback failed: %s", exc)
+                    logger.debug("[autopilot] on_replan callback failed: %s", exc)
             return "replan"
         if decision.action == "abort":
             logger.debug(f"[autopilot] agent2 aborts {goal!r}: {decision.reason}")
@@ -5310,7 +5310,7 @@ class Autopilot:
             try:
                 self.experience.save()
             except OSError as exc:
-                logger.warning("experience checkpoint save failed: %s", exc)
+                logger.debug("experience checkpoint save failed: %s", exc)
         save = getattr(self._memory, "save", None)
         if save is None:
             return None

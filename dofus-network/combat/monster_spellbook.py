@@ -413,7 +413,7 @@ def compile_spellbook(
                                 observed_from="append_store",
                             )
         except (OSError, ValueError, ImportError) as exc:
-            logger.warning("spellbook: skipping store %s: %s", p, exc)
+            logger.debug("spellbook: skipping store %s: %s", p, exc)
             continue
 
     # 3) Build the in-memory structures and persist them as pickled dicts
@@ -623,7 +623,7 @@ def enrich_after_fight(
                         )
                         added += 1
     except (OSError, ValueError, ImportError) as exc:
-        logger.warning("spellbook: enrich skipped store %s: %s", store_path, exc)
+        logger.debug("spellbook: enrich skipped store %s: %s", store_path, exc)
 
     # Build in-memory structures and persist as pickled dicts.
     monsters: Dict[str, Any] = {}

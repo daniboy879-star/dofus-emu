@@ -124,24 +124,30 @@ namespace DofusFarm
 
         private static void StartWebServer(string repoRoot)
         {
-            int webPort = GetIntEnv("DOFUS_WEB_PORT", 8765);
+            int desiredPort = GetIntEnv("DOFUS_WEB_PORT", 8765);
             string serverJs = Path.Combine(repoRoot, "tools", "linux-web-server.js");
             if (!File.Exists(serverJs))
             {
                 Console.WriteLine("[WARN] linux-web-server.js not found at " + serverJs);
                 return;
             }
-            // Check if already running
-            try
+
+            // A listener on the port is not proof it is *our* server. A stale run
+            // rooted at another checkout, or an unrelated app, would answer the
+            // TCP check and then serve the wrong page -- the client came up blank
+            // with no error. Probe the actual entry page instead.
+            int port = desiredPort;
+            for (int attempt = 0; attempt < 20; attempt++, port++)
             {
-                using (var c = new System.Net.Sockets.TcpClient())
+                if (!PortInUse(port)) break; // free: start our own server here
+                if (ProbeEntryPage(port))
                 {
-                    c.Connect("127.0.0.1", webPort);
-                    Console.WriteLine("[DofusFarm.Linux] web server already on :" + webPort);
+                    Console.WriteLine("[DofusFarm.Linux] web server already serving our client on :" + port);
+                    PublishWebPort(port);
                     return;
                 }
+                Console.WriteLine("[DofusFarm.Linux] port " + port + " is held by another service; trying " + (port + 1));
             }
-            catch { }
 
             var psi = new ProcessStartInfo();
             psi.FileName = "node";
@@ -151,18 +157,71 @@ namespace DofusFarm
             psi.RedirectStandardOutput = true;
             psi.RedirectStandardError = true;
             psi.CreateNoWindow = true;
-            psi.Environment["DOFUS_WEB_PORT"] = webPort.ToString();
+            psi.Environment["DOFUS_WEB_PORT"] = port.ToString();
             _webServer = Process.Start(psi);
-            if (_webServer != null)
+            if (_webServer == null)
             {
-                _webServer.OutputDataReceived += (_, e) => { if (e.Data != null) Console.WriteLine("[web] " + e.Data); };
-                _webServer.ErrorDataReceived += (_, e) => { if (e.Data != null) Console.WriteLine("[web:err] " + e.Data); };
-                try { _webServer.BeginOutputReadLine(); } catch { }
-                try { _webServer.BeginErrorReadLine(); } catch { }
-                Console.WriteLine("[DofusFarm.Linux] web server starting on :" + webPort);
-                // Give it a moment
-                Thread.Sleep(1000);
+                Console.WriteLine("[ERROR] could not start node; the client has no bundle to load.");
+                return;
             }
+
+            _webServer.OutputDataReceived += (_, e) => { if (e.Data != null) Console.WriteLine("[web] " + e.Data); };
+            _webServer.ErrorDataReceived += (_, e) => { if (e.Data != null) Console.WriteLine("[web:err] " + e.Data); };
+            try { _webServer.BeginOutputReadLine(); } catch { }
+            try { _webServer.BeginErrorReadLine(); } catch { }
+            Console.WriteLine("[DofusFarm.Linux] web server starting on :" + port);
+            PublishWebPort(port);
+
+            // Wait for the page rather than sleeping a fixed second: a cold node
+            // start on a slow disk routinely needs longer, and a fixed sleep let
+            // the first window open against a port that was not listening yet.
+            for (int i = 0; i < 100; i++)
+            {
+                if (_webServer.HasExited)
+                {
+                    Console.WriteLine("[ERROR] web server exited with code " + _webServer.ExitCode);
+                    return;
+                }
+                if (ProbeEntryPage(port)) { Console.WriteLine("[DofusFarm.Linux] web server ready on :" + port); return; }
+                Thread.Sleep(100);
+            }
+            Console.WriteLine("[WARN] web server did not answer on :" + port + " within 10 s");
+        }
+
+        /// <summary>Share the resolved port so every consumer opens the same URL.</summary>
+        private static void PublishWebPort(int port)
+        {
+            Environment.SetEnvironmentVariable("DOFUS_WEB_PORT", port.ToString());
+        }
+
+        private static bool PortInUse(int port)
+        {
+            try
+            {
+                using (var c = new System.Net.Sockets.TcpClient())
+                {
+                    c.Connect("127.0.0.1", port);
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        /// <summary>True when this port serves the client page this repo ships.</summary>
+        private static bool ProbeEntryPage(int port)
+        {
+            try
+            {
+                using (var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(3) })
+                {
+                    string body = http.GetStringAsync("http://127.0.0.1:" + port + "/standalone.html")
+                        .GetAwaiter().GetResult();
+                    return body != null
+                        && (body.IndexOf("cordova", StringComparison.OrdinalIgnoreCase) >= 0
+                            || body.IndexOf("Dofus Touch", StringComparison.OrdinalIgnoreCase) >= 0);
+                }
+            }
+            catch { return false; }
         }
 
         private static void RunSyncClientBuild(string repoRoot)
@@ -217,29 +276,8 @@ namespace DofusFarm
 
         private static string ResolvePython(string repoRoot)
         {
-            bool isWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
-            string[] candidates = isWindows
-                ? new[]
-                {
-                    Path.Combine(repoRoot, "runtimes", "python", "python.exe"),
-                    "python3",
-                    "python",
-                }
-                : new[]
-                {
-                    Path.Combine(repoRoot, "runtimes", "python", "bin", "python3"),
-                    Path.Combine(repoRoot, "runtimes", "python", "bin", "python"),
-                    "/usr/bin/python3",
-                    "/usr/bin/python",
-                    "python3",
-                    "python",
-                };
-            foreach (var c in candidates)
-            {
-                if (Path.IsPathRooted(c) && File.Exists(c)) return c;
-                if (!Path.IsPathRooted(c)) return c;
-            }
-            return isWindows ? "python" : "python3";
+            // One resolver for both platforms: the bundled runtime first, then PATH.
+            return PythonLocator.Find(repoRoot) ?? PlatformPaths.PythonCommandName;
         }
 
         private static void EnsureLinuxDependencies()

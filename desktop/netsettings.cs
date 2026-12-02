@@ -156,19 +156,24 @@ namespace DofusFarm.Engine
         {
             get
             {
-                try { return AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'); }
+                try
+                {
+                    // On Windows the install folder *is* the tree that holds
+                    // network.ini, proxies.txt and asset_cache. The Linux install
+                    // puts the binary in ~/.local/share/dofus-rig while those
+                    // files stay in the repo, so resolving to the repo root is
+                    // what keeps both layouts pointing at the same settings.
+                    // FindRoot falls back to BaseDirectory when nothing matches,
+                    // which is exactly the old behaviour.
+                    return PlatformPaths.FindRoot(AppDomain.CurrentDomain.BaseDirectory);
+                }
                 catch { return Environment.CurrentDirectory; }
             }
         }
 
         public static string AppDataRoot
         {
-            get
-            {
-                string env = Environment.GetEnvironmentVariable("DOFUS_APP_DATA_ROOT");
-                if (!string.IsNullOrEmpty(env)) return env;
-                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DofusFarm");
-            }
+            get { return PlatformPaths.AppDataRoot; }
         }
 
         public string ResolvedWireproxyConf(string baseDir)

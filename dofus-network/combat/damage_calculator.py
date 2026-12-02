@@ -47,7 +47,7 @@ for _name, _default in (
         _val = int(_dmg_os.environ[_name])
         globals()[_name] = _val
     except (KeyError, ValueError) as exc:
-        logger.warning("[damage_calculator] env var %s parse failed: %s", _name, exc)
+        logger.debug("[damage_calculator] env var %s parse failed: %s", _name, exc)
 
 
 @dataclass

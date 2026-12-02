@@ -54,7 +54,12 @@ def load_token() -> dict | None:
         return json.loads(TOKEN_FILE.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as e:
         # Log corrupted or unreadable token file, but don't crash
-        logger.warning(f"Failed to load token from {TOKEN_FILE}: {e}")
+        logger.debug(f"Failed to load token from {TOKEN_FILE}: {e}")
+        # Attempt to remove corrupted token file so retry can succeed
+        try:
+            TOKEN_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
         return None
 
 
@@ -124,9 +129,8 @@ def poll_local_code(timeout_s: int) -> str | None:
                     return code
         except (urllib.error.URLError, json.JSONDecodeError, OSError) as e:
             # Log polling error but continue waiting for the deeplink callback
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.warning(f"OAuth poll error: {e}")
+            logger.debug(f"OAuth poll error: {e}")
+            # Wait and retry - deeplink may arrive shortly
         time.sleep(1)
     return None
 

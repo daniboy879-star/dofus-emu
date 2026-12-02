@@ -386,7 +386,7 @@ class ThreatMemory:
             target.write_text(json.dumps(self.as_dict(), indent=1, sort_keys=True),
                               encoding="utf-8")
         except OSError as exc:
-            logger.warning("[threat] memory save failed: %s", exc)
+            logger.debug("[threat] memory save failed: %s", exc)
 
 
 # ---------------------------------------------------------------------------

@@ -95,19 +95,39 @@ namespace DofusFarm.Engine
         public static string BundleDir()
         {
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            string p = Path.Combine(baseDir, @"desktop\client\www");
-            if (Directory.Exists(p)) return p;
-            p = Path.Combine(baseDir, @"client\www");
-            return Directory.Exists(p) ? p : null;
+            // Installed Windows layout keeps the tree beside the binary; a repo
+            // checkout keeps it under the repo root, which can be several levels
+            // above desktop/bin/<config>/<tfm>. Both are tried on both platforms.
+            string root = PlatformPaths.FindRoot(baseDir);
+            var candidates = new List<string>
+            {
+                PlatformPaths.Combine(baseDir, "desktop", "client", "www"),
+                PlatformPaths.Combine(baseDir, "client", "www"),
+            };
+            if (!string.IsNullOrEmpty(root))
+            {
+                candidates.Add(PlatformPaths.Combine(root, "client", "www"));
+                candidates.Add(PlatformPaths.Combine(root, "desktop", "client", "www"));
+            }
+            foreach (string p in candidates)
+                if (Directory.Exists(p)) return p;
+            return null;
         }
 
         private static string RulesFile()
         {
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            string p = Path.Combine(baseDir, @"tools\patch-rules.txt");
-            if (File.Exists(p)) return p;
-            p = Path.Combine(baseDir, @"..\tools\patch-rules.txt");
-            return File.Exists(p) ? p : null;
+            string root = PlatformPaths.FindRoot(baseDir);
+            var candidates = new List<string>
+            {
+                PlatformPaths.Combine(baseDir, "tools", "patch-rules.txt"),
+                PlatformPaths.Combine(baseDir, "..", "tools", "patch-rules.txt"),
+            };
+            if (!string.IsNullOrEmpty(root))
+                candidates.Add(PlatformPaths.Combine(root, "tools", "patch-rules.txt"));
+            foreach (string p in candidates)
+                if (File.Exists(p)) return p;
+            return null;
         }
 
         public static List<Rule> LoadRules(out string error)
@@ -241,7 +261,7 @@ namespace DofusFarm.Engine
                 return false;
             }
 
-            string script = Path.Combine(dir, @"build\script.js");
+            string script = Path.Combine(dir, "build", "script.js");
             if (!IsUsableScript(script, out why)) return false;
             if (!ValidateAssets(dir, out why)) return false;
 
@@ -262,7 +282,7 @@ namespace DofusFarm.Engine
         private static bool ValidateAssets(string dir, out string why)
         {
             why = null;
-            string css = Path.Combine(dir, @"build\styles-native.css");
+            string css = Path.Combine(dir, "build", "styles-native.css");
             if (File.Exists(css) && new FileInfo(css).Length < 200)
             {
                 why = "styles-native.css is empty";
@@ -362,7 +382,7 @@ namespace DofusFarm.Engine
         private static bool RestoreScriptBackup(string dir, Action<string> log, out string failure)
         {
             failure = null;
-            string script = Path.Combine(dir, @"build\script.js");
+            string script = Path.Combine(dir, "build", "script.js");
             string bak = script + ".bak";
             if (!File.Exists(bak))
             {
@@ -552,7 +572,7 @@ namespace DofusFarm.Engine
             try
             {
                 string html = Path.Combine(dir, "standalone.html");
-                string script = Path.Combine(dir, @"build\script.js");
+                string script = Path.Combine(dir, "build", "script.js");
                 if (!File.Exists(html) || !File.Exists(script)) return;
 
                 string text = File.ReadAllText(html);
@@ -759,7 +779,7 @@ namespace DofusFarm.Engine
                 string dir = BundleDir();
                 bool reverted = false;
                 string restoreFailure = "no vendor copy on disk";
-                if (dir != null && File.Exists(Path.Combine(dir, @"build\script.js.bak")))
+                if (dir != null && File.Exists(Path.Combine(dir, "build", "script.js.bak")))
                 {
                     // Use the same validated, atomic restore path as SelfHeal. A
                     // failed boot must not be able to leave a half-written vendor
@@ -951,7 +971,7 @@ namespace DofusFarm.Engine
                         // Patch the staged script BEFORE it can become live. This is
                         // the whole point: an unpatched script.js is what used to
                         // break the game after every update.
-                        string stagedScript = Path.Combine(staging, @"build\script.js");
+                        string stagedScript = Path.Combine(staging, "build", "script.js");
                         int coreTotal = 0, coreHit = 0, skippedTotal = -1;
                         string skippedNames = "";
                         bool patching = false;
@@ -961,7 +981,7 @@ namespace DofusFarm.Engine
                             // becomes the live backup after the staged tree validates.
                             // Writing it into build/ first meant a rejected download
                             // had already overwritten the last good backup.
-                            string stagedBackup = Path.Combine(staging, @"build\script.js.bak");
+                            string stagedBackup = Path.Combine(staging, "build", "script.js.bak");
                             try { File.Copy(stagedScript, stagedBackup, true); } catch (Exception ex) { Debug.WriteLine("[WARN] ClientBundle: " + ex.Message); }
 
                             string js = File.ReadAllText(stagedScript, Encoding.UTF8);
@@ -1034,11 +1054,11 @@ namespace DofusFarm.Engine
                         // validated. A rejected update must leave the previous backup
                         // untouched, and the promotion itself must not leave a partial
                         // backup if the process stops between the copy and the swap.
-                        string stagedBackupPath = Path.Combine(staging, @"build\script.js.bak");
+                        string stagedBackupPath = Path.Combine(staging, "build", "script.js.bak");
                         if (File.Exists(stagedBackupPath))
                         {
                             string backupFailure;
-                            string liveBackupPath = Path.Combine(dir, @"build\script.js.bak");
+                            string liveBackupPath = Path.Combine(dir, "build", "script.js.bak");
                             if (!InstallScriptBackup(stagedBackupPath, liveBackupPath, out backupFailure))
                                 log?.Invoke("[UPDATER] could not keep the pristine backup: " + backupFailure);
                         }

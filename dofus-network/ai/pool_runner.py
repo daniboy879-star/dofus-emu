@@ -208,7 +208,7 @@ def deep_check(entry: str, timeout: float) -> tuple[bool, str]:
             try:
                 sock.close()
             except OSError as exc:
-                logger.warning("[pool_runner] socket close failed: %s", exc)
+                logger.debug("[pool_runner] Socket close failed, already closed: %s", exc)
     return True, "ok"
 
 

@@ -99,7 +99,7 @@ def sync_monsters(max_monsters: int = 500) -> List[Dict[str, Any]]:
             logger.info(f"  Fetched {len(collected)} monsters...")
             time.sleep(0.1)  # Polite API throttling
         except Exception as e:
-            logger.warning(f"Error fetching monsters at skip={skip}: {e}")
+            logger.warning("[sync_full_database] Error fetching monsters at skip=%s: %s", skip, e)
             break
 
     MONSTERS_CACHE_FILE.write_text(json.dumps(collected, ensure_ascii=False, indent=2), encoding="utf-8")

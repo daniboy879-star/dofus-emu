@@ -326,7 +326,7 @@ def _decode_slots(text: str, offsets: List[Tuple[int, int]], tags: List[int],
                     try:
                         slots[slot] = int(digits)
                     except ValueError as exc:
-                        logger.warning("[train_command_encoder] slot int parse failed: %s", exc)
+                        logger.debug("[train_command_encoder] Slot int parse failed, using default: %s", exc)
             elif slot == "channel":
                 slots[slot] = CHANNEL_ALIASES.get(raw.lower(), raw.lower())
             elif raw:

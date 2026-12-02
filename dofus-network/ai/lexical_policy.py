@@ -382,7 +382,7 @@ def _resolvers() -> Dict[str, Any]:
             out["kb"] = KnowledgeBase(DEFAULT_KB, DEFAULT_NAMES)
     except Exception as exc:
         # same
-        logger.warning("[lexical_policy] resolvers load failed: %s", exc)
+        logger.debug("[lexical_policy] Resolvers load failed, using defaults: %s", exc)
     _RZ = out
     return out
 

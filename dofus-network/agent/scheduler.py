@@ -135,7 +135,7 @@ class DeadlineScheduler:
                 entry[2]()
             except Exception as exc:  # noqa: BLE001 - a warmer must not end a run
                 self.failed += 1
-                logger.warning("[scheduler] task %s failed: %s", key, exc)
+                logger.debug("[scheduler] task %s failed: %s", key, exc)
             else:
                 self.ran += 1
                 ran += 1

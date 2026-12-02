@@ -121,7 +121,7 @@ def _digest(value: Any) -> str:
             encoded = _orjson.dumps(value, option=_orjson.OPT_SORT_KEYS)
             return hashlib.sha1(encoded).hexdigest()
         except (TypeError, ValueError) as exc:
-            logger.warning("[awareness] orjson digest failed: %s", exc)
+            logger.debug("[awareness] orjson digest failed: %s", exc)
     encoded = json.dumps(value, sort_keys=True, ensure_ascii=False,
                          default=str).encode("utf-8")
     return hashlib.sha1(encoded).hexdigest()

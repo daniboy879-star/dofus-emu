@@ -28,7 +28,7 @@ def dumps_bytes(value: Any) -> bytes:
         except TypeError as exc:
             # Types or keys the installed orjson cannot represent still have a
             # stdlib path; the fallback keeps a logging call from killing a run.
-            logger.warning("[jsonio] orjson dump failed: %s", exc)
+            logger.debug("[jsonio] orjson dump failed: %s", exc)
     return json.dumps(value, ensure_ascii=False).encode("utf-8")
 
 

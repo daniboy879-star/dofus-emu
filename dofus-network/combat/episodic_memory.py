@@ -44,7 +44,7 @@ for _name, _default in (
         _val = int(os.environ[_name])
         globals()[_name] = _val
     except (KeyError, ValueError) as exc:
-        logger.warning("[episodic_memory] env var %s parse failed: %s", _name, exc)
+        logger.debug("[episodic_memory] Env var %s parse failed: %s", _name, exc)
 
 
 def encode_tactical_vector(
@@ -558,10 +558,10 @@ class EpisodicSkillMemory:
                     try:
                         os.unlink(tmp_name)
                     except OSError as exc:
-                        logger.warning("[episodic_memory] temp cleanup failed: %s", exc)
+                        logger.debug("[episodic_memory] temp cleanup failed: %s", exc)
                     raise
             except Exception as e:
-                logger.warning(f"Failed to persist episodic memory: {e}")
+                logger.debug(f"Failed to persist episodic memory: {e}")
 
     def _load_from_disk(self) -> None:
         if not self.cache_file.exists():
@@ -595,7 +595,7 @@ class EpisodicSkillMemory:
                     self._save_to_disk()
             logger.info(f"Loaded {len(self.skills)} episodic tactical skills from cache.")
         except Exception as e:
-            logger.warning(f"Error reading episodic memory: {e}")
+            logger.debug(f"Error reading episodic memory: {e}")
             self._seed_default_skills()
 
     def _seed_default_skills(self) -> None:

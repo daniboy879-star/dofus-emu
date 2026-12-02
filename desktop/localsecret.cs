@@ -27,12 +27,7 @@ namespace DofusFarm.Engine
 
         public static string DirectoryPath
         {
-            get
-            {
-                return Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "DofusFarm");
-            }
+            get { return PlatformPaths.AppDataRoot; }
         }
 
         public static string FilePath

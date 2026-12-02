@@ -363,7 +363,7 @@ class Supervisor:
                 try:
                     self.advisor.learn(situation, remedy)
                 except Exception as exc:
-                    logger.warning("[forever] advisor learn failed: %s", exc)
+                    logger.warning("[forever] Advisor learn failed, continuing: %s", exc)
                 self._pending[component.name] = {"remedy": remedy,
                                                  "situation": situation}
             try:

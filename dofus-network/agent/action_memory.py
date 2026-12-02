@@ -76,7 +76,7 @@ def label_call(tool: str, args: Optional[Dict[str, Any]], count: int = 1,
         if int(count) > 1:
             label += " x%d" % int(count)
     except (TypeError, ValueError) as exc:
-        logger.warning("[action_memory] count label failed: %s", exc)
+        logger.debug("[action_memory] count label failed: %s", exc)
     return label
 
 

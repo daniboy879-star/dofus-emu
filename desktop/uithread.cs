@@ -12,6 +12,7 @@ namespace DofusFarm.UI
     public static class UiThread
     {
         private static SynchronizationContext _context;
+        private static int _uiThreadId;
 #if WINDOWS
         private static Form _main;
 #endif
@@ -20,6 +21,7 @@ namespace DofusFarm.UI
         /// <summary>Call once, on the UI thread, immediately before Application.Run.</summary>
         public static void Capture()
         {
+            _uiThreadId = Thread.CurrentThread.ManagedThreadId;
             _context = SynchronizationContext.Current;
 #if WINDOWS
             if (_context == null)
@@ -42,6 +44,10 @@ namespace DofusFarm.UI
         {
             get
             {
+                // Primary: managed thread ID captured at startup. This is the same truth
+                // UiDispatcher uses, so both agree on MAJORSILENCE_FORMS/Avalonia.
+                if (_uiThreadId != 0 && Thread.CurrentThread.ManagedThreadId == _uiThreadId) return true;
+                if (UiDispatcher.Instance.OnUiThread) return true;
 #if WINDOWS
                 if (_main != null && _main.IsHandleCreated) return !_main.InvokeRequired;
 #endif

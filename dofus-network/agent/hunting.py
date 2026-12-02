@@ -366,7 +366,7 @@ def _data_of(result: Any) -> Dict[str, Any]:
             return inner
     except Exception as exc:
         # the fallback below is always correct
-        logger.warning("[hunting] page read failed: %s", exc)
+        logger.debug("[hunting] page read failed: %s", exc)
     data = getattr(result, "data", None)
     return data if isinstance(data, dict) else {}
 

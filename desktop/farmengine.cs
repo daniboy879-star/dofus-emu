@@ -171,21 +171,26 @@ namespace DofusFarm.Engine {
         public FarmEngine() : this(null, false) { }
 
         public FarmEngine(string explicitBaseDir, bool skipIntegrityCheck = false) {
-            string baseCand = (!string.IsNullOrEmpty(explicitBaseDir) ? explicitBaseDir : AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\');
-            string parentCand = Directory.GetParent(baseCand) != null ? Directory.GetParent(baseCand).FullName.TrimEnd('\\') : null;
+            string baseCand = (!string.IsNullOrEmpty(explicitBaseDir) ? explicitBaseDir : AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\', '/');
+            string parentCand = Directory.GetParent(baseCand) != null ? Directory.GetParent(baseCand).FullName.TrimEnd('\\', '/') : null;
             string asmCand = null;
-            try { string loc = Assembly.GetExecutingAssembly().Location; if (!string.IsNullOrEmpty(loc)) asmCand = Path.GetDirectoryName(loc).TrimEnd('\\'); } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
-            AppBaseDir = new[] { baseCand, parentCand, asmCand, Directory.GetCurrentDirectory().TrimEnd('\\') }
-                .FirstOrDefault(d => !string.IsNullOrEmpty(d) && File.Exists(Path.Combine(d, @"scripts\mobile-disguise.js"))) ?? baseCand;
-            AvdHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @".android\avd");
+            try { string loc = Assembly.GetExecutingAssembly().Location; if (!string.IsNullOrEmpty(loc)) asmCand = Path.GetDirectoryName(loc).TrimEnd('\\', '/'); } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
+            // The marker is "scripts/mobile-disguise.js" on both platforms; the old
+            // literal carried a backslash, so on Linux it matched nothing and the
+            // base directory silently became the binary folder.
+            AppBaseDir = new[] { baseCand, parentCand, asmCand, Directory.GetCurrentDirectory().TrimEnd('\\', '/'), PlatformPaths.FindRoot(baseCand) }
+                .FirstOrDefault(d => !string.IsNullOrEmpty(d) && File.Exists(PlatformPaths.Combine(d, "scripts", "mobile-disguise.js")))
+                ?? PlatformPaths.FindRoot(baseCand);
+            AvdHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".android", "avd");
             ResolveSdkPaths(skipIntegrityCheck);
             EnsureDirectories();
             Environment.SetEnvironmentVariable("ANDROID_SDK_ROOT", SdkRoot);
             Environment.SetEnvironmentVariable("ANDROID_HOME", SdkRoot);
             Environment.SetEnvironmentVariable("ANDROID_AVD_HOME", AvdHome);
-            string curPath = Environment.GetEnvironmentVariable("PATH") ?? "", emuDir = Path.Combine(SdkRoot, "emulator");
-            if (!curPath.Contains(emuDir))
-                Environment.SetEnvironmentVariable("PATH", string.Join(";", emuDir, Path.Combine(SdkRoot, "platform-tools"), curPath));
+            // PATH entries are separated by ';' on Windows and ':' elsewhere.
+            Environment.SetEnvironmentVariable("PATH", PlatformPaths.PrependToPath(
+                PlatformPaths.PrependToPath(Environment.GetEnvironmentVariable("PATH"), Path.Combine(SdkRoot, "platform-tools")),
+                Path.Combine(SdkRoot, "emulator")));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -373,21 +378,22 @@ namespace DofusFarm.Engine {
         private void ResolveSdkPaths(bool skipIntegrityCheck = false) {
             string dfHome = Environment.GetEnvironmentVariable("DOFUS_FARM_HOME");
             string userProf = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string adbName = PlatformPaths.Exe("adb");
             SdkRoot = new[] {
-                Path.Combine(AppBaseDir, "sdk"), Path.Combine(AppBaseDir, @"sdk\sdk"),
-                dfHome != null ? Path.Combine(dfHome, "sdk") : null, dfHome != null ? Path.Combine(dfHome, @"sdk\sdk") : null,
+                Path.Combine(AppBaseDir, "sdk"), PlatformPaths.Combine(AppBaseDir, "sdk", "sdk"),
+                dfHome != null ? Path.Combine(dfHome, "sdk") : null, dfHome != null ? PlatformPaths.Combine(dfHome, "sdk", "sdk") : null,
                 GetRegistrySdkPath(), Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT"), Environment.GetEnvironmentVariable("ANDROID_HOME"),
-                Path.Combine(userProf, @"DofusFarm\sdk"), Path.Combine(userProf, @"DofusFarm\sdk\sdk"), Path.Combine(userProf, @"AppData\Local\Android\Sdk")
-            }.FirstOrDefault(c => !string.IsNullOrEmpty(c) && File.Exists(Path.Combine(c, @"platform-tools\adb.exe"))) ?? Path.Combine(AppBaseDir, "sdk");
-            AdbPath = Path.Combine(SdkRoot, @"platform-tools\adb.exe");
-            EmulatorPath = Path.Combine(SdkRoot, @"emulator\emulator.exe");
-            QemuImgPath = Path.Combine(SdkRoot, @"emulator\qemu-img.exe");
-            ProxyExePath = new[] {
-                Path.Combine(AppBaseDir, "dofus-net-proxy.exe"), Path.Combine(AppBaseDir, @"scripts\dofus-net-proxy.exe"),
-                dfHome != null ? Path.Combine(dfHome, "dofus-net-proxy.exe") : null
-            }.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p)) ?? Path.Combine(AppBaseDir, "dofus-net-proxy.exe");
+                Path.Combine(userProf, "DofusFarm", "sdk"), PlatformPaths.Combine(userProf, "DofusFarm", "sdk", "sdk"), PlatformPaths.Combine(userProf, "AppData", "Local", "Android", "Sdk")
+            }.FirstOrDefault(c => !string.IsNullOrEmpty(c) && File.Exists(Path.Combine(c, "platform-tools", adbName))) ?? Path.Combine(AppBaseDir, "sdk");
+            AdbPath = Path.Combine(SdkRoot, "platform-tools", adbName);
+            EmulatorPath = Path.Combine(SdkRoot, "emulator", PlatformPaths.Exe("emulator"));
+            QemuImgPath = Path.Combine(SdkRoot, "emulator", PlatformPaths.Exe("qemu-img"));
+            // The relay ships without an extension on Linux, so the .exe-only
+            // lookup missed the binary compile.sh had just built.
+            ProxyExePath = PlatformPaths.FindRelayBinary(AppBaseDir, dfHome, PlatformPaths.FindRoot(AppBaseDir))
+                ?? PlatformPaths.Combine(AppBaseDir, PlatformPaths.Exe("dofus-net-proxy"));
             GoldenMasterPath = new[] {
-                Path.Combine(AvdHome, @"dofus-template.avd\userdata-golden.img"), Path.Combine(AvdHome, @"dofus.avd\userdata-golden.img"), Path.Combine(AppBaseDir, "userdata-golden.img")
+                PlatformPaths.Combine(AvdHome, "dofus-template.avd", "userdata-golden.img"), PlatformPaths.Combine(AvdHome, "dofus.avd", "userdata-golden.img"), Path.Combine(AppBaseDir, "userdata-golden.img")
             }.FirstOrDefault(File.Exists) ?? Path.Combine(AppBaseDir, "userdata-golden.img");
             if (!File.Exists(GoldenMasterPath) && !string.IsNullOrEmpty(SdkRoot)) {
                 string sdkUd = Path.Combine(SdkRoot, SysImgSubPath, "userdata.img");
@@ -433,7 +439,7 @@ namespace DofusFarm.Engine {
             if (string.IsNullOrEmpty(name)) return false;
             string avdDir = Path.Combine(AvdHome, name + ".avd");
             if (!Directory.Exists(avdDir)) return false;
-            string snapDir = Path.Combine(avdDir, @"snapshots\default_boot");
+            string snapDir = Path.Combine(avdDir, "snapshots", "default_boot");
             if (File.Exists(Path.Combine(snapDir, "ram.img.dirty"))) return false;
             string snapPb = Path.Combine(snapDir, "snapshot.pb");
             if (File.Exists(snapPb)) {
@@ -552,7 +558,8 @@ namespace DofusFarm.Engine {
                 object val = Platform.Host.ConfigGetValue("InstallPath", null);
                 if (val != null) {
                     string p1 = Path.Combine(val.ToString(), "sdk"), p2 = Path.Combine(p1, "sdk");
-                    return File.Exists(Path.Combine(p2, @"platform-tools\adb.exe")) && !File.Exists(Path.Combine(p1, @"platform-tools\adb.exe")) ? p2 : p1;
+                    string adb = PlatformPaths.Exe("adb");
+                    return File.Exists(Path.Combine(p2, "platform-tools", adb)) && !File.Exists(Path.Combine(p1, "platform-tools", adb)) ? p2 : p1;
                 }
             } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
             return null;
@@ -770,8 +777,15 @@ namespace DofusFarm.Engine {
 
         private static T[] EnsureFilePool<T>(string fileName, ref T[] cache, ref DateTime cacheUtc, Func<string, T> parse, Predicate<T> valid, Action onMissing = null) {
             if (cache == null || (DateTime.UtcNow - cacheUtc).TotalSeconds > 10) {
-                string found = new[] { Path.Combine(AppDomain.CurrentDomain.BaseDirectory, fileName), Path.Combine(Environment.CurrentDirectory, fileName) }
-                    .FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p));
+                // The installed Linux binary lives outside the repo, so the two
+                // historical locations are not enough: without the repo root,
+                // proxies.txt looked empty and every launch reported "no egress".
+                string found = new[] {
+                    Path.Combine(AppDomain.CurrentDomain.BaseDirectory, fileName),
+                    Path.Combine(NetworkSettings.AppBase, fileName),
+                    PlatformPaths.Combine(PlatformPaths.FindRoot(), fileName),
+                    Path.Combine(Environment.CurrentDirectory, fileName)
+                }.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p));
                 if (found != null) {
                     cache = File.ReadAllLines(found)
                         .Select(l => l.Trim())
@@ -863,11 +877,11 @@ namespace DofusFarm.Engine {
         public static string ResolveWireproxyPath(out string confPath) {
             confPath = null;
             var s = NetworkSettings.For(NetworkSettings.AppBase);
-            string dir = Path.Combine(NetworkSettings.AppBase, @"bin\warp");
-            string exe = Path.Combine(dir, "wireproxy.exe");
+            string dir = Path.Combine(NetworkSettings.AppBase, "bin", "warp");
+            string exe = Path.Combine(dir, PlatformPaths.Exe("wireproxy"));
             if (!File.Exists(exe)) {
-                dir = Path.Combine(Environment.CurrentDirectory, @"bin\warp");
-                exe = Path.Combine(dir, "wireproxy.exe");
+                dir = Path.Combine(Environment.CurrentDirectory, "bin", "warp");
+                exe = Path.Combine(dir, PlatformPaths.Exe("wireproxy"));
             }
             string conf = s.WireproxyConf;
             if (string.IsNullOrEmpty(conf)) conf = Path.Combine(dir, "wireproxy.conf");
@@ -1821,7 +1835,7 @@ namespace DofusFarm.Engine {
         public void ProvisionInstance(string name, int ramMb, int cores, string phoneModelId = null, string customName = null, string proxyOverride = null) {
             string avdDir = Directory.CreateDirectory(Path.Combine(AvdHome, name + ".avd")).FullName;
             EnsureAvdIni(name, avdDir);
-            string tplCfg = Path.Combine(AvdHome, @"dofus-template.avd\config.ini"), cfgDest = Path.Combine(avdDir, "config.ini");
+            string tplCfg = Path.Combine(AvdHome, "dofus-template.avd", "config.ini"), cfgDest = Path.Combine(avdDir, "config.ini");
             if (File.Exists(tplCfg) && !File.Exists(cfgDest)) File.Copy(tplCfg, cfgDest, true);
             int instIdx = ParseSlotIdx(name);
             DeviceProfile activeProfile = !string.IsNullOrEmpty(phoneModelId) ? DeviceCatalog.GetProfile(phoneModelId) : DeviceCatalog.GetDefaultProfileForIndex(instIdx);
@@ -1887,7 +1901,7 @@ namespace DofusFarm.Engine {
                 { "showDeviceFrame", "no" }, { "skin.name", "1280x720" }, { "skin.path", "_no_skin" }, { "skin.dynamic", "yes" },
                 { "disk.dataPartition.path", "userdata-qemu.img" }, { "disk.encryptionKeyPartition.path", "encryptionkey.img" },
                 { "disk.cachePartition", "yes" }, { "disk.cachePartition.path", Path.Combine(Path.GetDirectoryName(cfgFile), "cache.img") },
-                { "image.sysdir.1", @"system-images\android-29\default\x86_64\" }, { "abi.type", "x86_64" }, { "hw.cpu.arch", "x86_64" }
+                { "image.sysdir.1", "system-images" + Path.DirectorySeparatorChar + "android-29" + Path.DirectorySeparatorChar + "default" + Path.DirectorySeparatorChar + "x86_64" + Path.DirectorySeparatorChar }, { "abi.type", "x86_64" }, { "hw.cpu.arch", "x86_64" }
             };
             foreach (string sk in new[] { "hw.accelerometer", "hw.accelerometer_uncalibrated", "hw.gyroscope", "hw.gyroscope_uncalibrated", "hw.sensors.light", "hw.sensors.pressure", "hw.sensors.humidity", "hw.sensors.proximity", "hw.sensors.magnetic_field", "hw.sensors.magnetic_field_uncalibrated", "hw.sensors.orientation", "hw.sensors.temperature", "hw.sensors.heart_rate", "hw.sensors.wrist_tilt", "hw.sensors.heading" })
                 settings[sk] = "no";
@@ -1938,8 +1952,8 @@ namespace DofusFarm.Engine {
 
         public string GetGoldenOverlayPath() {
             return new[] {
-                Path.Combine(AvdHome, @"dofus-template.avd\userdata-golden.qcow2"),
-                Path.Combine(AvdHome, @"dofus-01.avd\userdata-qemu.img.qcow2"),
+                Path.Combine(AvdHome, "dofus-template.avd", "userdata-golden.qcow2"),
+                Path.Combine(AvdHome, "dofus-01.avd", "userdata-qemu.img.qcow2"),
                 Path.Combine(AppBaseDir, "userdata-golden.qcow2")
             }.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p) && new FileInfo(p).Length > 1024 * 1024);
         }
@@ -1953,7 +1967,7 @@ namespace DofusFarm.Engine {
                     string candGolden = new[] {
                         GoldenMasterPath,
                         Path.Combine(AppBaseDir, "userdata-golden.img"),
-                        Path.Combine(AvdHome, @"dofus-01.avd\userdata-qemu.img"),
+                        Path.Combine(AvdHome, "dofus-01.avd", "userdata-qemu.img"),
                         !string.IsNullOrEmpty(SdkRoot) ? Path.Combine(SdkRoot, SysImgSubPath, "userdata.img") : null
                     }.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p));
                     if (candGolden != null) LinkOrCopyFile(candGolden, tplGoldenImg);
@@ -1961,7 +1975,7 @@ namespace DofusFarm.Engine {
                 string tplGoldenQcow2 = Path.Combine(tplDir, "userdata-golden.qcow2");
                 if (!File.Exists(tplGoldenQcow2) || new FileInfo(tplGoldenQcow2).Length < 1024 * 1024) {
                     string candOverlay = new[] {
-                        Path.Combine(AvdHome, @"dofus-01.avd\userdata-qemu.img.qcow2"),
+                        Path.Combine(AvdHome, "dofus-01.avd", "userdata-qemu.img.qcow2"),
                         Path.Combine(AppBaseDir, "userdata-golden.qcow2")
                     }.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p) && new FileInfo(p).Length > 1024 * 1024);
                     if (candOverlay != null && File.Exists(tplGoldenImg)) {
@@ -2084,7 +2098,7 @@ namespace DofusFarm.Engine {
                 foreach (string f in Directory.EnumerateFiles(avdDir, "*.qcow2.qcow2")) SafeDeleteFile(f);
                 SafeDeleteFile(Path.Combine(avdDir, "multiinstance.lock"));
                 SafeDeleteFile(Path.Combine(avdDir, "hardware-qemu.ini"));
-                string snapDir = Path.Combine(avdDir, @"snapshots\default_boot");
+                string snapDir = Path.Combine(avdDir, "snapshots", "default_boot");
                 string ramDirty = Path.Combine(snapDir, "ram.img.dirty");
                 string snapPb = Path.Combine(snapDir, "snapshot.pb");
                 if (File.Exists(ramDirty) || (File.Exists(snapPb) && new FileInfo(snapPb).Length < 512)) {
@@ -2240,7 +2254,7 @@ namespace DofusFarm.Engine {
             if (string.IsNullOrEmpty(mac)) mac = GenerateRealisticMac(instProfile, slot + 1, serialNo);
             string cfgFile = Path.Combine(avdDir, "config.ini");
             if (!File.Exists(cfgFile)) {
-                string tplCfg = Path.Combine(AvdHome, @"dofus-template.avd\config.ini");
+                string tplCfg = Path.Combine(AvdHome, "dofus-template.avd", "config.ini");
                 if (File.Exists(tplCfg)) { try { File.Copy(tplCfg, cfgFile, true); } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); } }
             }
             UpdateConfigIni(cfgFile, name, safeRam, safeCores, instProfile);
@@ -2435,9 +2449,9 @@ namespace DofusFarm.Engine {
         public string GetScriptPath(string fileName) {
             string dfHome = Environment.GetEnvironmentVariable("DOFUS_FARM_HOME");
             return new[] {
-                Path.Combine(AppBaseDir, @"scripts\" + fileName), Path.Combine(AppBaseDir, fileName),
-                dfHome != null ? Path.Combine(dfHome, @"scripts\" + fileName) : null, dfHome != null ? Path.Combine(dfHome, fileName) : null,
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @"DofusFarm\scripts\" + fileName)
+                PlatformPaths.Combine(AppBaseDir, "scripts", fileName), Path.Combine(AppBaseDir, fileName),
+                dfHome != null ? PlatformPaths.Combine(dfHome, "scripts", fileName) : null, dfHome != null ? Path.Combine(dfHome, fileName) : null,
+                PlatformPaths.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "DofusFarm", "scripts", fileName)
             }.FirstOrDefault(c => !string.IsNullOrEmpty(c) && File.Exists(c));
         }
 

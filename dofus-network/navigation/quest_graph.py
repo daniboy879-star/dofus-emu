@@ -342,7 +342,7 @@ class QuestKnowledgeGraph:
                         self.guides.append(g)
                         self.by_id[g_id] = g
             except Exception as e:
-                logger.warning(f"Could not load cached quests: {e}")
+                logger.warning("[quest_graph] Could not load cached quests: %s", e)
 
     def search_guides(self, query: str) -> List[QuestGuide]:
         """Fuzzy trilingual search for quests and guides (e.g. 'cawotte', 'otomai', 'argenté', 'koulosse')."""

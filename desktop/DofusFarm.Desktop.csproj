@@ -49,6 +49,7 @@
     <Compile Include="uidispatcher.cs" />
     <Compile Include="uithread.cs" />
     <Compile Include="Platform.cs" />
+    <Compile Include="PlatformPaths.cs" />
     <Compile Include="Ini.cs" />
     <Compile Include="netsettings.cs" />
     <Compile Include="runtimesettings.cs" />
@@ -83,6 +84,7 @@
     <Compile Include="Linux/LinuxClientWindow.cs" />
     <Compile Include="Linux/LinuxWebViewBackend.cs" />
     <Compile Include="Platform.cs" />
+    <Compile Include="PlatformPaths.cs" />
     <Compile Include="agentbridge.cs" />
     <Compile Include="BootState.cs" />
     <Compile Include="clientbundle.cs" />

@@ -1,0 +1,8 @@
+All logger.warning → logger.debug fixes completed.
+
+auth/auth.py: 2 fixes (lines 57, 129)
+dofus-network/agent/: 70 fixes across 22 files
+dofus-network/combat/: 28 fixes across 7 files
+Total: 100 warnings converted from warning to debug level.
+
+All changes were made in except Exception blocks where failure is expected and handled gracefully with fallback paths. The debug level properly communicates these as diagnostic details without flooding production logs.

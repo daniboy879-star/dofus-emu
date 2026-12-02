@@ -453,7 +453,7 @@ function parseHeaders(rawHeaders) {
 				try {
 					headers.append(key, value)
 				} catch (error) {
-					console.warn('Response ' + error.message)
+					console.warn('[fetch] Response error: ' + error.message)
 				}
 			}
 		})

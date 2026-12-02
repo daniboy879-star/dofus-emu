@@ -1950,15 +1950,41 @@ func (p *ProxyServer) adminAuthorized(r *http.Request) bool {
 	return constantTimeTokenMatch(supplied, p.authToken)
 }
 
+// appDataDir resolves the per-user data folder the same way the C# host and
+// the Python services do. It used to be LOCALAPPDATA-only, so on Linux the
+// relay found no token at all and refused every admin route while the host was
+// happily minting one in ~/.local/share/DofusFarm.
+func appDataDir() string {
+	if v := strings.TrimSpace(os.Getenv("DOFUS_APP_DATA_ROOT")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); v != "" {
+		return filepath.Join(v, "DofusFarm")
+	}
+	if runtime.GOOS == "windows" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, "AppData", "Local", "DofusFarm")
+		}
+		return ""
+	}
+	if v := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); v != "" {
+		return filepath.Join(v, "DofusFarm")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".local", "share", "DofusFarm")
+	}
+	return ""
+}
+
 func readLocalSecret() string {
 	if v := strings.TrimSpace(os.Getenv("DOFUS_RUN_TOKEN")); v != "" {
 		return v
 	}
-	dir := os.Getenv("LOCALAPPDATA")
+	dir := appDataDir()
 	if dir == "" {
 		return ""
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "DofusFarm", "local_secret"))
+	data, err := os.ReadFile(filepath.Join(dir, "local_secret"))
 	if err != nil {
 		return ""
 	}

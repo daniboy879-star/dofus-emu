@@ -254,7 +254,7 @@ class _MapGraph:
             try:
                 payload = loads(self.path.read_bytes())
             except (OSError, ValueError) as exc:
-                logger.warning("map index unavailable (%s): %s", self.path, exc)
+                logger.debug("Map index unavailable, using empty fallback: %s", exc)
                 payload = {}
             items = payload.items() if isinstance(payload, dict) else ()
             for key, record in items:
@@ -662,7 +662,7 @@ class _KnowledgeIndex:
                         slot = stored
                     entries.append((int(record.get("id") or 0), (), (), slot, ()))
             except (ValueError, OSError) as exc:
-                logger.warning(f"Unreadable cache file {path}: {exc}")
+                logger.debug(f"Unreadable cache file {path}: {exc}")
             # `bytes(...)` copies each buffer down to its exact length. Keeping the bytearray
             # instead -- the obvious next saving, since it drops a duplicate of 17.3 + 7.7 MB --
             # was measured and is worse: commit after all seven kinds went 77.6 -> 80.3 MB with
@@ -1278,7 +1278,7 @@ class ToolExecutor:
             params, cfg = load_params_config(path)
             self._fight_value_cache = (params, cfg, path)
         except Exception as exc:  # noqa: BLE001 - a bad checkpoint must not kill the fight loop
-            logger.warning("fight value checkpoint unavailable (%s): %s", path, exc)
+            logger.debug("fight value checkpoint unavailable (%s): %s", path, exc)
             self._fight_value_cache = (None, None, path)
         return self._fight_value_cache
 
@@ -1716,7 +1716,7 @@ class ToolExecutor:
                     return int(hits[0]["id"])
             except Exception as exc:
                 # fall back to the lazy index
-                logger.warning("[executor] canonical store lookup failed: %s", exc)
+                logger.debug("[executor] canonical store lookup failed: %s", exc)
         try:
             hits = self.knowledge.search(text, kind, 1)
         except Exception:  # noqa: BLE001 - an index problem is a resolution miss

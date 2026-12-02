@@ -586,7 +586,7 @@ def estimate_from_facts(
                     % (factor, int(overall.get("rows") or 0)))
         except Exception as exc:
             # calibration must never block an estimate
-            logger.warning("[fight_estimate] calibration failed: %s", exc)
+            logger.debug("[fight_estimate] Calibration failed, using fallback: %s", exc)
 
     player_hp = max(0.0, float(player.current_hp or player.max_hp or 0.0))
     if player_hp <= 0:
@@ -1703,7 +1703,7 @@ class FightOutcomeLog:
             with self.path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
         except OSError as exc:
-            logger.warning("[fight_estimate] outcome log write failed: %s", exc)
+            logger.debug("[fight_estimate] outcome log write failed: %s", exc)
 
 
 def _hp_of(observation: Optional[Dict[str, Any]]) -> Optional[float]:

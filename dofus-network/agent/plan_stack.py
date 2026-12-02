@@ -225,7 +225,7 @@ def child_for_objective(objective: Optional[Dict[str, Any]],
                     # `groups`; walking away would chase a read defect.
                     return None
             except (TypeError, ValueError) as exc:
-                logger.warning("[plan_stack] child_for_objective check failed: %s", exc)
+                logger.debug("[plan_stack] child_for_objective check failed: %s", exc)
             direction = _direction(observation)
             return {"kind": "explore", "args": {"direction": direction} if direction else {}}
     if type_id in MAP_TYPES:

@@ -61,7 +61,7 @@ def decode_slots(text: str, offsets: Sequence[Tuple[int, int]], tags: Sequence[i
                     try:
                         slots[slot] = int(digits)
                     except ValueError as exc:
-                        logger.warning("[command_onnx] int parse failed for %r: %s", slot, exc)
+                        logger.debug("[command_onnx] int parse failed for %r: %s", slot, exc)
             elif slot == "channel":
                 slots[slot] = CHANNEL_ALIASES.get(raw.lower(), raw.lower())
             elif raw:

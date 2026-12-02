@@ -258,7 +258,7 @@ def test_verifier_model_contract() -> None:
         try:
             p.unlink(missing_ok=True)
         except OSError as exc:
-            logger.warning("[regression] cleanup unlink failed: %s", exc)
+            logger.debug("[regression] cleanup unlink failed: %s", exc)
 
 def test_tool_vocabulary() -> None:
     from agent import schema, features
@@ -9704,7 +9704,7 @@ def test_one_log_record_per_line() -> None:
             try:
                 parsed.append(json.loads(line))
             except ValueError as exc:
-                logger.warning("[regression] JSON parse failed: %s", exc)
+                logger.debug("[regression] JSON parse failed: %s", exc)
         check("and both parse back", [r.get("kind") for r in parsed] == ["brain", "step"],
               parsed)
 
@@ -13130,7 +13130,7 @@ def test_observed_quest_ingest() -> None:
             ingest.main([str(second), "--out", str(out)])
         except Exception as exc:
             # the checks below report the abort
-            logger.warning("[regression] ingest merge failed: %s", exc)
+            logger.debug("[regression] ingest merge failed: %s", exc)
         merged = ingest.read_rows(out)
     check("a second run merges with the file instead of replacing it",
           set(merged) == {(999, 5), (3841, 14070), (3841, 14071)}, sorted(merged))
@@ -13871,7 +13871,7 @@ def test_single_control_plane() -> None:
                 conn, _ = listener.accept()
                 conn.close()
             except OSError as exc:
-                logger.warning("[regression] drain accept failed: %s", exc)
+                logger.debug("[regression] drain accept failed: %s", exc)
 
         _threading.Thread(target=_drain, daemon=True).start()
         check("an answered port is visible before a server is built",
@@ -16331,7 +16331,7 @@ def test_counterfactual_factory_alive() -> None:
     try:
         stats = _json.loads(proc.stdout)
     except ValueError as exc:
-        logger.warning("[regression] harness stdout parse failed: %s", exc)
+        logger.debug("[regression] harness stdout parse failed: %s", exc)
     check("the harness still generates counterfactual rows",
           proc.returncode == 0 and stats.get("rows", 0) > 0,
           {"rc": proc.returncode, "rows": stats.get("rows"),
@@ -18416,7 +18416,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             "per_test": CHECK_COUNTS,
         }), encoding="utf-8")
     except OSError as exc:
-        logger.warning("[regression] summary write failed: %s", exc)
+        logger.debug("[regression] summary write failed: %s", exc)
     logger.debug("\n%d checks, %d failed" % (checks, len(failures)))
     if failures:
         logger.debug("\nFAILURES:\n  " + "\n  ".join(failures))

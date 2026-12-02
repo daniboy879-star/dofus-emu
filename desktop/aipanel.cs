@@ -833,9 +833,14 @@ namespace DofusFarm.UI
             // caller to be the UI thread.
             if (!UiThread.OnUiThread)
             {
-                try { UiThread.SafeInvoke(HarvestUiIntoSettings); } catch (Exception ex) { Debug.WriteLine("[WARN] aipanel: " + ex.Message); }
+                try { UiThread.SafeInvoke(HarvestUiIntoSettingsCore); } catch (Exception ex) { Debug.WriteLine("[WARN] aipanel: " + ex.Message); }
                 return;
             }
+            HarvestUiIntoSettingsCore();
+        }
+
+        private void HarvestUiIntoSettingsCore()
+        {
             _settings.Mode = _cmbMode.SelectedIndex == 2 ? "auto" : (_cmbMode.SelectedIndex == 1 ? "order" : "off");
             _settings.DryRun = _chkDry.Checked;
             _settings.Goals = _txtGoals.Text;
@@ -971,7 +976,7 @@ namespace DofusFarm.UI
             string python = ResolvePython();
             if (python == null)
             {
-                Append("[ai] python runtime not found (looked for runtimes\\python\\python.exe)");
+                Append("[ai] python runtime not found (looked in runtimes/python and PATH)");
                 return;
             }
             string script = Path.Combine(_baseDir, Path.Combine("dofus-network", "run_autopilot.py"));
@@ -2820,7 +2825,7 @@ namespace DofusFarm.UI
         {
             if (!UiThread.OnUiThread)
             {
-                try { UiThread.SafeBeginInvoke(delegate { SetRunningUi(running); }); return; }
+                try { BeginInvoke((MethodInvoker)delegate { SetRunningUi(running); }); return; }
                 catch { Debug.WriteLine("[WARN] aipanel: InvokeFailed"); return; }
             }
             SetRunningUi(running);
@@ -2828,14 +2833,7 @@ namespace DofusFarm.UI
 
         private string ResolvePython()
         {
-            string[] candidates = new string[]
-            {
-                Path.Combine(_baseDir, @"runtimes\python\python.exe"),
-                Path.Combine(_baseDir, @"python\python.exe"),
-                Path.Combine(_baseDir, @"runtimes\python\python3.exe")
-            };
-            foreach (string c in candidates) if (File.Exists(c)) return c;
-            return null;
+            return PythonLocator.Find(_baseDir);
         }
 
         // -- output -----------------------------------------------------------

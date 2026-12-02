@@ -326,7 +326,7 @@ def parse_command(text: str, model: Any = None,
                     slots = ground_call(tool, slots, text)
                 except Exception as exc:
                     # an unavailable resolver must not lose the command
-                    logger.warning("[commands] slot grounding failed: %s", exc)
+                    logger.debug("[commands] Slot grounding failed, using fallback slots: %s", exc)
             return {
                 "text": text,
                 "lang": _lang(text),

@@ -435,7 +435,7 @@ class ProblemMemory:
                                                                         "failed"):
                         out.append(row)
         except OSError as exc:
-            logger.warning("[problem_nn] rows read failed: %s", exc)
+            logger.debug("[problem_nn] rows read failed: %s", exc)
         return out
 
     def fit(self, model_path: Optional[Path] = None,
@@ -486,7 +486,7 @@ class ProblemAdvisor:
             self.memory.record(situation, remedy)
         except Exception as exc:
             # learning must never stop a repair
-            logger.warning("[problem_nn] learn record failed: %s", exc)
+            logger.debug("[problem_nn] learn record failed: %s", exc)
 
     def label(self, component: str, outcome: str) -> Optional[Dict[str, Any]]:
         try:

@@ -500,7 +500,7 @@ class GameDataRepository:
                     self.register_spell(sp)
                 logger.info(f"Loaded {len(data)} custom spells from cache.")
             except Exception as e:
-                logger.warning(f"Failed to read custom spells: {e}")
+                logger.debug("[game_data_extractor] Failed to read custom spells: %s", e)
 
         if monsters_file.exists():
             try:
@@ -512,7 +512,7 @@ class GameDataRepository:
                     self.register_monster(mn)
                 logger.info(f"Loaded {len(data)} custom monsters from cache.")
             except Exception as e:
-                logger.warning(f"Failed to read custom monsters: {e}")
+                logger.debug("[game_data_extractor] Failed to read custom monsters: %s", e)
 
         # Full synchronized encyclopedias
         full_monsters = CACHE_DIR / "monsters_full.json"
@@ -526,7 +526,7 @@ class GameDataRepository:
                     self.register_monster(mn)
                 logger.info(f"Loaded {len(data)} full official monsters from cache.")
             except Exception as e:
-                logger.warning(f"Failed to read full monsters: {e}")
+                logger.debug("[game_data_extractor] Failed to read full monsters: %s", e)
 
     def find_spell(self, identifier: Any) -> Optional[SpellInfo]:
         """Lookup spell by ID or trilingual name."""

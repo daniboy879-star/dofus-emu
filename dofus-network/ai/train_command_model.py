@@ -238,7 +238,7 @@ def decode_slots(text: str, tokens, tag_ids, action: str) -> Dict[str, Any]:
                 try:
                     slots[slot] = int(re.sub(r"[^\d-]", "", raw))
                 except ValueError as exc:
-                    logger.warning("[train_command_model] slot int parse failed: %s", exc)
+                    logger.debug("[train_command_model] Slot int parse failed, using default: %s", exc)
             elif slot == "channel":
                 slots[slot] = CHANNEL_ALIASES.get(raw.lower(), raw.lower())
             elif raw:

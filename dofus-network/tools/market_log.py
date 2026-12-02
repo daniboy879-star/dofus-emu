@@ -355,7 +355,7 @@ def _scan_frame(event: Dict[str, Any], stats: Dict[str, Any]) -> None:
                 json.loads(preview)
                 stats["parseable_previews"] += 1
             except ValueError as exc:
-                logger.warning("[market_log] preview parse failed: %s", exc)
+                logger.warning("[market_log] Preview parse failed, continuing: %s", exc)
         return
     prices = args.get("avgPrices") or args.get("prices")
     if isinstance(prices, list):

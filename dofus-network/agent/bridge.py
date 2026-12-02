@@ -58,8 +58,32 @@ def opener_for(url: str) -> urllib.request.OpenerDirector:
     return _ENV_OPENER
 
 
+def app_data_root() -> Path:
+    """The per-user data directory, resolved the same way on every platform.
+
+    The C# host writes `local_secret` (and its profiles/logs) under .NET's
+    LocalApplicationData, which is `%LOCALAPPDATA%` on Windows and
+    `$XDG_DATA_HOME` (or `~/.local/share`) on Linux. This used to fall back to
+    bare `Path.home()` off Windows, so host and Python minted *different*
+    secrets in *different* folders and every loopback call was rejected with
+    401 on Linux. `DOFUS_APP_DATA_ROOT` overrides both sides identically.
+    """
+    explicit = os.environ.get("DOFUS_APP_DATA_ROOT", "").strip()
+    if explicit:
+        return Path(explicit)
+    local = os.environ.get("LOCALAPPDATA", "").strip()
+    if local:
+        return Path(local) / "DofusFarm"
+    if os.name == "nt":
+        return Path.home() / "AppData" / "Local" / "DofusFarm"
+    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+    if xdg:
+        return Path(xdg) / "DofusFarm"
+    return Path.home() / ".local" / "share" / "DofusFarm"
+
+
 def state_dir() -> Path:
-    return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DofusFarm"
+    return app_data_root()
 
 
 # -- shared per-run secret ---------------------------------------------------
@@ -96,7 +120,7 @@ def ensure_local_secret() -> str:
         if existing:
             return existing
     except OSError as exc:
-        logger.warning("[bridge] secret read failed: %s", exc)
+        logger.debug("[bridge] secret read failed: %s", exc)
     candidate = secrets.token_hex(32)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

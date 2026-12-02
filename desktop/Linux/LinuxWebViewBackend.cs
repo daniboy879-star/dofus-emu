@@ -135,8 +135,11 @@ namespace DofusFarm.Engine
                     StopAutopilot(instanceId, "window closed");
                 };
                 _windows[id] = win;
-                win.Start();
+                // Announce Running before the window thread starts: the thread can
+                // fail and report Stopped before this method returns, and a later
+                // SetState(Running) would overwrite that with a phantom instance.
                 SetState(id, ClientInstanceState.Running);
+                win.Start();
                 Log("[" + id + "] started");
             }
             catch (Exception ex)
@@ -418,29 +421,7 @@ namespace DofusFarm.Engine
 
         private string ResolvePython()
         {
-            bool isWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
-            string[] candidates = isWindows
-                ? new[]
-                {
-                    Path.Combine(_repoRoot, "runtimes", "python", "python.exe"),
-                    "python3",
-                    "python",
-                }
-                : new[]
-                {
-                    Path.Combine(_repoRoot, "runtimes", "python", "bin", "python3"),
-                    Path.Combine(_repoRoot, "runtimes", "python", "bin", "python"),
-                    "/usr/bin/python3",
-                    "/usr/bin/python",
-                    "python3",
-                    "python",
-                };
-            foreach (var c in candidates)
-            {
-                if (Path.IsPathRooted(c) && File.Exists(c)) return c;
-                if (!Path.IsPathRooted(c)) return c;
-            }
-            return isWindows ? "python" : "python3";
+            return PythonLocator.Find(_repoRoot) ?? PlatformPaths.PythonCommandName;
         }
 
         private void SetState(string instanceId, ClientInstanceState state)

@@ -142,7 +142,7 @@ class EncoderToolPolicy:
             try:
                 total += len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) / 1e6
             except (TypeError, ValueError) as exc:
-                logger.warning("[encoder_serve] resolver size failed: %s", exc)
+                logger.debug("[encoder_serve] Resolver size failed, using default: %s", exc)
         if self.kb is not None:
             stats = self.kb.stats()
             total += float(stats.get("arrays_mb", 0.0)) + float(stats.get("names_mb", 0.0))

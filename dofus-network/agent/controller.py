@@ -284,7 +284,7 @@ class Controller:
             path.write_text(json.dumps(payload, indent=1), encoding="utf-8")
             self._last_save = now
         except OSError as exc:
-            logger.warning("[controller] state save failed: %s", exc)
+            logger.debug("[controller] state save failed: %s", exc)
 
     def load(self) -> None:
         try:
@@ -303,7 +303,7 @@ class Controller:
                     and v.get("verdict") in (None, "advanced", "failed")}
             self.replans = int(data.get("replans", 0) or 0)
         except (OSError, ValueError) as exc:
-            logger.warning("[controller] state load failed: %s", exc)
+            logger.debug("[controller] state load failed: %s", exc)
 
     # -- cause ------------------------------------------------------------
 

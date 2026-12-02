@@ -270,7 +270,7 @@ def _write_tokenizer(rows: Sequence[Dict[str, Any]], out: Path,
             texts.append(f"Goal: {case['goal']}")
     except Exception as exc:
         # GOLD is a nicety, not a requirement
-        logger.warning("[prepare_encoder_sft] GOLD load failed: %s", exc)
+        logger.debug("[prepare_encoder_sft] GOLD load failed, continuing without: %s", exc)
     texts = [text for text in texts if text]
     if not texts:
         return None

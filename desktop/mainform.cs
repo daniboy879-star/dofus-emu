@@ -504,7 +504,7 @@ namespace DofusFarm.UI
 
                     string baseDir = AppDomain.CurrentDomain.BaseDirectory;
 
-                    string sentinelScript = Path.Combine(baseDir, @"dofus-network\networkhealth\sentinel.py");
+                    string sentinelScript = PlatformPaths.Combine(baseDir, "dofus-network", "networkhealth", "sentinel.py");
 
                     if (!File.Exists(sentinelScript)) return;
 
@@ -719,7 +719,11 @@ namespace DofusFarm.UI
                 if (!File.Exists(p)) p = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "proxies.txt");
                 try
                 {
-                    if (File.Exists(p)) Process.Start("notepad.exe", p);
+                    if (File.Exists(p))
+                    {
+                        if (!PlatformPaths.OpenInEditor(p))
+                            MessageBox.Show("Could not launch an editor for:\n" + p, "Proxies Pool", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
                     else MessageBox.Show("proxies.txt not found.", "Proxies Pool", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 catch (Exception ex) { MessageBox.Show("Error opening proxies.txt: " + ex.Message); }
@@ -1527,8 +1531,7 @@ namespace DofusFarm.UI
                 {
                     try
                     {
-                        string path = Path.Combine(Path.Combine(baseDir, "dofus-network"),
-                                                   @"data\net_status.json");
+                        string path = PlatformPaths.Combine(baseDir, "dofus-network", "data", "net_status.json");
                         if (File.Exists(path)) json = File.ReadAllText(path);
                     }
                     catch { json = null; }
@@ -2213,7 +2216,7 @@ namespace DofusFarm.UI
                 if (string.IsNullOrEmpty(instanceName)) return;
                 if (!_aiPanel.AiEnabledFor(instanceName))
                 {
-                    Log(instanceName + ": AI is switched off for this instance; not starting");
+                    Log("[AI] " + instanceName + ": AI is switched off for this instance; not starting");
                     return;
                 }
                 bool armed = false;
@@ -3029,12 +3032,12 @@ namespace DofusFarm.UI
 
                         {
 
-                            // WebView2 windows share the host process; the AVD
+                            // WebView2/Photino windows share the host process; the AVD
                             // config's emulator RAM/cores are stale and would lie.
 #if WINDOWS
                             bool hostShared = _activeBackend is WebView2Backend;
 #else
-                            bool hostShared = false;
+                            bool hostShared = _activeBackend is LinuxWebViewBackend || _webViewBackend != null;
 #endif
 
                             // Reuse the existing rows when the count is unchanged:

@@ -418,7 +418,7 @@ class AgentRuntime:
             except (OSError, ValueError, TypeError, KeyError) as exc:
                 self.evidence = EvidenceMemory()
                 self._evidence_revisions.clear()
-                logger.warning("evidence checkpoint unavailable: %s", exc)
+                logger.debug("evidence checkpoint unavailable: %s", exc)
 
     def publish_evidence(self, revisions: list[dict]) -> None:
         for revision in revisions:
@@ -455,7 +455,7 @@ class AgentRuntime:
                 json.dump(document, handle)
             os.replace(temporary, self.evidence_path)
         except OSError as exc:
-            logger.warning("evidence checkpoint save failed: %s", exc)
+            logger.debug("evidence checkpoint save failed: %s", exc)
         finally:
             if temporary is not None and os.path.exists(temporary):
                 os.unlink(temporary)

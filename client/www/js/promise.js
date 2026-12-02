@@ -257,7 +257,7 @@ Promise._immediateFn =
 
 Promise._unhandledRejectionFn = function _unhandledRejectionFn(err) {
   if (typeof console !== 'undefined' && console) {
-    console.warn('Possible Unhandled Promise Rejection:', err); // eslint-disable-line no-console
+    console.warn('Possible Unhandled Promise Rejection at', err);
   }
 };
 
