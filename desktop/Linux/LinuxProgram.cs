@@ -308,6 +308,25 @@ namespace DofusFarm
                     missingPackages.Add(GetPackageName("python3"));
                 }
 
+                // The webview's audio path. WebKitGTK decodes media through
+                // GStreamer, and every distro here ships gst-plugins-good as an
+                // *optional* dependency of webkit2gtk-4.1, so a correct install
+                // of the webview can still have no `deinterleave`. The first
+                // sound the client plays then logs "GStreamer element
+                // deinterleave not found" followed by a wall of GObject
+                // criticals, because the null element poisons the pipeline.
+                //
+                // This sits in the auto-install set rather than in a hint: the
+                // webview is installed automatically, so the plugin that makes
+                // its audio work should be too. HasGstElement also returns false
+                // when gst-inspect-1.0 is absent, which correctly pulls in
+                // GStreamer itself as a dependency of the plugin package.
+                if (!HasGstElement("deinterleave"))
+                {
+                    missing.Add("gst-plugins-good (GStreamer deinterleave)");
+                    missingPackages.Add(GetPackageName("gst-plugins-good"));
+                }
+
                 if (missing.Count == 0)
                 {
                     Console.WriteLine("[DEPS] all required Linux dependencies present");
@@ -346,6 +365,7 @@ namespace DofusFarm
                 if (!HasLibrary("libwebkit2gtk-4.1.so.0")) stillMissing.Add("libwebkit2gtk-4.1.so.0");
                 if (!CommandExists("node")) stillMissing.Add("node");
                 if (!CommandExists("python3") && !CommandExists("python")) stillMissing.Add("python3");
+                if (!HasGstElement("deinterleave")) stillMissing.Add("gst-plugins-good");
                 if (stillMissing.Count > 0)
                     Console.WriteLine("[DEPS] still missing after install attempt: " + string.Join(", ", stillMissing));
                 else
@@ -395,6 +415,37 @@ namespace DofusFarm
             catch { return false; }
         }
 
+        /// <summary>
+        /// True when GStreamer can instantiate the named element. GStreamer ships
+        /// its elements in separately packaged plugins, so the only honest check
+        /// is to ask the registry rather than to look for a library name.
+        /// </summary>
+        private static bool HasGstElement(string element)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("gst-inspect-1.0", element)
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                using (var p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    // Drain both pipes before waiting: gst-inspect prints a few
+                    // hundred bytes, but an undrained pipe on a slow box is how a
+                    // dependency probe turns into a hang.
+                    p.StandardOutput.ReadToEnd();
+                    p.StandardError.ReadToEnd();
+                    p.WaitForExit(5000);
+                    return p.HasExited && p.ExitCode == 0;
+                }
+            }
+            catch { return false; }
+        }
+
         private static string DetectPackageManager()
         {
             if (CommandExists("apt-get")) return "apt";
@@ -418,6 +469,14 @@ namespace DofusFarm
                 case "python3":
                     if (pm == "pacman") return "python";
                     return "python3";
+                case "gst-plugins-good":
+                    // Provides the GStreamer elements WebKitGTK needs to decode
+                    // the client's audio. It is an *optional* dependency of
+                    // webkit2gtk-4.1 on every distro here, so a normal install
+                    // of the webview does not pull it in.
+                    if (pm == "apt") return "gstreamer1.0-plugins-good";
+                    if (pm == "dnf") return "gstreamer1-plugins-good";
+                    return "gst-plugins-good"; // pacman/arch
                 default:
                     return key;
             }

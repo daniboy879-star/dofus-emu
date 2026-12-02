@@ -149,3 +149,7 @@ client/archives/
 dofus-network/data/maps/
 dofus-network/trajectories/
 dofus-network/models/
+
+# Desktop build outputs (Avalonia/.NET desktop application)
+desktop/bin/
+desktop/obj/

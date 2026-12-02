@@ -40,7 +40,7 @@ while [[ $# -gt 0 ]]; do
         --check)   CHECK_ONLY=1 ;;
         --python)  shift; PINNED_PY="${1:-}" ;;
         --python=*) PINNED_PY="${1#--python=}" ;;
-        -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) awk 'NR>1 && /^set -/ {exit} NR>1 {sub(/^# ?/,""); print}' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift

@@ -23,7 +23,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --check) CHECK_ONLY=1 ;;
         --ai)    WITH_AI=1 ;;
-        -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) awk 'NR>1 && /^set -/ {exit} NR>1 {sub(/^# ?/,""); print}' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -40,6 +40,17 @@ have_webkit() {
     local cache
     cache="$(ldconfig -p 2>/dev/null)" || return 1
     [[ "$cache" == *libwebkit2gtk-4.1.so* ]]
+}
+
+# WebKitGTK decodes audio through GStreamer, and every distro here packages
+# gst-plugins-good as an *optional* dependency of webkit2gtk-4.1 -- so a correct
+# install of the webview can still have no `deinterleave`. The first sound the
+# client plays then logs "GStreamer element deinterleave not found" followed by a
+# cascade of GObject criticals from the null element. Audio only: the window, the
+# game and the agent bridge all work without it.
+have_gst_element() {
+    command -v gst-inspect-1.0 >/dev/null 2>&1 || return 1
+    gst-inspect-1.0 "$1" >/dev/null 2>&1
 }
 
 detect_pm() {
@@ -65,6 +76,7 @@ pkg_for() {
                 webkit) echo "webkit2gtk-4.1" ;;
                 gtk)    echo "gtk3" ;;
                 xdg)    echo "xdg-utils" ;;
+                media)  echo "gst-plugins-good" ;;
             esac ;;
         apt)
             case "$key" in
@@ -76,6 +88,7 @@ pkg_for() {
                 webkit) echo "libwebkit2gtk-4.1-0" ;;
                 gtk)    echo "libgtk-3-0" ;;
                 xdg)    echo "xdg-utils" ;;
+                media)  echo "gstreamer1.0-plugins-good" ;;
             esac ;;
         dnf)
             case "$key" in
@@ -87,6 +100,7 @@ pkg_for() {
                 webkit) echo "webkit2gtk4.1" ;;
                 gtk)    echo "gtk3" ;;
                 xdg)    echo "xdg-utils" ;;
+                media)  echo "gstreamer1-plugins-good" ;;
             esac ;;
     esac
 }
@@ -111,6 +125,7 @@ have go      && echo "  [ok] go $(go version 2>/dev/null | cut -d' ' -f3)"  || a
 have python3 && echo "  [ok] python3 $(python3 --version 2>/dev/null)"      || add_missing python "python3"
 have git-lfs && echo "  [ok] git-lfs $(git-lfs version 2>/dev/null | cut -d' ' -f1)" || add_missing lfs "git-lfs"
 have_webkit  && echo "  [ok] libwebkit2gtk-4.1 present"                     || add_missing webkit "webkit2gtk-4.1"
+have_gst_element deinterleave && echo "  [ok] gst-plugins-good (webview audio)" || add_missing media "gst-plugins-good"
 have xdg-open && echo "  [ok] xdg-open present"                             || add_missing xdg "xdg-utils"
 
 # git-lfs matters even when the binary is installed: the filters only run when
