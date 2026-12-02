@@ -47,7 +47,6 @@ ENTRYPOINTS = [
 # live_test_after_build.py, not a dead research skeleton.
 EXPLICIT_CLEANUP_PATHS = [
     "research",
-    "dofus-network/data/last_gate_run.json",
     "corpus/train.jsonl",
     "corpus/val.jsonl",
     # Only tests the research/ skeletons above; orphaned by their removal.
