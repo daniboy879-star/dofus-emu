@@ -18,11 +18,11 @@ const path = require('path');
 const { requestThrough } = require('./proxy_tunnel');
 
 const TARGET_HOST = process.env.DOFUS_LOGIN_HOST || 'dt-proxy-production-login.ankama-games.com';
-const TARGET_PORT = 443;
+const TARGET_PORT = parseInt(process.env.DOFUS_LOGIN_PORT || '443', 10);
 const UA = 'Mozilla/5.0 (Linux; Android 10; SM-A515F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.5615.137 Mobile Safari/537.36';
 
-const INPUT = process.argv[2] || 'proxies.txt';
-const OUTPUT = process.argv[3] || 'proxies_ok.txt';
+const INPUT = process.env.DOFUS_PROXY_INPUT || process.argv[2] || 'proxies.txt';
+const OUTPUT = process.env.DOFUS_PROXY_OUTPUT || process.argv[3] || 'proxies_ok.txt';
 const PATHS = (process.argv[4] || '/build/primus.js,/config.json').split(',').map(s => s.trim()).filter(Boolean);
 const TIMEOUT_MS = parseInt(process.argv[5] || '8000', 10);
 const CONCURRENCY = 50;

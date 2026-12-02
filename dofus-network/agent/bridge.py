@@ -24,7 +24,7 @@ from generated.contracts import validate_bridge_health
 import logging
 logger = logging.getLogger(__name__)
 
-DEFAULT_PORT = 8893
+DEFAULT_PORT = int(os.environ.get("DOFUS_BRIDGE_PORT", "8893"))
 
 # A direct opener, for every call to this machine.
 #

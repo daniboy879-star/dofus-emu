@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using DofusFarm.Engine;
 using DofusFarm.Native;
 using DofusFarm.UI;
@@ -15,6 +16,9 @@ namespace DofusFarm
         private static Process _webServer;
         private static AgentDirectiveBridge _bridge;
         private static LinuxWebViewBackend _backend;
+        private static FarmEngine _engine;
+        private static ProxySupervisor _proxySupervisor;
+        private static FarmWatchdog _watchdog;
 
         public static int Main(string[] args)
         {
@@ -45,21 +49,29 @@ namespace DofusFarm
                 _bridge.Start();
                 Console.WriteLine("[DofusFarm.Linux] bridge: http://127.0.0.1:" + _bridge.Port + "/agent/health");
 
+                // Start engine + supervisor + watchdog
+                _engine = new FarmEngine();
+                _proxySupervisor = ProxySupervisor.Instance;
+                _proxySupervisor.Bind(_engine, msg => Console.WriteLine(msg));
+                _proxySupervisor.Start();
+                _watchdog = new FarmWatchdog(_engine);
+                _watchdog.OnLog += msg => Console.WriteLine(msg);
+                _watchdog.Start();
+
                 bool headless = HasFlag(args, "--headless") || HasFlag(args, "--no-window");
 
                 if (!headless)
                 {
-                    string instanceId = GetArg(args, "--launch") ?? "dofus-01";
-                    LaunchInstance(instanceId, repoRoot);
-                }
-                else
-                {
-                    Console.WriteLine("[DofusFarm.Linux] Headless mode: bridge+web server only (no GUI window)");
+                    // Shared Photino Control Center — identical UI on Windows and Linux.
+                    return ControlCenter.Run(args, repoRoot, _backend, _engine,
+                        _proxySupervisor, _watchdog, _bridge);
                 }
 
+                Console.WriteLine("[DofusFarm.Linux] Headless mode: bridge+web server only (no GUI window)");
                 Console.WriteLine("[DofusFarm.Linux] Running. Ctrl+C to stop.");
                 Console.CancelKeyPress += (_, e) => { e.Cancel = true; Shutdown(); Environment.Exit(0); };
                 while (true) Thread.Sleep(1000);
+                return 0;
             }
             catch (Exception ex)
             {
@@ -205,7 +217,6 @@ namespace DofusFarm
             foreach (var c in candidates)
             {
                 if (Path.IsPathRooted(c) && File.Exists(c)) return c;
-                // bare command - let Process.Start resolve it
                 if (!Path.IsPathRooted(c)) return c;
             }
             return isWindows ? "python" : "python3";

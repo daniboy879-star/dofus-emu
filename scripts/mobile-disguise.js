@@ -3204,7 +3204,12 @@
         window.__FarmBot = FarmBot;
         try {
             if (typeof window.__agentFightBrain === 'undefined') {
-                window.__agentFightBrain = 'http://127.0.0.1:8891';
+                try {
+                    const _cfg = window.Config || {};
+                    window.__agentFightBrain = _cfg.fightBrainUrl || 'http://127.0.0.1:8891';
+                } catch (e) {
+                    window.__agentFightBrain = 'http://127.0.0.1:8891';
+                }
             }
         } catch (e) {}
     } catch(e) {}

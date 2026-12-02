@@ -40,9 +40,11 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-ASSET_ROOT = REPO_ROOT / "asset_cache" / "files" / "dofustouch.cdn.ankama.com" / "assets"
+ASSET_ROOT = Path(os.environ.get("DOFUS_ASSET_CACHE_ROOT",
+                 str(REPO_ROOT / "asset_cache" / "files" / "dofustouch.cdn.ankama.com" / "assets")))
 OUT_DIR = REPO_ROOT / "dofus-network" / "data" / "maps"
-CDN = "https://dofustouch.cdn.ankama.com/assets/{build}/maps/{map_id}.json"
+CDN = os.environ.get("DOFUS_MAP_CDN_BASE_URL",
+                     "https://dofustouch.cdn.ankama.com/assets/{build}/maps/{map_id}.json")
 
 NEIGHBOUR_KEYS = ("topNeighbourId", "bottomNeighbourId",
                   "leftNeighbourId", "rightNeighbourId")

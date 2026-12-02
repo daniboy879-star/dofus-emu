@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Diagnostics;
-using Microsoft.Win32;
+using DofusFarm;
 
 namespace DofusFarm.Hardware
 {
@@ -12,32 +12,23 @@ namespace DofusFarm.Hardware
         public int LogicalThreads = Math.Max(1, Environment.ProcessorCount);
         public double HostRamGB = 8.0;
         public double FreeRamGB = 4.0;
-        public string GpuName = "DirectX / OpenGL Hardware GPU";
+        public string GpuName = "Unknown GPU";
         public string GpuDriver = "Unknown";
         public string Recommendation = "";
 
-        // ------------------------------------------------------------------
-        // WMI-free detection (registry + kernel32 only).
-        // The previous implementation fired 4 WMI queries, each spawning a
-        // wmiprvse.exe host process with a 3s timeout (up to a 12s stall and
-        // handle churn on every Detect() call). These native calls return in
-        // ~1-5 ms total with zero child processes and zero WMI handles.
-        // ------------------------------------------------------------------
         public static HardwareSpecs Detect()
         {
             HardwareSpecs specs = new HardwareSpecs();
 
-            // --- CPU: logical threads + physical cores ---
+            // --- CPU: logical threads ---
             specs.LogicalThreads = Math.Max(1, Environment.ProcessorCount);
+
+#if WINDOWS
             specs.PhysicalCores = Math.Max(1, CountPhysicalCores());
 
             try
             {
-                // HKLM\HARDWARE is populated by the kernel at boot: instant read.
-                object cpuName = Registry.GetValue(
-                    @"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0",
-                    "ProcessorNameString", null);
-                string cName = cpuName == null ? "" : cpuName.ToString().Trim();
+                string cName = AppConfig.Current.Get("CpuName", "").Trim();
                 if (cName.Length > 0) specs.CpuName = cName;
             }
             catch (Exception ex) { Debug.WriteLine("[WARN] HardwareSpecs.Detect: " + ex.Message); }
@@ -58,34 +49,17 @@ namespace DofusFarm.Hardware
 
             try
             {
-                // The display-adapter class key is the exact registry source that
-                // Win32_VideoController reads from; querying it directly skips the
-                // WMI service hop entirely.
-                using (RegistryKey root = Registry.LocalMachine.OpenSubKey(
-                    @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
-                {
-                    if (root != null)
-                    {
-                        for (int i = 0; i < 16; i++)
-                        {
-                            using (RegistryKey sub = root.OpenSubKey(i.ToString("0000")))
-                            {
-                                if (sub == null) continue;
-                                object descObj = sub.GetValue("DriverDesc");
-                                string desc = descObj == null ? "" : descObj.ToString().Trim();
-                                if (desc.Length == 0) continue;
-                                string lower = desc.ToLower();
-                                if (lower.Contains("basic") || lower.Contains("remote")) continue;
-                                specs.GpuName = desc;
-                                object verObj = sub.GetValue("DriverVersion");
-                                specs.GpuDriver = verObj == null ? "" : verObj.ToString().Trim();
-                                break;
-                            }
-                        }
-                    }
-                }
+                string gpuName = AppConfig.Current.Get("GpuName", "").Trim();
+                string gpuDriver = AppConfig.Current.Get("GpuDriver", "").Trim();
+                if (gpuName.Length > 0) specs.GpuName = gpuName;
+                if (gpuDriver.Length > 0) specs.GpuDriver = gpuDriver;
             }
             catch (Exception ex) { Debug.WriteLine("[WARN] HardwareSpecs.Detect: " + ex.Message); }
+#else
+            specs.PhysicalCores = Math.Max(1, CountPhysicalCoresLinux());
+            DetectLinuxCpuName(specs);
+            DetectLinuxMemory(specs);
+#endif
 
             if (specs.HostRamGB <= 8.5)
             {
@@ -109,6 +83,86 @@ namespace DofusFarm.Hardware
             return specs;
         }
 
+#if LINUX
+        private static int CountPhysicalCoresLinux()
+        {
+            try
+            {
+                if (!System.IO.File.Exists("/proc/cpuinfo"))
+                    return Math.Max(1, Environment.ProcessorCount / 2);
+                var coreIds = new System.Collections.Generic.HashSet<string>();
+                foreach (string line in System.IO.File.ReadAllLines("/proc/cpuinfo"))
+                {
+                    if (line.StartsWith("cpu cores", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var parts = line.Split(new[] { ':' }, 2);
+                        if (parts.Length == 2 && int.TryParse(parts[1].Trim(), out int c))
+                            return Math.Max(1, c);
+                    }
+                    else if (line.StartsWith("core id", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var parts = line.Split(new[] { ':' }, 2);
+                        if (parts.Length == 2)
+                            coreIds.Add(parts[1].Trim());
+                    }
+                }
+                if (coreIds.Count > 0) return coreIds.Count;
+                return Math.Max(1, Environment.ProcessorCount / 2);
+            }
+            catch
+            {
+                return Math.Max(1, Environment.ProcessorCount / 2);
+            }
+        }
+
+        private static void DetectLinuxCpuName(HardwareSpecs specs)
+        {
+            try
+            {
+                if (!System.IO.File.Exists("/proc/cpuinfo")) return;
+                foreach (string line in System.IO.File.ReadAllLines("/proc/cpuinfo"))
+                {
+                    if (line.StartsWith("model name", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var parts = line.Split(new[] { ':' }, 2);
+                        if (parts.Length == 2)
+                        {
+                            string name = parts[1].Trim();
+                            if (name.Length > 0) specs.CpuName = name;
+                            return;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void DetectLinuxMemory(HardwareSpecs specs)
+        {
+            try
+            {
+                if (!System.IO.File.Exists("/proc/meminfo")) return;
+                long totalKb = 0, availKb = 0;
+                foreach (string line in System.IO.File.ReadAllLines("/proc/meminfo"))
+                {
+                    if (line.StartsWith("MemTotal:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var parts = line.Split(new[] { ' ', '\t' }, System.StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length >= 2 && long.TryParse(parts[1], out totalKb))
+                            specs.HostRamGB = Math.Round(totalKb / (1024.0 * 1024.0), 1);
+                    }
+                    else if (line.StartsWith("MemAvailable:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var parts = line.Split(new[] { ' ', '\t' }, System.StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length >= 2 && long.TryParse(parts[1], out availKb))
+                            specs.FreeRamGB = Math.Round(availKb / (1024.0 * 1024.0), 1);
+                    }
+                }
+            }
+            catch { }
+        }
+#endif
+
         // Counts physical (HT-ignoring) cores via GetLogicalProcessorInformationEx first: the
         // legacy single-group API below fails outright on machines with >64 logical processors
         // (big farm servers), where ProcessorCount/2 was a wrong guess rather than a count.
@@ -118,6 +172,7 @@ namespace DofusFarm.Hardware
 
         internal static int CountPhysicalCoresEx()
         {
+#if WINDOWS
             int len = 0;
             GetLogicalProcessorInformationEx(0, IntPtr.Zero, ref len);
             if (len <= 0) return 0;
@@ -138,10 +193,14 @@ namespace DofusFarm.Hardware
                 return cores;
             }
             finally { Marshal.FreeHGlobal(buf); }
+#else
+            return CountPhysicalCoresLinux();
+#endif
         }
 
         private static int CountPhysicalCores()
         {
+#if WINDOWS
             try
             {
                 int ex = CountPhysicalCoresEx();
@@ -181,8 +240,12 @@ namespace DofusFarm.Hardware
             {
                 if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
             }
+#else
+            return CountPhysicalCoresLinux();
+#endif
         }
 
+#if WINDOWS
         #region Native interop (replaces System.Management / WMI)
 
         [StructLayout(LayoutKind.Sequential)]
@@ -215,7 +278,6 @@ namespace DofusFarm.Hardware
         private static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
 
         #endregion
+#endif
     }
 }
-
-

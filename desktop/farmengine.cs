@@ -18,7 +18,6 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Win32;
 using DofusFarm.Native;
 
 namespace DofusFarm.Engine {
@@ -468,7 +467,7 @@ namespace DofusFarm.Engine {
 
         public string GetConfiguredGpuMode() {
             try {
-                string m = (Platform.Host.RegistryGetValue(RegKeyPath, "GpuMode", null) ?? "").ToString().Trim().ToLowerInvariant();
+                string m = (Platform.Host.ConfigGetValue("GpuMode", null) ?? "").ToString().Trim().ToLowerInvariant();
                 if (ValidGpuModes.Contains(m)) return m;
             } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
             return DetectBestGpuMode();
@@ -477,7 +476,7 @@ namespace DofusFarm.Engine {
         public void SetConfiguredGpuMode(string mode) {
             string m = (mode ?? "host").Trim().ToLowerInvariant();
             if (!ValidGpuModes.Contains(m)) m = "host";
-            try { Platform.Host.RegistrySetValue(RegKeyPath, "GpuMode", m); } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
+            try { Platform.Host.ConfigSetValue("GpuMode", m); } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
             try {
                 if (Directory.Exists(AvdHome)) {
                     foreach (string d in Directory.EnumerateDirectories(AvdHome, "dofus-*.avd")) {
@@ -513,14 +512,16 @@ namespace DofusFarm.Engine {
             if (_vulkanProbeChecked) return _vulkanProbeAvailable;
             _vulkanProbeChecked = true;
             try {
-                object val = Platform.Host.RegistryGetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Khronos\Vulkan\Drivers", "", null)
-                    ?? Platform.Host.RegistryGetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Khronos\Vulkan\ImplicitLayers", "", null);
+                object val = Platform.Host.ConfigGetValue("Vulkan:Drivers", null)
+                    ?? Platform.Host.ConfigGetValue("Vulkan:ImplicitLayers", null);
                 if (val != null && val.ToString().Trim().Length > 0) {
                     _vulkanProbeAvailable = true;
                     return true;
                 }
+#if WINDOWS
                 string root = Environment.GetFolderPath(Environment.SpecialFolder.System);
                 _vulkanProbeAvailable = !string.IsNullOrEmpty(root) && File.Exists(Path.Combine(root, "vulkan-1.dll"));
+#endif
             } catch { _vulkanProbeAvailable = false; }
             return _vulkanProbeAvailable;
         }
@@ -548,7 +549,7 @@ namespace DofusFarm.Engine {
 
         private string GetRegistrySdkPath() {
             try {
-                object val = Platform.Host.RegistryGetValue(RegKeyPath, "InstallPath", null);
+                object val = Platform.Host.ConfigGetValue("InstallPath", null);
                 if (val != null) {
                     string p1 = Path.Combine(val.ToString(), "sdk"), p2 = Path.Combine(p1, "sdk");
                     return File.Exists(Path.Combine(p2, @"platform-tools\adb.exe")) && !File.Exists(Path.Combine(p1, @"platform-tools\adb.exe")) ? p2 : p1;
@@ -999,6 +1000,7 @@ namespace DofusFarm.Engine {
         }
 
         private static string WarpCliPath() {
+#if WINDOWS
             try {
                 string cli = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
                     "Cloudflare", "Cloudflare WARP", "warp-cli.exe");
@@ -1010,6 +1012,9 @@ namespace DofusFarm.Engine {
                 Trace.WriteLine("[FarmEngine] WarpCliPath failed: " + ex.Message);
                 return null;
             }
+#else
+            return null;
+#endif
         }
 
         private static bool EnsureSystemWarp(NetworkSettings s, Action<string> logger) {
@@ -2713,7 +2718,7 @@ namespace DofusFarm.Engine {
             foreach (string pName in new[] { "qemu-system-x86_64", "emulator" }) {
                 try {
                     foreach (Process p in Process.GetProcessesByName(pName))
-                        using (p) { try { if (wmiOk && !farmPids.Contains(p.Id)) continue; if (!p.WaitForExit(4500)) { p.Kill(); p.WaitForExit(1000); } } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); } }
+                        using (p) { try { if (!farmPids.Contains(p.Id)) continue; if (!p.WaitForExit(4500)) { p.Kill(); p.WaitForExit(1000); } } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); } }
                 } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
             }
             KillProcessesByName("dofus-net-proxy", 1000);

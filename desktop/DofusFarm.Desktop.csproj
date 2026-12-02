@@ -27,10 +27,14 @@
 
   <ItemGroup>
     <PackageReference Include="Photino.NET" Version="4.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.0" />
   </ItemGroup>
 
   <!-- Cross-platform core for Linux -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <Compile Include="AppConfig.cs" />
+    <Compile Include="ControlCenter.cs" />
     <Compile Include="IClientBackend.cs" />
     <Compile Include="IAgentBridgeHost.cs" />
     <Compile Include="agentbridge.cs" />
@@ -38,13 +42,34 @@
     <Compile Include="localsecret.cs" />
     <Compile Include="uidispatcher.cs" />
     <Compile Include="uithread.cs" />
+    <Compile Include="Platform.cs" />
+    <Compile Include="Ini.cs" />
+    <Compile Include="netsettings.cs" />
+    <Compile Include="runtimesettings.cs" />
+    <Compile Include="farmengine.cs" />
+    <Compile Include="proxysupervisor.cs" />
+    <Compile Include="watchdog.cs" />
+    <Compile Include="prioritygovernor.cs" />
+    <Compile Include="AccountIsolation.cs" />
+    <Compile Include="DynamicVersionResolver.cs" />
+    <Compile Include="EmulatorBackend.cs" />
+    <Compile Include="clientbundle.cs" />
+    <Compile Include="hardware.cs" />
+    <Compile Include="BootState.cs" />
+    <Compile Include="PythonLocator.cs" />
+    <Compile Include="NetPill.cs" />
     <Compile Include="generated/contracts.cs" Condition="Exists('generated/contracts.cs')" />
-    <Compile Include="Linux/**/*.cs" />
+    <Compile Include="Linux/LinuxProgram.cs" />
+    <Compile Include="Linux/LinuxClientWindow.cs" />
+    <Compile Include="Linux/LinuxWebViewBackend.cs" />
   </ItemGroup>
 
   <!-- Windows build: all original desktop files -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
     <Compile Include="AccountIsolation.cs" />
+    <Compile Include="AppConfig.cs" />
+    <Compile Include="ControlCenter.cs" />
+    <Compile Include="Platform.cs" />
     <Compile Include="agentbridge.cs" />
     <Compile Include="BootState.cs" />
     <Compile Include="clientbundle.cs" />

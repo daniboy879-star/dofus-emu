@@ -28,14 +28,14 @@ const path = require('path');
 const { requestThrough } = require('./proxy_tunnel');
 
 const ROOT = path.resolve(__dirname, '..');
-const F_POOL = path.join(ROOT, 'proxies.txt');
-const F_RAW = path.join(ROOT, 'proxies_raw.txt');
-const F_STATE = path.join(ROOT, 'proxy_pool_state.json');
-const F_LOG = path.join(ROOT, 'proxy_pool.log');
-const F_BACKUP = path.join(ROOT, 'proxies_backup_premanager.txt');
+const F_POOL = path.join(ROOT, process.env.DOFUS_PROXY_POOL_FILE || 'proxies.txt');
+const F_RAW = path.join(ROOT, process.env.DOFUS_PROXY_RAW_FILE || 'proxies_raw.txt');
+const F_STATE = path.join(ROOT, process.env.DOFUS_PROXY_STATE_FILE || 'proxy_pool_state.json');
+const F_LOG = path.join(ROOT, process.env.DOFUS_PROXY_LOG_FILE || 'proxy_pool.log');
+const F_BACKUP = path.join(ROOT, process.env.DOFUS_PROXY_BACKUP_FILE || 'proxies_backup_premanager.txt');
 
 const TARGET_HOST = process.env.DOFUS_LOGIN_HOST || 'dt-proxy-production-login.ankama-games.com';
-const TARGET_PORT = 443;
+const TARGET_PORT = parseInt(process.env.DOFUS_LOGIN_PORT || '443', 10);
 const TARGET_PATHS = ['/build/primus.js', '/config.json'];
 const UA = 'Mozilla/5.0 (Linux; Android 10; SM-A515F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.5615.137 Mobile Safari/537.36';
 const TUNNEL = { timeoutMs: TIMEOUT_MS, targetHost: TARGET_HOST, targetPort: TARGET_PORT, userAgent: UA };

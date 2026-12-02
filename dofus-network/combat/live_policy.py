@@ -38,7 +38,8 @@ from combat.plan_value import (board_encounter, _empty_spell_row,
                                _player_spell_rows)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CHECKPOINT = REPO_ROOT / "models" / "encounter_selfplay.pkl"
+DEFAULT_CHECKPOINT = Path(os.environ.get("DOFUS_ENCOUNTER_CHECKPOINT",
+                        str(REPO_ROOT / "models" / "encounter_selfplay.pkl")))
 
 # The 30M grid ranker is OFF by default, and that is a measured decision rather
 # than caution. On 121 distinct recorded boards, against the solver it was

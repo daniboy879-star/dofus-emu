@@ -105,7 +105,7 @@ namespace DofusFarm.Engine
             var pids = RunningPids();
             if (pids.Count > 0)
             {
-                DofusFarm.Native.Win32.ApplyFarmLayout(pids, edgeToEdge);
+                DofusFarm.Native.Platform.Host.ApplyFarmLayout(pids, edgeToEdge);
             }
         }
 
@@ -114,7 +114,7 @@ namespace DofusFarm.Engine
             var pids = RunningPids();
             if (pids.Count > 0)
             {
-                DofusFarm.Native.Win32.ApplyCascadeLayout(pids);
+                DofusFarm.Native.Platform.Host.ApplyCascadeLayout(pids);
             }
         }
 

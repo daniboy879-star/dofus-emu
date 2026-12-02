@@ -52,7 +52,7 @@ const server = http.createServer(async (req, res) => {
     if (raw) {
       pendingOAuthUrl = raw;
     } else if (parsedUrl.search) {
-      pendingOAuthUrl = 'dofustouch://authorized' + parsedUrl.search;
+      pendingOAuthUrl = process.env.DOFUS_REDIRECT_URI || 'dofustouch://authorized' + parsedUrl.search;
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end('<!doctype html><html><body><p>Login authorized. You can close this tab.</p><script>window.close();</script></body></html>');

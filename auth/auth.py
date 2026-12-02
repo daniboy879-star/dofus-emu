@@ -15,6 +15,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import secrets
 import sys
 import time
@@ -28,6 +29,13 @@ ROOT = Path(__file__).resolve().parent.parent
 TOKEN_FILE = ROOT / "auth" / "token.json"
 STATE_FILE = ROOT / "auth" / "pending_auth.json"
 UA = "Mozilla/5.0 (Linux; Android 10; SM-A515F Build/QP1A.190711.020) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.5615.137 Mobile Safari/537.36"
+
+ANKAMA_TOKEN_URL = os.environ.get("ANKAMA_TOKEN_URL", "https://auth.ankama.com/token")
+DOFUS_ORIGIN_URL = os.environ.get("DOFUS_ORIGIN_URL", "https://www.dofus-touch.com")
+ANKAMA_LOGIN_URL = os.environ.get("ANKAMA_LOGIN_URL", "https://auth.ankama.com/login")
+DOFUS_REDIRECT_URI = os.environ.get("DOFUS_REDIRECT_URI", "dofustouch://authorized")
+DOFUS_OAUTH_POLL_URL = os.environ.get("DOFUS_OAUTH_POLL_URL",
+                                      "http://127.0.0.1:8765/__oauth_poll")
 
 
 def pkce() -> tuple[str, str]:
@@ -56,9 +64,9 @@ def refresh(tok: dict) -> dict:
         raise RuntimeError("no refresh_token")
     form = {"grant_type": "refresh_token", "client_id": tok.get("client_id", "18"), "refresh_token": rt}
     headers = {"Content-Type": "application/x-www-form-urlencoded", "User-Agent": UA,
-               "Origin": "https://www.dofus-touch.com", "Referer": "https://www.dofus-touch.com/",
+               "Origin": DOFUS_ORIGIN_URL, "Referer": DOFUS_ORIGIN_URL + "/",
                "X-Requested-With": "com.ankama.dofustouch"}
-    r = requests.post("https://auth.ankama.com/token", data=form, headers=headers, timeout=30)
+    r = requests.post(ANKAMA_TOKEN_URL, data=form, headers=headers, timeout=30)
     if r.status_code != 200:
         raise RuntimeError(f"refresh HTTP {r.status_code}: {r.text[:300]}")
     data = r.json()
@@ -79,9 +87,9 @@ def exchange(code: str, verifier: str, redirect_uri: str) -> dict:
     form = {"grant_type": "authorization_code", "client_id": "18", "code": code,
             "code_verifier": verifier, "redirect_uri": redirect_uri}
     headers = {"Content-Type": "application/x-www-form-urlencoded", "User-Agent": UA,
-               "Origin": "https://www.dofus-touch.com", "Referer": "https://www.dofus-touch.com/",
+               "Origin": DOFUS_ORIGIN_URL, "Referer": DOFUS_ORIGIN_URL + "/",
                "X-Requested-With": "com.ankama.dofustouch"}
-    r = requests.post("https://auth.ankama.com/token", data=form, headers=headers, timeout=30)
+    r = requests.post(ANKAMA_TOKEN_URL, data=form, headers=headers, timeout=30)
     if r.status_code != 200:
         raise RuntimeError(f"exchange HTTP {r.status_code}: {r.text[:500]}")
     data = r.json()
@@ -101,7 +109,7 @@ def poll_local_code(timeout_s: int) -> str | None:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen("http://127.0.0.1:8765/__oauth_poll", timeout=2) as r:
+            with urllib.request.urlopen(DOFUS_OAUTH_POLL_URL, timeout=2) as r:
                 obj = json.loads(r.read().decode("utf-8"))
             url = obj.get("url")
             if url:
@@ -117,7 +125,7 @@ def poll_local_code(timeout_s: int) -> str | None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--redirect-uri", default="dofustouch://authorized")
+    ap.add_argument("--redirect-uri", default=DOFUS_REDIRECT_URI)
     ap.add_argument("--code", help="authorization code or full deeplink URL; skips browser wait")
     ap.add_argument("--wait", type=int, default=300, help="seconds to wait for local deeplink callback")
     ap.add_argument("--print-url", action="store_true", help="print auth URL and exit (for human/browser handoff)")
@@ -139,13 +147,13 @@ def main() -> int:
     state = {"verifier": verifier, "challenge": challenge, "redirect_uri": args.redirect_uri, "created": time.time()}
     STATE_FILE.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
 
-    auth_url = "https://auth.ankama.com/login?" + urllib.parse.urlencode({
+    auth_url = ANKAMA_LOGIN_URL + "?" + urllib.parse.urlencode({
         "client_id": "18",
         "redirect_uri": args.redirect_uri,
         "code_challenge": challenge,
         "code_challenge_method": "S256",
         "response_type": "code",
-        "origin_tracker": "https://www.dofus-touch.com/",
+        "origin_tracker": DOFUS_ORIGIN_URL + "/",
     })
     print(auth_url)
     if args.print_url:

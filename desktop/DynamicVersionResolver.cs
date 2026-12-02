@@ -43,7 +43,7 @@ namespace DofusFarm.Engine
         public static readonly string DefaultVersionCode =
             FirstNonEmpty(Environment.GetEnvironmentVariable("DOFUS_VERSION_CODE"), "3014003");
         public static readonly string DefaultBuildVersion =
-            FirstNonEmpty(Environment.GetEnvironmentVariable("DOFUS_BUILD_VERSION"), "1.74.13");
+            FirstNonEmpty(Environment.GetEnvironmentVariable("DOFUS_BUILD_VERSION"), "1.75.0");
 
         private static string FirstNonEmpty(string first, string second)
         {

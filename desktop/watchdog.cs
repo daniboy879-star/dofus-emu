@@ -269,7 +269,7 @@ namespace DofusFarm.Engine
             {
                 if (live.IsRunning && live.Pid > 0) pids.Add(live.Pid);
             }
-            if (pids.Count > 0) Win32.ApplyFarmLayout(pids, true);
+            if (pids.Count > 0) Platform.Host.ApplyFarmLayout(pids, true);
         }
 
         public void CheckAndHeal()

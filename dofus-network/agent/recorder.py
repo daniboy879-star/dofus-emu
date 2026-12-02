@@ -15,6 +15,7 @@ run for weeks without filling the disk.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
 import time
@@ -29,7 +30,8 @@ from agent.jsonio import loads as _fast_loads
 logger = logging.getLogger("dofus.agent.recorder")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_ROOT = REPO_ROOT / "trajectories"
+DEFAULT_ROOT = Path(os.environ.get("DOFUS_TRAJECTORIES_DIR",
+                                   str(REPO_ROOT / "trajectories")))
 
 # Exact key names (case-insensitive) whose values must never reach disk.
 REDACT_KEYS = {

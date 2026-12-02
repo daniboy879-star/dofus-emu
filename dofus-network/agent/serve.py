@@ -456,12 +456,15 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent.serve", description="Dofus agent HTTP service.")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8895)
+    parser.add_argument("--host", default=os.environ.get("DOFUS_AGENT_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int,
+                        default=int(os.environ.get("DOFUS_AGENT_PORT", "8895")))
     parser.add_argument("--instance", default="default")
     parser.add_argument("--recorder-dir", type=Path,
                         default=REPO_ROOT / "trajectories")
-    parser.add_argument("--sentinel-url", default="http://127.0.0.1:8890")
+    parser.add_argument("--sentinel-url",
+                        default=os.environ.get("DOFUS_SENTINEL_URL",
+                                               "http://127.0.0.1:8890"))
     parser.add_argument("--directive-url", default=None,
                         help="default: the port the app published to bridge_port.txt")
     parser.add_argument("--schedule", action="store_true",

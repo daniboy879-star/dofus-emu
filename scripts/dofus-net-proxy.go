@@ -50,6 +50,7 @@ var (
 	upstreamFallbackOnce   sync.Once
 	virtualHostRewriteOnce sync.Once
 	loginHost              = func() string { if v := os.Getenv("DOFUS_LOGIN_HOST"); v != "" { return v }; return "dt-proxy-production-login.ankama-games.com" }()
+	ipLookupURL            = func() string { if v := os.Getenv("DOFUS_IP_LOOKUP_URL"); v != "" { return v }; return "http://ip-api.com/json/?fields=status,message,country,city,isp,org,as,query,mobile,proxy,hosting" }()
 	reHeadOpen             = regexp.MustCompile(`(?i)<head[^>]*>`)
 	reHeadClose            = regexp.MustCompile(`(?i)</head>`)
 	reHtmlOpen             = regexp.MustCompile(`(?i)<html[^>]*>`)
@@ -1442,7 +1443,7 @@ func (p *ProxyServer) auditOutboundIP() []byte {
 		},
 		Timeout: 6 * time.Second,
 	}
-	resp, err := client.Get("http://ip-api.com/json/?fields=status,message,country,city,isp,org,as,query,mobile,proxy,hosting")
+	resp, err := client.Get(ipLookupURL)
 	if err != nil {
 		return errResp(err.Error(), "LOOKUP_OFFLINE")
 	}
@@ -3248,8 +3249,18 @@ func loadIniConfig(path string) map[string]string {
 func main() {
 	cfgPath := configArgValue(os.Args[1:], "config")
 	cfg := loadIniConfig(cfgPath)
-	defStr := func(k, fb string) string { return cmp.Or(cfg[k], fb) }
+	defStr := func(k, fb string) string {
+		if v := os.Getenv("DOFUS_" + strings.ToUpper(k)); v != "" {
+			return v
+		}
+		return cmp.Or(cfg[k], fb)
+	}
 	defInt := func(k string, fb int) int {
+		if v := os.Getenv("DOFUS_" + strings.ToUpper(k)); v != "" {
+			if n, err := strconv.Atoi(v); err == nil {
+				return n
+			}
+		}
 		if n, err := strconv.Atoi(cfg[k]); err == nil && cfg[k] != "" {
 			return n
 		}

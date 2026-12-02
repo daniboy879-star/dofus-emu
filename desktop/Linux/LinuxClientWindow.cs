@@ -35,7 +35,6 @@ namespace DofusFarm.Engine
             _thread = new Thread(ThreadMain);
             _thread.IsBackground = true;
             _thread.Name = "Photino-" + (_options.InstanceId ?? "client");
-            try { _thread.SetApartmentState(ApartmentState.STA); } catch { }
             _thread.Start();
         }
 

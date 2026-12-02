@@ -49,7 +49,8 @@ logger = logging.getLogger(__name__)
 # solver. The import stays lazy for the window that still matters: a fresh install has not run
 # `pip install -r requirements.txt` yet, so even numpy can be absent, and every handler already
 # treats `POLICY is None` as "solver only".
-DEFAULT_CHECKPOINT = REPO_ROOT / "dofus-network" / "models" / "encounter_selfplay.pkl"
+DEFAULT_CHECKPOINT = Path(os.environ.get("DOFUS_ENCOUNTER_CHECKPOINT",
+                        str(REPO_ROOT / "dofus-network" / "models" / "encounter_selfplay.pkl")))
 
 
 def _runtime_identity() -> Dict[str, object]:

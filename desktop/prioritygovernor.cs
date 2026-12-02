@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Runtime.InteropServices;
@@ -86,7 +87,11 @@ namespace DofusFarm.Engine
                     && (now - _parentsCacheUtc).TotalSeconds < ParentCacheSeconds)
                     return _parentsCache;
                 Dictionary<int, List<int>> fresh = null;
+#if WINDOWS
                 try { fresh = Win32.SnapshotParentMap(); } catch (Exception ex) { Debug.WriteLine("[WARN] prioritygovernor: " + ex.Message); }
+#else
+                fresh = new Dictionary<int, List<int>>();
+#endif
                 if (fresh != null)
                 {
                     _parentsCache = fresh;
@@ -250,6 +255,7 @@ namespace DofusFarm.Engine
             }
             try
             {
+#if WINDOWS
                 // Use OpenProcess + NtQueryInformationProcess to read the command line without WMI.
                 IntPtr hProcess = NativeMethods.OpenProcess(0x0400 | 0x0010, false, pid);
                 if (hProcess == IntPtr.Zero) return null;
@@ -315,6 +321,30 @@ namespace DofusFarm.Engine
                 {
                     NativeMethods.CloseHandle(hProcess);
                 }
+#else
+                // Linux: read /proc/<pid>/cmdline
+                try
+                {
+                    string cmdLinePath = "/proc/" + pid + "/cmdline";
+                    if (File.Exists(cmdLinePath))
+                    {
+                        string cmdLine = File.ReadAllText(cmdLinePath).Replace("\0", " ").Trim();
+                        if (!string.IsNullOrEmpty(cmdLine))
+                        {
+                            lock (_cmdLineLock)
+                            {
+                                if (!_cmdLineCache.ContainsKey(pid))
+                                {
+                                    if (_cmdLineCache.Count > 512) _cmdLineCache.Clear();
+                                    _cmdLineCache[pid] = cmdLine;
+                                }
+                            }
+                            return cmdLine;
+                        }
+                    }
+                }
+                catch { }
+#endif
             }
             catch { return null; }
             return null;
@@ -335,9 +365,14 @@ namespace DofusFarm.Engine
 
             try
             {
-                IntPtr hFg = Win32.GetForegroundWindow();
+                IntPtr hFg;
                 uint fgPid = 0;
+#if WINDOWS
+                hFg = Win32.GetForegroundWindow();
                 if (hFg != IntPtr.Zero) Win32.GetWindowThreadProcessId(hFg, out fgPid);
+#else
+                hFg = IntPtr.Zero;
+#endif
 
                 // One backend owns the session: the other process family cannot
                 // exist. Skipping its walk saves a full process-table scan every
@@ -391,8 +426,10 @@ namespace DofusFarm.Engine
                 // above is machine-wide, so without this filter the farm re-prioritised
                 // (and throttled) other applications' browsers.
                 HashSet<int> ownTree = null;
+#if WINDOWS
                 try { ownTree = Win32.GetProcessTrees(new[] { Process.GetCurrentProcess().Id }, parents); }
                 catch { ownTree = null; }
+#endif
                 HashSet<int> keep = new HashSet<int>();
                 if (ownTree != null)
                 {
@@ -435,8 +472,12 @@ namespace DofusFarm.Engine
                 HashSet<int> activeTree = null;
                 if (activeBrowserPid > 0)
                 {
+#if WINDOWS
                     try { activeTree = Win32.GetProcessTrees(new[] { activeBrowserPid }, parents); }
                     catch { activeTree = new HashSet<int> { activeBrowserPid }; }
+#else
+                    activeTree = new HashSet<int> { activeBrowserPid };
+#endif
                 }
 
                 if (activeBrowserPid > 0 && activeBrowserPid != _lastForegroundWvPid)
@@ -490,8 +531,12 @@ namespace DofusFarm.Engine
                             {
                                 // OpenProcess + SetProcessInformation + CloseHandle:
                                 // do it only when this process changes role.
+#if WINDOWS
                                 if (Win32.SetProcessPowerThrottling(p.Id, throttled))
                                     _throttleState[p.Id] = throttled;
+#else
+                                _throttleState[p.Id] = throttled;
+#endif
                             }
                         }
                     }
@@ -590,7 +635,11 @@ namespace DofusFarm.Engine
                 {
                     try
                     {
+#if WINDOWS
                         HashSet<int> tree = Win32.GetProcessTrees(new[] { (int)fgPid }, parents);
+#else
+                        HashSet<int> tree = new HashSet<int> { (int)fgPid };
+#endif
                         foreach (Process p in qemuProcs)
                         {
                             if (tree.Contains(p.Id))

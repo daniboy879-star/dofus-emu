@@ -45,8 +45,9 @@ def call(port: int, payload: dict, timeout: float = 20.0) -> dict:
     # never happens -- the symptom is "wake_login ran fine and nothing woke".
     headers = {"Content-Type": "application/json"}
     headers.update(local_headers())
+    host = os.environ.get("DOFUS_BRIDGE_HOST", "127.0.0.1")
     req = urllib.request.Request(
-        "http://127.0.0.1:%d/directive" % port,
+        "http://%s:%d/directive" % (host, port),
         data=json.dumps(payload).encode("utf-8"),
         headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -127,8 +128,9 @@ def start_loop(port: int, instance: str, goal: str) -> bool:
     try:
         headers = {"Content-Type": "application/json"}
         headers.update(local_headers())
+        brain_url = os.environ.get("DOFUS_BRAIN_URL", "http://127.0.0.1:8895")
         req = urllib.request.Request(
-            "http://127.0.0.1:8895/brain/start",
+            brain_url + "/brain/start",
             data=json.dumps({"instances": [instance], "goals": [goal],
                              "policy": "auto"}).encode("utf-8"),
             headers=headers, method="POST")

@@ -1,7 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+#if WINDOWS
+using Microsoft.Win32;
+using System.Reflection;
+#endif
+using DofusFarm;
 
 namespace DofusFarm.Native
 {
@@ -20,10 +26,10 @@ namespace DofusFarm.Native
         IEnumerable<int> GetProcessIdsByName(string name);
         /// <summary>Child PIDs of a process (toolhelp on Windows, empty/best-effort on Linux).</summary>
         IEnumerable<int> GetChildProcesses(int parentPid);
-        /// <summary>Registry read. Returns defaultValue when the platform has no registry.</summary>
-        object RegistryGetValue(string key, string valueName, object defaultValue);
-        /// <summary>Registry write. No-op when the platform has no registry.</summary>
-        void RegistrySetValue(string key, string valueName, object value);
+        /// <summary>Config read. Backed by AppConfig (JSON file) on both Windows and Linux.</summary>
+        object ConfigGetValue(string key, object defaultValue);
+        /// <summary>Config write. Backed by AppConfig (JSON file) on both Windows and Linux.</summary>
+        void ConfigSetValue(string key, object value);
         /// <summary>Video controller names (GPU detection). Empty on Linux.</summary>
         IList<string> GetVideoControllerNames();
         /// <summary>Total physical memory in MB. 0 when unavailable.</summary>
@@ -32,6 +38,8 @@ namespace DofusFarm.Native
         void QueryWmiProcesses(string whereClause, Action<int, string> onProc);
         /// <summary>Tile/focus instance windows. No-op on Linux (Photino windows self-manage).</summary>
         void ApplyFarmLayout(IList<int> pids, bool edgeToEdge);
+        /// <summary>Cascade instance windows. No-op on Linux.</summary>
+        void ApplyCascadeLayout(IList<int> pids);
     }
 
     public static class Platform
@@ -45,11 +53,7 @@ namespace DofusFarm.Native
     }
 
 #if WINDOWS
-    using System.Diagnostics;
-    using System.Management;
-    using Microsoft.Win32;
-
-    /// <summary>Windows implementation backed by Win32 API and the registry.</summary>
+    /// <summary>Windows implementation backed by Win32 API.</summary>
     public sealed class WindowsPlatformHost : IPlatformHost
     {
         public IntPtr FindDeviceWindow(int pid) => Win32.FindDeviceWindow(pid);
@@ -87,14 +91,42 @@ namespace DofusFarm.Native
                 if (pid != parentPid) yield return pid;
         }
 
-        public object RegistryGetValue(string key, string valueName, object defaultValue)
+        public object ConfigGetValue(string key, object defaultValue)
         {
-            try { return Registry.GetValue(key, valueName, defaultValue); } catch { return defaultValue; }
+            try { return AppConfig.Current.Get(key, defaultValue?.ToString()); } catch { return defaultValue; }
         }
 
-        public void RegistrySetValue(string key, string valueName, object value)
+        public void ConfigSetValue(string key, object value)
         {
-            try { Registry.SetValue(key, valueName, value); } catch { }
+            try { AppConfig.Current.Set(key, value?.ToString()); } catch { }
+        }
+
+        private static object GetProp(object obj, string name)
+        {
+            try { return obj.GetType().GetProperty(name).GetValue(obj, null); } catch { return null; }
+        }
+
+        private static void QueryWmi(string query, int timeoutSec, Action<object> onObject)
+        {
+            Type searcherType = Type.GetType("System.Management.ManagementObjectSearcher, System.Management", false);
+            if (searcherType == null) return;
+            IDisposable searcher = null;
+            try
+            {
+                object instance = Activator.CreateInstance(searcherType, query);
+                searcher = instance as IDisposable;
+                object options = searcherType.GetProperty("Options").GetValue(instance, null);
+                if (options != null)
+                    options.GetType().GetProperty("Timeout").SetValue(options, TimeSpan.FromSeconds(timeoutSec), null);
+                var collection = searcherType.GetMethod("Get", Type.EmptyTypes).Invoke(instance, null) as System.Collections.IEnumerable;
+                if (collection == null) return;
+                foreach (object raw in collection)
+                {
+                    try { onObject(raw); } catch { }
+                }
+            }
+            catch (Exception ex) { Debug.WriteLine("[WARN] WindowsPlatformHost.QueryWmi: " + ex.Message); }
+            finally { if (searcher != null) searcher.Dispose(); }
         }
 
         public IList<string> GetVideoControllerNames()
@@ -102,9 +134,9 @@ namespace DofusFarm.Native
             try
             {
                 var names = new List<string>();
-                var searcher = new ManagementObjectSearcher("SELECT Name FROM Win32_VideoController");
-                foreach (var raw in searcher.Get())
-                    names.Add((raw["Name"] ?? "").ToString());
+                QueryWmi("SELECT Name FROM Win32_VideoController", 5, mo => {
+                    try { names.Add((GetProp(mo, "Name") ?? "").ToString()); } catch { }
+                });
                 return names;
             }
             catch { return new List<string>(); }
@@ -112,43 +144,38 @@ namespace DofusFarm.Native
 
         public long GetTotalPhysicalMemoryMb()
         {
+            long bytes = 0;
             try
             {
-                var searcher = new ManagementObjectSearcher("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem");
-                foreach (var raw in searcher.Get())
-                {
-                    long v;
-                    if (long.TryParse((raw["TotalPhysicalMemory"] ?? "0").ToString(), out v))
-                        return v / (1024 * 1024);
-                }
+                QueryWmi("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem", 4, mo => {
+                    try { long v; if (long.TryParse((GetProp(mo, "TotalPhysicalMemory") ?? "0").ToString(), out v)) bytes = v; } catch { }
+                });
             }
             catch { }
-            return 0;
+            return bytes > 0 ? bytes / (1024 * 1024) : 0;
         }
 
         public void QueryWmiProcesses(string whereClause, Action<int, string> onProc)
         {
-            try
-            {
-                var searcher = new ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process WHERE " + whereClause);
-                searcher.Options.Timeout = TimeSpan.FromSeconds(2);
-                foreach (var raw in searcher.Get())
-                {
-                    try { onProc(Convert.ToInt32(raw["ProcessId"]), (raw["CommandLine"] ?? "").ToString()); } catch { }
-                }
-            }
-            catch { }
+            QueryWmi("SELECT ProcessId, CommandLine FROM Win32_Process WHERE " + whereClause, 2, raw => {
+                try { onProc(Convert.ToInt32(raw.GetType().GetProperty("ProcessId").GetValue(raw, null)), (raw.GetType().GetProperty("CommandLine").GetValue(raw, null) ?? "").ToString()); } catch { }
+            });
         }
 
         public void ApplyFarmLayout(IList<int> pids, bool edgeToEdge)
         {
             try { Win32.ApplyFarmLayout(pids, edgeToEdge); } catch { }
         }
+
+        public void ApplyCascadeLayout(IList<int> pids)
+        {
+            try { Win32.ApplyCascadeLayout(pids); } catch { }
+        }
     }
 #endif
 
 #if LINUX
-    /// <summary>Linux implementation: no-op window/registry/WMI, cross-platform file ops.</summary>
+    /// <summary>Linux implementation: no-op window/WMI, cross-platform file ops.</summary>
     public sealed class LinuxPlatformHost : IPlatformHost
     {
         public IntPtr FindDeviceWindow(int pid) => IntPtr.Zero;
@@ -161,14 +188,10 @@ namespace DofusFarm.Native
         {
             try
             {
-                if (File.Exists(dst)) File.Delete(dst);
-                File.CreateHardLink(dst, src);
+                File.Copy(src, dst, true);
                 return true;
             }
-            catch
-            {
-                try { File.Copy(src, dst, true); return true; } catch { return false; }
-            }
+            catch { return false; }
         }
 
         public IEnumerable<int> GetProcessIdsByName(string name)
@@ -181,9 +204,15 @@ namespace DofusFarm.Native
 
         public IEnumerable<int> GetChildProcesses(int parentPid) { yield break; }
 
-        public object RegistryGetValue(string key, string valueName, object defaultValue) => defaultValue;
+        public object ConfigGetValue(string key, object defaultValue)
+        {
+            try { return AppConfig.Current.Get(key, defaultValue?.ToString()); } catch { return defaultValue; }
+        }
 
-        public void RegistrySetValue(string key, string valueName, object value) { }
+        public void ConfigSetValue(string key, object value)
+        {
+            try { AppConfig.Current.Set(key, value?.ToString()); } catch { }
+        }
 
         public IList<string> GetVideoControllerNames() { return new List<string>(); }
 
@@ -211,5 +240,8 @@ namespace DofusFarm.Native
         public void QueryWmiProcesses(string whereClause, Action<int, string> onProc) { }
 
         public void ApplyFarmLayout(IList<int> pids, bool edgeToEdge) { }
+
+        public void ApplyCascadeLayout(IList<int> pids) { }
     }
 #endif
+}

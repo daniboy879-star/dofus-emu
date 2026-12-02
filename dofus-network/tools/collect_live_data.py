@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-BRAIN = "http://127.0.0.1:8895"
+BRAIN = os.environ.get("DOFUS_BRAIN_URL", "http://127.0.0.1:8895")
 
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
