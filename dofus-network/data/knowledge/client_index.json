@@ -1,6 +1,6 @@
 {
  "manifest": {
-  "checked_at": "2026-12-01T20:05:29",
+  "checked_at": "2026-12-02T16:24:25",
   "conflicts": {},
   "fields": {
    "map_id": {
@@ -42,9 +42,9 @@
     "size": 67134173
    },
    {
-    "mtime": 1796134916,
+    "mtime": 1796224982,
     "name": "dofus-01.jsonl",
-    "size": 52613060
+    "size": 52613734
    },
    {
     "mtime": 1796134936,

@@ -18,6 +18,20 @@ class DecisionResult:
     mask_only_scores: list[dict[str, Any]] | None = None
 
 
+def _mask_only_score(cand: dict[str, Any]) -> float:
+    """Mask-only baseline score: fraction of passed predicates (decision layer).
+
+    Previously computed inside ``agent.predicates.mask_candidates``; the
+    legality layer emits only hard invariants, scoring lives here.
+    """
+    pv = cand.get("pre_vector") or {}
+    total = len(pv)
+    passed = sum(1 for v in pv.values() if v)
+    if total:
+        return float(passed / total)
+    return 1.0 if cand.get("blocked") is None else 0.0
+
+
 def select_action(
     obs: dict[str, Any],
     target: dict[str, Any],
@@ -53,7 +67,7 @@ def select_action(
         {
             "tool": c.get("tool", ""),
             "args": c.get("args", {}),
-            "mask_only_score": float(c.get("mask_only_score", 0.0)),
+            "mask_only_score": _mask_only_score(c),
             "is_legal": bool(c.get("is_legal", False)),
         }
         for c in all_annotated

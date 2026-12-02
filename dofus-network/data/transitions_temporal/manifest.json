@@ -49,11 +49,12 @@
   "2026-11-19": 3,
   "2026-11-20": 1,
   "2026-11-21": 23,
-  "2026-11-22": 150
+  "2026-11-22": 150,
+  "2026-12-02": 1
  },
  "explored_actions": 0,
  "hours": 9.273,
- "instance_days": 48,
+ "instance_days": 49,
  "label_rule": "source-identified actions use their latest evidence revision; unconfirmed outcomes stay unknown; read deltas have no inferred owner",
  "label_version": 4,
  "labeler_sha": "d466fda2aca9",
@@ -107,15 +108,15 @@
    },
    "direction": {
     "failed_pct": 0.5,
-    "moved": 79,
-    "moved_pct": 38.9,
-    "n": 203
+    "moved": 76,
+    "moved_pct": 38.0,
+    "n": 200
    },
    "map": {
     "failed_pct": 0.0,
-    "moved": 81,
-    "moved_pct": 82.7,
-    "n": 98
+    "moved": 79,
+    "moved_pct": 82.3,
+    "n": 96
    }
   },
   "train": {
@@ -134,22 +135,22 @@
    "map": {
     "failed_pct": 0.0,
     "moved": 276,
-    "moved_pct": 80.2,
-    "n": 344
+    "moved_pct": 79.5,
+    "n": 347
    }
   },
   "val": {
    "direction": {
     "failed_pct": 0.0,
-    "moved": 29,
-    "moved_pct": 72.5,
-    "n": 40
+    "moved": 32,
+    "moved_pct": 74.4,
+    "n": 43
    },
    "map": {
     "failed_pct": 0.0,
-    "moved": 56,
-    "moved_pct": 77.8,
-    "n": 72
+    "moved": 58,
+    "moved_pct": 81.7,
+    "n": 71
    }
   }
  },
@@ -278,20 +279,20 @@
  "reads": 4535,
  "reads_that_saw_a_change": 198,
  "ready_multi_rows": 6240,
- "rows": 11146,
- "rows_built": 11146,
- "segments": 661,
- "span_days": 32,
+ "rows": 11147,
+ "rows_built": 11147,
+ "segments": 662,
+ "span_days": 42,
  "split_actions": {
-  "test": 773,
-  "train": 5299,
-  "val": 418
+  "test": 764,
+  "train": 5302,
+  "val": 424
  },
  "split_policy": "temporal",
  "split_rows": {
-  "test": 1007,
-  "train": 9701,
-  "val": 438
+  "test": 999,
+  "train": 9705,
+  "val": 443
  },
  "with_observation_pair": 11025,
  "x_coverage_pct": 98.0

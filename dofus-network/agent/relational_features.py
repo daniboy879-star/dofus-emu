@@ -17,12 +17,20 @@ def compute_relational_features(
     ui = obs.get("ui") if isinstance(obs.get("ui"), dict) else {}
     resources = obs.get("resources") or obs.get("interactives") or []
 
+    dialog = obs.get("dialog") if isinstance(obs.get("dialog"), dict) else {}
+    dialog_open = bool(
+        ui.get("dialog_open")
+        or obs.get("dialog_open")
+        or obs.get("in_dialog")
+        or dialog.get("open")
+        or obs.get("dialog_options")
+    )
     return {
         "on_target_map": bool(cur_map is not None and tgt_map is not None and cur_map == tgt_map),
         "target_npc_visible": bool(tgt_npc is not None and any(
             (n.get("id") == tgt_npc if isinstance(n, dict) else n == tgt_npc) for n in npcs
         )),
-        "dialog_open": bool(ui.get("dialog_open") or obs.get("dialog_open")),
+        "dialog_open": dialog_open,
         "interactive_in_range": bool(len(resources) > 0),
         "last_failure_class": str(last_failure_class or "none"),
         "steps_since_world_change": int(steps_since_world_change),

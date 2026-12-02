@@ -51,6 +51,16 @@ def evaluate_predicates(
             pre["not_settling"] = not bool(obs.get("settling"))
         if "quest_active" in obs:
             pre["quest_active"] = bool(obs.get("quest_active"))
+        dialog = obs.get("dialog") if isinstance(obs.get("dialog"), dict) else {}
+        ui = obs.get("ui") if isinstance(obs.get("ui"), dict) else {}
+        dialog_open = bool(
+            obs.get("dialog_open")
+            or obs.get("in_dialog")
+            or dialog.get("open")
+            or ui.get("dialog_open")
+            or obs.get("dialog_options")
+        )
+        pre["dialog_open"] = dialog_open
         if "npc_id" in a:
             pre["npc_or_step_target_present"] = bool(a.get("npc_id"))
         elif "npcs" in obs and not obs.get("npcs") and not a.get("step_id"):
@@ -87,7 +97,11 @@ def mask_candidates(
     """Run every candidate (tool, args) through evaluate_predicates.
 
     Returns (legal_candidates, all_annotated_candidates) where each entry
-    carries ``pre_vector`` and ``is_legal``.
+    carries ``pre_vector``, ``is_legal`` and ``blocked``.
+
+    Legality layer only: no soft ranking score is emitted here. The
+    mask-only baseline score (fraction of passed predicates) is a decision
+    signal computed in ``agent.policy_loop`` from ``pre_vector``.
     """
     legal = []
     annotated = []
@@ -95,16 +109,13 @@ def mask_candidates(
         tool = cand.get("tool", "")
         args = cand.get("args") or {}
         pre_vec, blocked = evaluate_predicates(tool, args, observation)
-        pre_total = len(pre_vec)
-        pre_pass = sum(1 for v in pre_vec.values() if v)
-        mask_only_score = (pre_pass / pre_total) if pre_total else (1.0 if blocked is None else 0.0)
         entry = {
             **cand,
             "pre_vector": pre_vec,
             "is_legal": blocked is None,
             "blocked": blocked,
-            "mask_only_score": float(mask_only_score),
         }
+        entry.pop("mask_only_score", None)
         annotated.append(entry)
         if entry["is_legal"]:
             legal.append(entry)

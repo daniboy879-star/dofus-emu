@@ -49,11 +49,12 @@
   "2026-11-19": 3,
   "2026-11-20": 1,
   "2026-11-21": 23,
-  "2026-11-22": 150
+  "2026-11-22": 150,
+  "2026-12-02": 1
  },
  "explored_actions": 0,
  "hours": 9.273,
- "instance_days": 48,
+ "instance_days": 49,
  "label_rule": "source-identified actions use their latest evidence revision; unconfirmed outcomes stay unknown; read deltas have no inferred owner",
  "label_version": 4,
  "labeler_sha": "d466fda2aca9",
@@ -278,10 +279,10 @@
  "reads": 4535,
  "reads_that_saw_a_change": 198,
  "ready_multi_rows": 6240,
- "rows": 11146,
- "rows_built": 11146,
- "segments": 661,
- "span_days": 32,
+ "rows": 11147,
+ "rows_built": 11147,
+ "segments": 662,
+ "span_days": 42,
  "split_actions": {
   "test": 974,
   "train": 4543,
@@ -290,7 +291,7 @@
  "split_policy": "hash",
  "split_rows": {
   "test": 1214,
-  "train": 8707,
+  "train": 8708,
   "val": 1225
  },
  "with_observation_pair": 11025,

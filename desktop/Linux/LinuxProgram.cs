@@ -1,5 +1,6 @@
 #if LINUX
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -22,6 +23,9 @@ namespace DofusFarm
                 Console.WriteLine("[DofusFarm.Linux] repo: " + repoRoot);
 
                 UiThread.Capture();
+
+                // Dependencies: check and auto-install if missing
+                EnsureLinuxDependencies();
 
                 // Goal 3: sync client build at startup
                 RunSyncClientBuild(repoRoot);
@@ -202,6 +206,201 @@ namespace DofusFarm
                 if (!Path.IsPathRooted(c)) return c;
             }
             return isWindows ? "python" : "python3";
+        }
+
+        private static void EnsureLinuxDependencies()
+        {
+            try
+            {
+                var missing = new List<string>();
+                var missingPackages = new List<string>();
+
+                // WebKitGTK 4.1 (Photino.NET 4.x native dependency)
+                if (!HasLibrary("libwebkit2gtk-4.1.so.0"))
+                {
+                    missing.Add("webkit2gtk-4.1 (libwebkit2gtk-4.1.so.0)");
+                    missingPackages.Add(GetPackageName("webkit2gtk-4.1"));
+                }
+
+                // node (for linux-web-server.js)
+                if (!CommandExists("node"))
+                {
+                    missing.Add("node");
+                    missingPackages.Add(GetPackageName("nodejs"));
+                }
+
+                // python3 (for sync_client_build.py, autopilot)
+                if (!CommandExists("python3") && !CommandExists("python"))
+                {
+                    missing.Add("python3");
+                    missingPackages.Add(GetPackageName("python3"));
+                }
+
+                if (missing.Count == 0)
+                {
+                    Console.WriteLine("[DEPS] all required Linux dependencies present");
+                    return;
+                }
+
+                Console.WriteLine("[DEPS] missing: " + string.Join(", ", missing));
+                string pm = DetectPackageManager();
+                if (string.IsNullOrEmpty(pm))
+                {
+                    Console.WriteLine("[DEPS] no supported package manager found (apt-get/dnf/pacman). Install manually: " + string.Join(", ", missing));
+                    return;
+                }
+
+                string installCmd = BuildInstallCommand(pm, missingPackages);
+                Console.WriteLine("[DEPS] attempting auto-install: " + installCmd);
+
+                if (!CanSudoNonInteractive() && !Environment.UserInteractive)
+                {
+                    Console.WriteLine("[DEPS] sudo not available non-interactively. Run manually: " + installCmd);
+                    return;
+                }
+
+                int rc = RunShell(installCmd, 600000);
+                if (rc == 0)
+                {
+                    Console.WriteLine("[DEPS] install completed");
+                }
+                else
+                {
+                    Console.WriteLine("[DEPS] auto-install failed (exit " + rc + "). Run manually: " + installCmd);
+                }
+
+                // Re-check
+                var stillMissing = new List<string>();
+                if (!HasLibrary("libwebkit2gtk-4.1.so.0")) stillMissing.Add("libwebkit2gtk-4.1.so.0");
+                if (!CommandExists("node")) stillMissing.Add("node");
+                if (!CommandExists("python3") && !CommandExists("python")) stillMissing.Add("python3");
+                if (stillMissing.Count > 0)
+                    Console.WriteLine("[DEPS] still missing after install attempt: " + string.Join(", ", stillMissing));
+                else
+                    Console.WriteLine("[DEPS] dependency check OK");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[DEPS] check failed: " + ex.Message);
+            }
+        }
+
+        private static bool HasLibrary(string soName)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("ldconfig", "-p") { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+                using (var p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    string outp = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(5000);
+                    if (outp.IndexOf(soName, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                }
+            }
+            catch { }
+            // Fallback: common paths
+            string[] dirs = { "/usr/lib", "/usr/lib64", "/lib", "/lib64", "/usr/local/lib" };
+            foreach (var d in dirs)
+            {
+                try { if (Directory.Exists(d) && Directory.GetFiles(d, soName + "*").Length > 0) return true; } catch { }
+            }
+            return false;
+        }
+
+        private static bool CommandExists(string name)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("which", name) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+                using (var p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    p.WaitForExit(3000);
+                    return p.ExitCode == 0;
+                }
+            }
+            catch { return false; }
+        }
+
+        private static string DetectPackageManager()
+        {
+            if (CommandExists("apt-get")) return "apt";
+            if (CommandExists("dnf")) return "dnf";
+            if (CommandExists("pacman")) return "pacman";
+            return "";
+        }
+
+        private static string GetPackageName(string key)
+        {
+            string pm = DetectPackageManager();
+            switch (key)
+            {
+                case "webkit2gtk-4.1":
+                    if (pm == "apt") return "libwebkit2gtk-4.1-0";
+                    if (pm == "dnf") return "webkit2gtk4.1";
+                    return "webkit2gtk-4.1"; // pacman/arch
+                case "nodejs":
+                    if (pm == "pacman") return "nodejs";
+                    return "nodejs";
+                case "python3":
+                    if (pm == "pacman") return "python";
+                    return "python3";
+                default:
+                    return key;
+            }
+        }
+
+        private static string BuildInstallCommand(string pm, List<string> packages)
+        {
+            string pkgs = string.Join(" ", packages);
+            if (pm == "apt") return "sudo apt-get update && sudo apt-get install -y " + pkgs;
+            if (pm == "dnf") return "sudo dnf install -y " + pkgs;
+            if (pm == "pacman") return "sudo pacman -S --noconfirm --needed " + pkgs;
+            return "";
+        }
+
+        private static bool CanSudoNonInteractive()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("sudo", "-n true") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+                using (var p = Process.Start(psi)) { if (p == null) return false; p.WaitForExit(3000); return p.ExitCode == 0; }
+            }
+            catch { return false; }
+        }
+
+        private static int RunShell(string cmd, int timeoutMs)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("bash")
+                {
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                psi.ArgumentList.Add("-lc");
+                psi.ArgumentList.Add(cmd);
+                using (var p = Process.Start(psi))
+                {
+                    if (p == null) return -1;
+                    p.OutputDataReceived += (_, e) => { if (e.Data != null) Console.WriteLine("[DEPS] " + e.Data); };
+                    p.ErrorDataReceived += (_, e) => { if (e.Data != null) Console.WriteLine("[DEPS:err] " + e.Data); };
+                    try { p.BeginOutputReadLine(); } catch { }
+                    try { p.BeginErrorReadLine(); } catch { }
+                    if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } return -1; }
+                    return p.ExitCode;
+                }
+            }
+            catch (Exception ex) { Console.WriteLine("[DEPS] shell failed: " + ex.Message); return -1; }
+        }
+
+        private static string QuoteBash(string s)
+        {
+            if (s == null) return "''";
+            return "'" + s.Replace("'", "'\"'\"'") + "'";
         }
 
         private static string FindRepoRoot()
