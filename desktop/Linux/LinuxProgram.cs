@@ -65,7 +65,7 @@ namespace DofusFarm
                 {
                     try
                     {
-                        // Shared Photino Control Center — identical UI on Windows and Linux.
+                        // Photino Control Center — identical UI on Windows and Linux.
                         return ControlCenter.Run(args, repoRoot, _backend, _engine,
                             _proxySupervisor, _watchdog, _bridge);
                     }
@@ -119,7 +119,7 @@ namespace DofusFarm
 
         private static string SlotToInstance(int slot)
         {
-            if (slot <= 0) return Environment.GetEnvironmentVariable("DOFUS_DEFAULT_INSTANCE") ?? "dofus-01";
+            if (slot <= 0) return "dofus-01";
             return "dofus-" + slot.ToString("D2");
         }
 
@@ -142,15 +142,7 @@ namespace DofusFarm
                     return;
                 }
             }
-            catch (System.Net.Sockets.SocketException ex) when (ex.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionRefused)
-            {
-                // Connection refused means the server is not running or not listening yet
-                // Other socket errors may indicate a different issue
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[WARN] Web server check error: {ex.Message}");
-            }
+            catch { }
 
             var psi = new ProcessStartInfo();
             psi.FileName = "node";
@@ -341,22 +333,12 @@ namespace DofusFarm
                     if (outp.IndexOf(soName, StringComparison.OrdinalIgnoreCase) >= 0) return true;
                 }
             }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[WARN] HasLibrary check failed: {ex.Message}");
-            }
+            catch { }
             // Fallback: common paths
             string[] dirs = { "/usr/lib", "/usr/lib64", "/lib", "/lib64", "/usr/local/lib" };
             foreach (var d in dirs)
             {
-                try
-                {
-                    if (Directory.Exists(d) && Directory.GetFiles(d, soName + "*").Length > 0) return true;
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"[WARN] Library check fallback error in {d}: {ex.Message}");
-                }
+                try { if (Directory.Exists(d) && Directory.GetFiles(d, soName + "*").Length > 0) return true; } catch { }
             }
             return false;
         }
@@ -373,11 +355,7 @@ namespace DofusFarm
                     return p.ExitCode == 0;
                 }
             }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[WARN] CommandExists check failed for '{name}': {ex.Message}");
-                return false;
-            }
+            catch { return false; }
         }
 
         private static string DetectPackageManager()

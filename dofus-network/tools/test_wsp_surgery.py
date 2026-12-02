@@ -74,7 +74,8 @@ def toy_onnx(folder):
     model.ir_version = 8
     path, sidecar = folder / "base.onnx", folder / "base.json"
     onnx.save(model, str(path))
-    sidecar.write_text(json.dumps({"arch": "mlp", "features": 42, "tools": ["nav.goto", "quest.advance"]}))
+    sidecar.write_text(json.dumps({"arch": "mlp", "features": 42, "tools": ["nav.goto", "quest.advance"]}),
+                       encoding="utf-8")
     return path, sidecar
 
 
@@ -86,11 +87,11 @@ class MicroscopeScoreboardTests(unittest.TestCase):
             before = model.read_bytes()
             rows, _ = rows_and_tools(20)
             source = folder / "source.jsonl"
-            source.write_text("\n".join(json.dumps(r) for r in rows))
+            source.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
             lock = surgery.split_episodes(source, folder)
             original_diag = ws.read_val_rows(Path(lock["diagnose_errors"]["path"]))
             result = surgery.dump_raw(folder, model, sidecar)
-            raw = json.loads(Path(result["tensors"]).read_text())
+            raw = json.loads(Path(result["tensors"]).read_text(encoding="utf-8"))
             self.assertEqual(raw["tensors"][0]["values"], np.zeros((2, 42)).tolist())
             failures = ws.read_val_rows(Path(result["failing_rows"]))
             expected = [i for i, r in enumerate(original_diag) if r["y"] == 1]
@@ -107,7 +108,7 @@ class MicroscopeScoreboardTests(unittest.TestCase):
             folder = Path(tmp)
             rows, _ = rows_and_tools()
             source = folder / "source.jsonl"
-            source.write_text("\n".join(json.dumps(r) for r in reversed(rows)))
+            source.write_text("\n".join(json.dumps(r) for r in reversed(rows)), encoding="utf-8")
             lock = surgery.split_episodes(source, folder)
             groups = [lock[n] for n in ("diagnose_errors", "search_val", "frozen_temporal_test")]
             sets = [set(g["episodes"]) for g in groups]
@@ -122,9 +123,10 @@ class MicroscopeScoreboardTests(unittest.TestCase):
             folder = archive / "old"
             folder.mkdir()
             source = archive / "source.jsonl"
-            source.write_text("{}\n")
-            (folder / "unsealed_once.json").write_text("{}")
-            (folder / "split_lock.json").write_text(json.dumps({"source_sha256": ws.sha256_file(source)}))
+            source.write_text("{}\n", encoding="utf-8")
+            (folder / "unsealed_once.json").write_text("{}", encoding="utf-8")
+            (folder / "split_lock.json").write_text(json.dumps({"source_sha256": ws.sha256_file(source)}),
+                                                    encoding="utf-8")
             with self.assertRaises(ValueError):
                 surgery.assert_unused_source(source, archive)
             with patch.object(ws, "candidate_verdict") as scorer:
@@ -229,10 +231,11 @@ class MicroscopeScoreboardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             split, base, reference, candidate, pin = [folder / n for n in ("split.jsonl", "base.onnx", "reference.onnx", "candidate.onnx", "pin.json")]
-            split.write_text("\n".join(json.dumps(r) for r in rows))
+            split.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
             for path in (base, reference, candidate):
                 path.write_bytes(path.name.encode())
-            pin.write_text(json.dumps({"base": {"onnx_sha256": ws.sha256_file(base)}, "metrics": {"rows": 1000}}))
+            pin.write_text(json.dumps({"base": {"onnx_sha256": ws.sha256_file(base)}, "metrics": {"rows": 1000}}),
+                           encoding="utf-8")
             def export(path=base, sidecar=None):
                 return {"base": {"tools": tools, "arch": "mlp", "sha256": ws.sha256_file(path)}}
             with patch.object(ws, "BASE_ONNX", base), patch.object(ws, "PROVENANCE_PATH", pin), \

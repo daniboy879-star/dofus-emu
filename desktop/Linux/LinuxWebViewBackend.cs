@@ -30,6 +30,21 @@ namespace DofusFarm.Engine
             _externalLog = log;
         }
 
+        public LinuxWebViewBackend() : this(FindRepoRoot(), null) {}
+
+        private static string FindRepoRoot()
+        {
+            string dir = AppContext.BaseDirectory;
+            for (int i = 0; i < 8; i++)
+            {
+                if (Directory.Exists(Path.Combine(dir, "dofus-network"))) return dir;
+                var parent = Directory.GetParent(dir);
+                if (parent == null) break;
+                dir = parent.FullName;
+            }
+            return Directory.GetCurrentDirectory();
+        }
+
         public bool IsSupported(out string failureReason)
         {
             failureReason = null;

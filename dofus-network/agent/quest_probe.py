@@ -118,7 +118,8 @@ class QuestAdvanceProbe:
                 for f in self.frames
             ],
         }
-        path.write_text(json.dumps(rec, indent=2, ensure_ascii=False))
+        path.write_text(json.dumps(rec, indent=2, ensure_ascii=False),
+                        encoding="utf-8")
         return path
 
 

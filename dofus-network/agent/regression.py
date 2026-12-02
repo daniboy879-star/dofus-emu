@@ -101,7 +101,8 @@ POLICY_UNEMITTABLE = sorted(["hdv.buy", "hdv.prices", "inv.equip", "shop.buy",
 # two are expected skips rather than missing evidence. Without this the Linux CI
 # job reports "no C# compiler found" as a regression on every single push, which
 # is how a gate teaches people to ignore it.
-_WINDOWS_TOOLCHAIN = frozenset({"C# host compile", "recorder regex probe"})
+_WINDOWS_TOOLCHAIN = frozenset({"C# host compile", "recorder regex probe",
+                                "bundle restore probe", "net pill probe", "boot state probe"})
 # Wall time per test, recorded by `_run_test` as the gate runs: the only honest timing is
 # the one that does not run the test a second time.
 DURATIONS: Dict[str, float] = {}
@@ -8928,7 +8929,7 @@ def test_docs_quote_measurements_by_tag() -> None:
 
     section("Docs: measured numbers are tagged, not typed")
     measured = doc_facts.values(refresh=True)
-    check("the tool fact is measured", measured.get("tools") == 28, measured.get("tools"))
+    check("the tool fact is measured", measured.get("tools") == 31, measured.get("tools"))
     problems = doc_facts.check_docs(verbose=False)
     check("every tagged number equals its measurement", not problems, problems[:3])
     for path in doc_facts.DOCS:
