@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dofus-emu.local/schemas/session-meta.schema.json",
+  "title": "recon/sessions/<id>/meta.json",
+  "description": "Shape only. Corroboration (end_reason vs close record, clock vs mode, redaction, connect_mode evidence) is checked semantically.",
+  "type": "object",
+  "required": ["build", "clientBuildVersion", "end_reason"],
+  "properties": {
+    "session_id": { "type": "string" },
+    "instance": { "type": "string" },
+    "build": { "type": "string", "minLength": 1 },
+    "clientBuildVersion": { "type": ["string", "number"], "minLength": 1 },
+    "end_reason": { "enum": ["client_close", "server_close", "ping_timeout", "error"] },
+    "connect_mode": { "enum": ["browser_replay", "wss_direct"] },
+    "clock_source": { "enum": ["mitmproxy_wallclock", "page_wallclock"] },
+    "t0_wall": { "type": "string", "format": "date-time" },
+    "ticket_redacted": { "type": ["string", "null"] },
+    "picker_seed": { "type": ["integer", "null"] },
+    "pilot_maps": { "type": "array", "items": { "type": "integer" } },
+    "frames_export": { "type": "object" },
+    "client_version_id": { "type": ["string", "null"] },
+    "client_bundle_sha256": { "type": ["string", "null"] }
+  },
+  "additionalProperties": true
+}

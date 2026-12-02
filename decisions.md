@@ -147,3 +147,19 @@
   a `--lane generated` run is a fixture check and cannot promote a live ranker; promotion requires
   `--lane measured` rows (and measured is still blocked on capture).
 - `tools/test_ranker_bootstrap.py` pins determinism, stable seeds, coverage, narrowing, thresholds.
+
+## 2026-12-02 — JSON Schema extraction for shared record shapes (item 7)
+
+- `schemas/` holds shape-only JSON Schema (draft 2020-12): `frames-v1` (session_header +
+  connection_boundary + frame `oneOf`), `session-meta`, `decision`. Shape lives in one place;
+  `tools/schema_check.py` is the single loader/validator (`jsonschema`, errors returned not raised,
+  `available()`, `validate`, `validate_or_raise`; CLI `python3 tools/schema_check.py <schema> <file>`).
+- `tools/check_session_bundle.py` validates header/boundary/frame against `frames-v1`, `meta.json`
+  against `session-meta`, and each decision against `decision`, **and keeps** its semantic checks
+  (per-connection seq contiguity, boundary ordering/corroboration, `end_reason`/`connect_mode`
+  evidence, `frame_range` scoping + overlap, tool vocabulary, `verifier_build`, secret absence, farm
+  control). JSON Schema cannot express ordering, cross-file agreement, or absence-of-secret; those
+  stay in code. No `measured-decision-v1` schema was added: the real measured shape (`verdict`
+  object with `verifier_build`, `candidates`, `obs`, `build`) is checked semantically by
+  `tools/verify_corpus.py`, and a schema drafted against a guess would contradict it.
+- `tools/test_schema_check.py`.

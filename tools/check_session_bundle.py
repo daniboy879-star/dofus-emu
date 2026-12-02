@@ -29,6 +29,9 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import schema_check  # noqa: E402
+
 KIND_HEADER = "session_header"
 KIND_BOUNDARY = "connection_boundary"
 REDACTION_RE = re.compile(r"<(?:ticket:[^>]{0,80}|redacted:[^>]{0,40}|access_token:redacted)>")
@@ -369,6 +372,7 @@ def check_bundle(d: Path) -> list[str]:
     for k in ("build", "clientBuildVersion"):
         if not m.get(k):
             errors.append(f"meta.json: missing build stamp: {k}")
+    errors.extend(f"meta.json schema: {e}" for e in schema_check.validate(m, "session-meta"))
     end_reason = m.get("end_reason")
     if not end_reason:
         errors.append("meta.json: no end_reason")
@@ -384,6 +388,12 @@ def check_bundle(d: Path) -> list[str]:
         errors.append(str(e))
         raw_rows = []
     header, boundaries, fr = split_records(raw_rows)
+    # Shape is one JSON Schema (schemas/frames-v1.schema.json); the semantic
+    # invariants below (contiguity, ordering, boundary corroboration) stay in code.
+    if header is not None:
+        errors.extend(f"session_header schema: {e}" for e in schema_check.validate(header, "frames-v1"))
+    errors.extend(f"connection_boundary schema: {e}"
+                  for b in boundaries for e in schema_check.validate(b, "frames-v1"))
     if not fr:
         errors.append("frames.jsonl: no frame records")
     else:
@@ -393,6 +403,8 @@ def check_bundle(d: Path) -> list[str]:
                     errors.append(f"frames.jsonl[{i}]: missing {k}")
             if f.get("dir") not in ("in", "out"):
                 errors.append(f"frames.jsonl[{i}]: dir {f.get('dir')!r} not in {{in,out}}")
+            errors.extend(f"frames.jsonl[{i}] schema: {e}"
+                          for e in schema_check.validate(f, "frames-v1"))
         if not any(str(f.get("type", "")).find("MapComplementaryInformationsDataMessage") >= 0
                    for f in fr):
             errors.append("frames.jsonl: no MapComplementaryInformationsDataMessage")

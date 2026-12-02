@@ -4595,7 +4595,15 @@ class Autopilot:
         if isinstance(call, ToolCall):
             target.setdefault("action", call.tool)
             target.setdefault("tool", call.tool)
-            args = dict(call.args or {})
+            raw_args = getattr(call, "args", None)
+            args = dict(raw_args) if isinstance(raw_args, dict) else {}
+            target.setdefault("args", args)
+            target.setdefault("kind", {
+                "quest.advance": "quest",
+                "farm.start": "farm",
+                "fight.join": "fight",
+                "nav.goto": "nav",
+            }.get(call.tool, "action"))
             for k in ("quest_id", "questId", "step_id", "stepId", "objective_id", "objectiveId",
                       "npc_id", "npcId", "map_id", "mapId", "cell_id", "cellId", "expected_reply_ids"):
                 if k in args and args[k] is not None:
@@ -4668,12 +4676,14 @@ class Autopilot:
             logger.warning("[autopilot] measured policy modules unavailable: %s", exc)
             return call, None, decision_id
 
+        base_args = dict(base_call.args) if isinstance(getattr(base_call, "args", None), dict) else {}
         candidates: List[Dict[str, Any]] = []
         if isinstance(call, ToolCall):
-            candidates.append({"tool": call.tool, "args": dict(call.args or {})})
+            call_args = dict(call.args) if isinstance(getattr(call, "args", None), dict) else {}
+            candidates.append({"tool": call.tool, "args": call_args})
         for alt in ({"tool": "state.snapshot", "args": {}},
                     {"tool": "ui.close_window", "args": {}},
-                    {"tool": "quest.advance", "args": dict(base_call.args or {}) if base_call.tool == "quest.advance" else {}}):
+                    {"tool": "quest.advance", "args": dict(base_args) if base_call.tool == "quest.advance" else {}}):
             if not any(a.get("tool") == alt.get("tool") and a.get("args") == alt.get("args") for a in candidates):
                 candidates.append(alt)
 
@@ -4697,8 +4707,11 @@ class Autopilot:
 
         chosen = decision_result.chosen if isinstance(getattr(decision_result, "chosen", None), dict) else {}
         tool = str(chosen.get("tool") or base_call.tool)
-        args = dict(chosen.get("args") or {}) if isinstance(chosen.get("args"), dict) else dict(base_call.args or {})
-        measured_call = ToolCall(tool=tool, args=args, goal=getattr(base_call, "goal", goal), meta=getattr(base_call, "meta", None), why=getattr(base_call, "why", None))
+        args = dict(chosen.get("args") or {}) if isinstance(chosen.get("args"), dict) else dict(base_args)
+        try:
+            measured_call = ToolCall(tool=tool, args=args, goal=getattr(base_call, "goal", goal), meta=getattr(base_call, "meta", None), why=getattr(base_call, "why", None))
+        except Exception:
+            measured_call = base_call
 
         if tool == "quest.advance":
             self._measured_open_probe(decision_id, obs or {}, target)
@@ -4723,7 +4736,11 @@ class Autopilot:
         probe = getattr(self, "_measured_probes", {}).get(decision_id)
         if pending is None:
             return
-        if probe is not None and not probe.is_complete():
+        try:
+            probe_complete = probe is None or probe.is_complete()
+        except Exception:
+            probe_complete = True
+        if not probe_complete:
             # Keep pending until probe completes; requeue.
             self._measured_pending[decision_id] = pending
             return
@@ -4751,11 +4768,15 @@ class Autopilot:
                 self._measured_steps_since_world_change = 0
             else:
                 self._measured_steps_since_world_change += 1
+        decision_result = pending.get("decision_result")
+        logger_obj = getattr(self, "_measured_logger", None)
+        if decision_result is None or logger_obj is None:
+            return
         try:
-            self._measured_logger.log_step(
+            logger_obj.log_step(
                 decision_id=decision_id,
-                state=pending.get("state", {}),
-                decision_result=pending["decision_result"],
+                state=pending.get("state", {}) if isinstance(pending.get("state"), dict) else {},
+                decision_result=decision_result,
                 verifier_verdict=verifier_verdict,
                 delta=delta or {},
                 failure_class=failure_class,

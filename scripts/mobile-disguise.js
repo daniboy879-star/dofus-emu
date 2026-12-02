@@ -11351,6 +11351,17 @@
                 } catch (e) { saved = false; }
                 const snap = _agentSnapshot();
                 const out = { at_login: !(snap && snap.in_world), seen: seen.slice(0, 16),
+                            web_auth: {
+                                config_present: !!window.Config,
+                                config_webauth_present: !!(window.Config && window.Config.webAuth),
+                                auth_url: window.Config && window.Config.webAuth ? window.Config.webAuth.authUrl : null,
+                                module_present: typeof window.__webAuth !== 'undefined'
+                            },
+                            guest_registration: {
+                                available: typeof window.__dfRegisterGuest === 'function',
+                                saved: saved,
+                                guest_steps: guestSteps
+                            },
                             pressable: pressable.length, loginScreen_keys: lsKeys,
                             loginScreen_methods: lsMethod, guest_buttons: guestObj,
                             guest_steps: guestSteps,

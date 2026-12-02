@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dofus-emu.local/schemas/decision.schema.json",
+  "title": "recon/sessions/<id>/decisions.jsonl record",
+  "description": "Shape only. Window scoping, overlap, tool vocabulary, and unattributed quest.advance are semantic checks.",
+  "type": "object",
+  "required": ["tool"],
+  "properties": {
+    "decision_id": { "type": "string" },
+    "tool": { "type": "string", "minLength": 1 },
+    "connection_id": { "type": ["string", "null"] },
+    "frame_range": {
+      "type": ["array", "null"],
+      "items": { "type": "integer", "minimum": 0 },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "socket_live": { "type": "boolean" },
+    "obs": { "type": "object" },
+    "candidates": { "type": "array", "items": { "type": "object" } },
+    "verdict": { "type": ["object", "string"] }
+  },
+  "additionalProperties": true
+}

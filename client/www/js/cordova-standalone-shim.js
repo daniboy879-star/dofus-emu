@@ -2,6 +2,55 @@
     'use strict';
     console.log('[CordovaShim] Standalone Cordova environment shim initializing...');
 
+    // Some standalone boot orders initialize the bundle's WebAuth module before
+    // Config.webAuth exists. Its captured `O` then stays empty and produces
+    // same-origin URLs such as `/undefinedtoken/create-guest`. Repair the URL at
+    // the transport boundary using the real runtime config; do not invent a
+    // second auth flow or persist any token here.
+    function repairAuthUrl(value) {
+        if (typeof value !== 'string' || value.indexOf('undefined') === -1) return value;
+        // Only repair the specific malformed same-origin auth paths produced when
+        // WebAuth config is captured before it exists: /undefinedtoken/...,
+        // /undefinedlogin/..., /undefinedregister-direct/...
+        var m = /\/?undefined(token\/|login\/|register-direct\/)/.exec(value);
+        if (!m) return value;
+        var suffix = value.slice(m.index).replace(/^\/?undefined/, '');
+        var repaired = 'https://auth.ankama.com/' + suffix;
+        try {
+            var u = new URL(repaired);
+            var wa = window.Config && window.Config.webAuth;
+            if (u.searchParams.has('client_id') && (!u.searchParams.get('client_id') || u.searchParams.get('client_id') === 'undefined')) {
+                u.searchParams.set('client_id', String((wa && wa.clientId) || 18));
+            }
+            if (u.searchParams.has('redirect_uri') && (!u.searchParams.get('redirect_uri') || u.searchParams.get('redirect_uri') === 'undefined')) {
+                u.searchParams.set('redirect_uri', (wa && wa.browserLink) || 'https://dt-proxy-production-login.ankama-games.com/authorized');
+            }
+            if (u.searchParams.has('origin_tracker') && (!u.searchParams.get('origin_tracker') || u.searchParams.get('origin_tracker') === 'undefined')) {
+                u.searchParams.set('origin_tracker', (wa && wa.referer) || 'https://www.dofus-touch.com/');
+            }
+            return u.toString();
+        } catch (e) { return repaired; }
+    }
+
+    function repairAuthBody(body) {
+        if (typeof body !== 'string' || body.indexOf('undefined') === -1) return body;
+        try {
+            var p = new URLSearchParams(body);
+            var wa = window.Config && window.Config.webAuth;
+            if (p.has('client_id') && (!p.get('client_id') || p.get('client_id') === 'undefined')) {
+                p.set('client_id', String((wa && wa.clientId) || 18));
+            }
+            if (p.has('redirect_uri') && (!p.get('redirect_uri') || p.get('redirect_uri') === 'undefined')) {
+                p.set('redirect_uri', (wa && wa.browserLink) || 'https://dt-proxy-production-login.ankama-games.com/authorized');
+            }
+            return p.toString();
+        } catch (e) {
+            return body.replace(/client_id=undefined/g, 'client_id=18');
+        }
+    }
+
+    window.__dfRepairAuthUrl = repairAuthUrl;
+
     window.device = window.device || {
         model: 'SM-A515F',
         manufacturer: 'samsung',
@@ -389,9 +438,40 @@
                 window.fetch = function (input, init) {
                     var url = '';
                     try { url = typeof input === 'string' ? input : (input && input.url) || ''; } catch (e) {}
+                    var repairedUrl = repairAuthUrl(url);
+                    if (repairedUrl !== url) {
+                        if (typeof input === 'string') {
+                            input = repairedUrl;
+                            arguments[0] = repairedUrl;
+                            url = repairedUrl;
+                        } else if (input && typeof input.url === 'string') {
+                            try {
+                                // Request input: rebuild with repaired URL. Body is preserved
+                                // by Request copy when not overridden by init. Limit: body in
+                                // the original Request (not init) is not inspected/repaired.
+                                input = new Request(repairedUrl, input);
+                                arguments[0] = input;
+                                url = repairedUrl;
+                            } catch (eReq) {}
+                        }
+                    }
                     var interesting = url.indexOf('auth.ankama.com') !== -1 || url.indexOf('/token') !== -1 || url.indexOf('dt-proxy') !== -1;
                     var bodyStr = '';
-                    try { bodyStr = (init && typeof init.body === 'string') ? init.body : ''; } catch (e) {}
+                    var bodyKind = '';
+                    try {
+                        if (init && typeof init.body === 'string') { bodyStr = init.body; bodyKind = 'string'; }
+                        else if (init && typeof URLSearchParams !== 'undefined' && init.body instanceof URLSearchParams) {
+                            bodyStr = init.body.toString();
+                            bodyKind = 'urlsearchparams';
+                        }
+                        // Limit: FormData/Blob/ArrayBuffer/ReadableStream bodies are not
+                        // inspected; auth params in those forms are unlikely here.
+                    } catch (e) {}
+                    var repairedBody = repairAuthBody(bodyStr);
+                    if (repairedBody !== bodyStr && init) {
+                        init.body = repairedBody;
+                        bodyStr = repairedBody;
+                    }
                     if (interesting) authDiag('fetch ' + ((init && init.method) || 'GET') + ' ' + url.slice(0, 200) + ' creds=' + ((init && init.credentials) || '(default)') + (bodyStr ? ' body=' + bodyStr.slice(0, 400) : ''));
                     var p;
                     try {
