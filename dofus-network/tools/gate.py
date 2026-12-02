@@ -30,11 +30,6 @@ laptop, eight workers finished in 52 s but tripped a timing-sensitive
 than four and tripped the same benchmark. Raise it explicitly with ``--jobs``
 on a bigger machine; lower it if suites start swapping.
 
-Suites are submitted longest-first using durations from the previous run, kept
-in ``.gate-timings.json`` (machine-local, ignored by git). The first run has no
-cache and uses step order. A stale cache only changes start order, never a
-verdict. Measured gain at four workers: 57.2 s ideal step order -> 52.4 s.
-
 A suite that hangs is killed and reported as ``timeout`` rather than stalling
 the gate; a suite that fails prints the tail of its output. ``agent.regression``
 is an integration harness -- it drives a real client and runs minutes, not
@@ -196,37 +191,6 @@ def tail(text, lines=12):
     return "\n".join("    " + row for row in rows[-lines:])
 
 
-TIMINGS = ROOT / ".gate-timings.json"
-
-
-def load_timings():
-    """Last run's per-suite seconds, used only to choose submission order."""
-    try:
-        data = json.loads(TIMINGS.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            return {str(k): float(v) for k, v in data.items()
-                    if isinstance(v, (int, float)) and v >= 0}
-    except (OSError, ValueError, TypeError):
-        pass
-    return {}
-
-
-def save_timings(results):
-    """Remember measured durations for the next run's scheduling.
-
-    Durations are advisory input to the scheduler, never a verdict: a stale or
-    missing cache only changes the order suites start in. Timings are captured
-    while other suites run, so they are slightly inflated, but their *relative*
-    order is what matters and it is stable across runs.
-    """
-    try:
-        TIMINGS.write_text(json.dumps(
-            {row["suite"]: row["seconds"] for row in results},
-            indent=2, sort_keys=True), encoding="utf-8")
-    except OSError as exc:
-        print("could not write timing cache: %s" % exc)
-
-
 def execute(label, command, budget, args, env):
     """Run one step and classify it. Returns ``(result, output)``.
 
@@ -360,16 +324,14 @@ def main(argv=None):
             report(row, output)
             rows[_index], outputs[_index] = row, output
     else:
-        # Longest processing time first. The pool otherwise submits in step
-        # order, which leaves the 28s map-field suite until late and stretches
-        # the tail: measured on this tree, 57.2s -> 52.4s at four workers.
-        # First run has no cache and simply uses step order.
-        timings = load_timings()
-        submission = sorted(parallel, key=lambda item: -timings.get(item[1][0], 0))
-        print("running %d suites with %d workers (longest first)" % (len(parallel), jobs))
+        # Submit in step order. Longest-first looks better on paper (57.2s ->
+        # 52.4s by ideal packing) but is much worse in practice: clustering the
+        # four torch-heavy suites makes them contend for memory, inflating sum
+        # of suite time from 209s to 339s and wall time from 59s to 87s.
+        print("running %d suites with %d workers" % (len(parallel), jobs))
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
             futures = {}
-            for index, step in submission:
+            for index, step in parallel:
                 fut = pool.submit(execute, step[0], step[1], step[2], args, env)
                 futures[fut] = index
             for fut in concurrent.futures.as_completed(futures):
@@ -420,7 +382,6 @@ def main(argv=None):
             advisory_failed.append(label)
 
     elapsed = time.time() - started
-    save_timings(results)
     passed = sum(1 for row in results if row["verdict"] == "pass")
     if advisory_failed:
         print("\n%d/%d passed, %d advisory in %.1fs"

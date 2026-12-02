@@ -38,6 +38,8 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property, lru_cache
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
+from numba import njit
+
 from combat.damage_calculator import (
     CharacterStats,
     DofusDamageCalculator,
@@ -281,69 +283,122 @@ _CARDINAL_NEIGHBOURS = _neighbour_table(False)
 _DIAGONAL_NEIGHBOURS = _neighbour_table(True)
 
 
-def _js_round(value: float) -> float:
-    """Math.round semantics (half toward +infinity), not Python's banker's rounding."""
-    return math.floor(value + 0.5)
+@njit(cache=True)
+def _line_points_numba(x1, y1, x2, y2):
+    """Client getLine, compiled by Numba from prebuilt wheels.
 
-
-@lru_cache(maxsize=LRU_CACHE_LINE)
-def line_points(x1: int, y1: int, x2: int, y2: int) -> List[Tuple[int, int]]:
-    """Port of the client's getLine: origin-exclusive, target-inclusive cells.
-
-    Pure in its four coordinates; the solver asks for the same pair on many
-    turns, and the cached list is only read by ``has_los``.
+    This is the only implementation: there is no Python fallback and no
+    compiler toolchain. Numba's ``Math.round`` equivalent is inline because a
+    Python helper would be an untyped global in nopython mode. The rounding is
+    half toward +infinity, not Python's banker's rounding.
     """
-    out: List[Tuple[int, int]] = []
-    sx, sy = x1 + 0.5, y1 + 0.5
-    cx, cy = x2 + 0.5, y2 + 0.5
-    if abs(sx - cx) == abs(sy - cy):
-        steps = int(abs(sx - cx))
-        dx = 1 if cx > sx else -1
-        dy = 1 if cy > sy else -1
+    out = []
+
+    sx = x1 + 0.5
+    sy = y1 + 0.5
+    cx = x2 + 0.5
+    cy = y2 + 0.5
+    dx_total = cx - sx
+    dy_total = cy - sy
+
+    if abs(dx_total) == abs(dy_total):
+        steps = int(abs(dx_total))
+        dx = 1.0 if cx > sx else -1.0
+        dy = 1.0 if cy > sy else -1.0
         for _ in range(steps):
-            out.append((math.floor(sx + dx), math.floor(sy + dy)))
+            out.append((int(math.floor(sx + dx)), int(math.floor(sy + dy))))
             sx += dx
             sy += dy
         return out
 
-    along, across = "y", "x"
-    if abs(sx - cx) > abs(sy - cy):
-        along, across = "x", "y"
-    pos = {"x": sx, "y": sy}
-    end = {"x": cx, "y": cy}
-    steps = int(abs(pos[along] - end[along]))
-    step = {"x": 0.0, "y": 0.0}
-    step[along] = 1.0 if end[along] >= pos[along] else -1.0
-    if steps == 0:
-        return out
-    step[across] = (abs(pos[across] - end[across]) / steps
-                    if end[across] > pos[across]
-                    else -abs(pos[across] - end[across]) / steps)
-    for _ in range(steps):
-        low = _js_round(1e4 * pos[across] + 5e3 * step[across]) / 1e4
-        high = _js_round(1e4 * pos[across] + 1.5e4 * step[across]) / 1e4
-        if math.floor(low) == math.floor(high):
-            cells = [math.floor(pos[across] + step[across])]
-            if low == cells[0] and high < cells[0]:
-                cells = [math.ceil(pos[across] + step[across])]
-            if high == cells[0] and low < cells[0]:
-                cells = [math.ceil(pos[across] + step[across])]
-        elif math.ceil(low) == math.ceil(high):
-            cells = [math.ceil(pos[across] + step[across])]
-            if low == cells[0] and high < cells[0]:
-                cells = [math.floor(pos[across] + step[across])]
-            if high == cells[0] and low < cells[0]:
-                cells = [math.floor(pos[across] + step[across])]
+    along_x = abs(dx_total) > abs(dy_total)
+    pos_x = sx
+    pos_y = sy
+    end_x = cx
+    end_y = cy
+    if along_x:
+        steps = int(abs(end_x - pos_x))
+        step_x = 1.0 if end_x >= pos_x else -1.0
+        step_y = 0.0
+        if steps == 0:
+            return out
+        if end_y > pos_y:
+            step_y = abs(pos_y - end_y) / steps
         else:
-            cells = [math.floor(low), math.floor(high)]
-        for value in cells:
-            if along == "x":
-                out.append((math.floor(pos["x"] + step["x"]), value))
-            else:
-                out.append((value, math.floor(pos["y"] + step["y"])))
-        pos["x"] += step["x"]
-        pos["y"] += step["y"]
+            step_y = -abs(pos_y - end_y) / steps
+    else:
+        steps = int(abs(end_y - pos_y))
+        step_y = 1.0 if end_y >= pos_y else -1.0
+        step_x = 0.0
+        if steps == 0:
+            return out
+        if end_x > pos_x:
+            step_x = abs(pos_x - end_x) / steps
+        else:
+            step_x = -abs(pos_x - end_x) / steps
+
+    for _ in range(steps):
+        if along_x:
+            pos_across = pos_y
+            step_across = step_y
+        else:
+            pos_across = pos_x
+            step_across = step_x
+
+        low = math.floor(1e4 * pos_across + 5e3 * step_across + 0.5) / 1e4
+        high = math.floor(1e4 * pos_across + 1.5e4 * step_across + 0.5) / 1e4
+        crossed = int(math.floor(pos_across + step_across))
+        crossed_up = int(math.ceil(pos_across + step_across))
+
+        cell1 = 0
+        cell2 = 0
+        count = 0
+        if math.floor(low) == math.floor(high):
+            cell1 = crossed
+            count = 1
+            if low == cell1 and high < cell1:
+                cell1 = crossed_up
+            if high == cell1 and low < cell1:
+                cell1 = crossed_up
+        elif math.ceil(low) == math.ceil(high):
+            cell1 = crossed_up
+            count = 1
+            if low == cell1 and high < cell1:
+                cell1 = crossed
+            if high == cell1 and low < cell1:
+                cell1 = crossed
+        else:
+            cell1 = int(math.floor(low))
+            cell2 = int(math.floor(high))
+            count = 2
+
+        x_next = int(math.floor(pos_x + step_x))
+        y_next = int(math.floor(pos_y + step_y))
+        if along_x:
+            out.append((x_next, cell1))
+            if count == 2:
+                out.append((x_next, cell2))
+        else:
+            out.append((cell1, y_next))
+            if count == 2:
+                out.append((cell2, y_next))
+
+        pos_x += step_x
+        pos_y += step_y
     return out
+
+
+@lru_cache(maxsize=LRU_CACHE_LINE)
+def line_points(x1: int, y1: int, x2: int, y2: int) -> List[Tuple[int, int]]:
+    """Origin-exclusive, target-inclusive cells along the client's getLine.
+
+    The Python cache wraps the compiled kernel; a measured map-field run had
+    zero cache hits across 312k calls, so the loop body -- not the cache -- was
+    the cost. The kernel is compiled from prebuilt Numba/llvmlite wheels, with
+    no C compiler and no Python implementation to silently take over.
+    ``test_line_points_numba`` checks it against an independent oracle.
+    """
+    return _line_points_numba(x1, y1, x2, y2)
 
 
 @lru_cache(maxsize=LRU_CACHE_PATH)

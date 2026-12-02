@@ -23,6 +23,3 @@ data/knowledge/*.sqlite
 data/knowledge/*.sqlite.tmp
 data/knowledge/*.sqlite-*
 data/kb/thinking_cache.json
-
-# Gate scheduler's measured suite durations -- machine-local, rewritten each run
-.gate-timings.json

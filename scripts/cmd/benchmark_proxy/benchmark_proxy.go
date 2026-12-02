@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -13,7 +14,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -126,7 +126,7 @@ func main() {
 		"-ua", "Mozilla/5.0 (Linux; Android 12; SM-G998B Build/SP1A.210812.016) AppleWebKit/537.36",
 		"-quiet",
 	)
-	proxyCmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000} // CREATE_NO_WINDOW
+	setSysProcAttr(proxyCmd)
 	if err := proxyCmd.Start(); err != nil {
 		fmt.Printf("ERROR: Failed to start proxy process: %v\n", err)
 		return
