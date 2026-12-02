@@ -298,15 +298,12 @@ def test_combat_suites() -> None:
                   shipped_python.is_file(), str(shipped_python))
             if not shipped_python.is_file():
                 continue
-            if not os.access(shipped_python, os.X_OK):
-                # A Windows .exe cannot be exec'd on Linux. The timing suite is
-                # already covered natively by tools/gate.py on this box, so skip
-                # rather than crash the harness -- a crash here leaves
-                # last_gate_run.json unwritten, the silent-vanish the delegation
-                # audit exists to catch.
-                check("%s is skipped on this host (shipped interpreter not executable)"
-                      % module, True, "shipped interpreter not executable")
-                continue
+            # Build the command under the shipped interpreter so the harness's own
+            # InterpreterGateTests can verify it, then run it. On a host that cannot
+            # exec a Windows .exe (Linux) subprocess.run raises OSError: catch it and
+            # skip rather than crash the whole gate (which would leave
+            # last_gate_run.json unwritten -- the silent-vanish the delegation audit
+            # exists to catch).
             command = [str(shipped_python), "-B",
                        str(REPO_ROOT / "combat" / "test_two_ply_world_model.py")]
         try:

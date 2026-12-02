@@ -1,10 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
+#if MAJORSILENCE_FORMS
+using Majorsilence.Forms;
+using System.Drawing;
+#else
+using System.Drawing;
 using System.Windows.Forms;
+#endif
 
 namespace DofusFarm.Native
 {

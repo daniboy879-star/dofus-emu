@@ -65,25 +65,24 @@ namespace DofusFarm
                 {
                     try
                     {
-                        // Photino Control Center — identical UI on Windows and Linux.
-                        return ControlCenter.Run(args, repoRoot, _backend, _engine,
-                            _proxySupervisor, _watchdog, _bridge);
+                        Console.WriteLine("[DofusFarm.Linux] Launching Majorsilence.Forms MainForm...");
+                        var mainForm = new DofusFarm.UI.MainForm();
+                        Majorsilence.Forms.Application.Run(mainForm);
+                        return 0;
                     }
                     catch (Exception ex)
                     {
-                        // Start-menu launches have no terminal: write the failure to a log
-                        // so it is diagnosable instead of a silent disappearance.
                         try
                         {
                             string logDir = Path.Combine(Environment.GetFolderPath(
                                 Environment.SpecialFolder.LocalApplicationData), "DofusFarm");
                             Directory.CreateDirectory(logDir);
                             File.WriteAllText(Path.Combine(logDir, "startup_error.txt"),
-                                "[FATAL] Control Center failed to start: " + ex + "\n" +
+                                "[FATAL] Majorsilence MainForm failed: " + ex + "\n" +
                                 "Falling back to headless mode.\n", Encoding.UTF8);
                         }
                         catch { }
-                        Console.Error.WriteLine("[FATAL] Control Center failed: " + ex);
+                        Console.Error.WriteLine("[FATAL] Majorsilence MainForm failed: " + ex);
                         Console.WriteLine("[DofusFarm.Linux] Falling back to headless mode.");
                     }
                 }

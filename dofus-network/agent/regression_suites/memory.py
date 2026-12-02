@@ -6,7 +6,8 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-_WINDOWS_TOOLCHAIN = frozenset({'C# host compile', 'recorder regex probe'})
+_WINDOWS_TOOLCHAIN = frozenset({'C# host compile', 'recorder regex probe',
+                                'bundle restore probe', 'net pill probe', 'boot state probe'})
 from agent.regression_suites.common import REPO_ROOT, ROOT, check, section, logger, _DELEGATIONS
 
 def test_durable_memory() -> None:

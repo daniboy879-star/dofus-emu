@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from agent.controller import CAUSES, Controller
+from agent.regression import POLICY_UNEMITTABLE
 from agent.schema import TOOLS, tool_names
 from agent.verifier import Verdict
 import logging
@@ -345,7 +346,10 @@ def manifest_for(cases: List[Dict[str, Any]], kind: str,
         "tools": dict(Counter(case["tool"] for case in cases)),
         "tool_count": len({case["tool"] for case in cases}),
         "causes": dict(Counter(case["expected_cause"] for case in cases)),
-        "missing_tools": sorted(set(tool_names()) - {c["tool"] for c in cases}),
+        # Tools the policy can never emit (POLICY_UNEMITTABLE) have no failure mode to
+        # route, so they carry no constraint case by design and are not "missing".
+        "missing_tools": sorted((set(tool_names()) - {c["tool"] for c in cases})
+                                - set(POLICY_UNEMITTABLE)),
         "missing_causes": sorted(set(CAUSES) - {c["expected_cause"] for c in cases}),
         "kind": kind,
         "live": False,

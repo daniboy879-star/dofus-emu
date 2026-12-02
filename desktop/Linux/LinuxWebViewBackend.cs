@@ -24,20 +24,20 @@ namespace DofusFarm.Engine
         public event Action<string, ClientInstanceState> OnStateChanged;
         public event Action<string, string> OnAiRequest;
 
+        public LinuxWebViewBackend() : this(FindRepoRoot(), null) { }
+
         public LinuxWebViewBackend(string repoRoot, Action<string> log = null)
         {
             _repoRoot = repoRoot;
             _externalLog = log;
         }
 
-        public LinuxWebViewBackend() : this(FindRepoRoot(), null) {}
-
         private static string FindRepoRoot()
         {
             string dir = AppContext.BaseDirectory;
             for (int i = 0; i < 8; i++)
             {
-                if (Directory.Exists(Path.Combine(dir, "dofus-network"))) return dir;
+                if (File.Exists(Path.Combine(dir, "tools", "sync_client_build.py"))) return dir;
                 var parent = Directory.GetParent(dir);
                 if (parent == null) break;
                 dir = parent.FullName;
@@ -401,6 +401,15 @@ namespace DofusFarm.Engine
             try { _externalLog?.Invoke(msg); } catch { }
             try { OnLog?.Invoke(msg); } catch { }
         }
+
+        // Stubs for MainForm compatibility (WebView2Backend API surface)
+        public void ExecuteScriptOnInstance(string instanceId, string js) { }
+        public void ExecuteScriptOnAllInstances(string js) { }
+#if MAJORSILENCE_FORMS
+        public Majorsilence.Forms.Form GetForm(string instanceId) { return null; }
+#else
+        public System.Windows.Forms.Form GetForm(string instanceId) { return null; }
+#endif
 
         public void Dispose()
         {
