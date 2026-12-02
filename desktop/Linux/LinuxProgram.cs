@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using DofusFarm.Engine;
+using DofusFarm.Native;
 using DofusFarm.UI;
 
 namespace DofusFarm
@@ -23,6 +24,8 @@ namespace DofusFarm
                 Console.WriteLine("[DofusFarm.Linux] repo: " + repoRoot);
 
                 UiThread.Capture();
+
+                Platform.SetHost(new LinuxPlatformHost());
 
                 // Dependencies: check and auto-install if missing
                 EnsureLinuxDependencies();

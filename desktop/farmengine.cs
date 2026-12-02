@@ -233,29 +233,8 @@ namespace DofusFarm.Engine {
             } catch { return true; }
         }
 
-        private static void QueryWmi(string query, int timeoutSec, Action<ManagementObject> onObject) {
-            Type searcherType = Type.GetType("System.Management.ManagementObjectSearcher, System.Management", false);
-            if (searcherType == null) return;
-            IDisposable searcher = null;
-            try {
-                object instance = Activator.CreateInstance(searcherType, query);
-                searcher = instance as IDisposable;
-                object options = searcherType.GetProperty("Options").GetValue(instance, null);
-                if (options != null)
-                    options.GetType().GetProperty("Timeout").SetValue(options, TimeSpan.FromSeconds(timeoutSec), null);
-                var collection = searcherType.GetMethod("Get", Type.EmptyTypes).Invoke(instance, null) as System.Collections.IEnumerable;
-                if (collection == null) return;
-                foreach (object raw in collection) {
-                    var mo = raw as IDisposable;
-                    try { onObject(new ManagementObject(raw)); } finally { if (mo != null) mo.Dispose(); }
-                }
-            } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); } finally { if (searcher != null) searcher.Dispose(); }
-        }
-
         private static void QueryWmiProcesses(string whereClause, Action<int, string> onProc) {
-            QueryWmi("SELECT ProcessId, CommandLine FROM Win32_Process WHERE " + whereClause, 2, mo => {
-                try { onProc(Convert.ToInt32(mo["ProcessId"]), (mo["CommandLine"] ?? "").ToString()); } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
-            });
+            Platform.Host.QueryWmiProcesses(whereClause, onProc);
         }
 
         private static void NewRandomIds(string prefix, out string serialNo, out string androidId) {
@@ -472,7 +451,7 @@ namespace DofusFarm.Engine {
         public string DetectBestGpuMode() {
             try {
                 var sb = new StringBuilder();
-                QueryWmi("SELECT Name FROM Win32_VideoController", 5, mo => sb.Append(' ').Append((mo["Name"] ?? "").ToString().ToLowerInvariant()));
+                foreach (string g in Platform.Host.GetVideoControllerNames()) sb.Append(' ').Append(g.ToLowerInvariant());
                 string adapters = sb.ToString().Trim();
                 if (adapters.Length == 0 || new[] { "basic display", "swiftshader", "remote", "indirect display" }.Any(adapters.Contains)) {
                     Log("Renderer check: no hardware GPU adapter usable - defaulting to SwiftShader (software) rendering.");
@@ -489,7 +468,7 @@ namespace DofusFarm.Engine {
 
         public string GetConfiguredGpuMode() {
             try {
-                string m = (Registry.GetValue(RegKeyPath, "GpuMode", null) ?? "").ToString().Trim().ToLowerInvariant();
+                string m = (Platform.Host.RegistryGetValue(RegKeyPath, "GpuMode", null) ?? "").ToString().Trim().ToLowerInvariant();
                 if (ValidGpuModes.Contains(m)) return m;
             } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
             return DetectBestGpuMode();
@@ -498,7 +477,7 @@ namespace DofusFarm.Engine {
         public void SetConfiguredGpuMode(string mode) {
             string m = (mode ?? "host").Trim().ToLowerInvariant();
             if (!ValidGpuModes.Contains(m)) m = "host";
-            try { Registry.SetValue(RegKeyPath, "GpuMode", m); } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
+            try { Platform.Host.RegistrySetValue(RegKeyPath, "GpuMode", m); } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
             try {
                 if (Directory.Exists(AvdHome)) {
                     foreach (string d in Directory.EnumerateDirectories(AvdHome, "dofus-*.avd")) {
@@ -534,8 +513,8 @@ namespace DofusFarm.Engine {
             if (_vulkanProbeChecked) return _vulkanProbeAvailable;
             _vulkanProbeChecked = true;
             try {
-                object val = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Khronos\Vulkan\Drivers", "", null)
-                    ?? Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Khronos\Vulkan\ImplicitLayers", "", null);
+                object val = Platform.Host.RegistryGetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Khronos\Vulkan\Drivers", "", null)
+                    ?? Platform.Host.RegistryGetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Khronos\Vulkan\ImplicitLayers", "", null);
                 if (val != null && val.ToString().Trim().Length > 0) {
                     _vulkanProbeAvailable = true;
                     return true;
@@ -569,7 +548,7 @@ namespace DofusFarm.Engine {
 
         private string GetRegistrySdkPath() {
             try {
-                object val = Registry.GetValue(RegKeyPath, "InstallPath", null);
+                object val = Platform.Host.RegistryGetValue(RegKeyPath, "InstallPath", null);
                 if (val != null) {
                     string p1 = Path.Combine(val.ToString(), "sdk"), p2 = Path.Combine(p1, "sdk");
                     return File.Exists(Path.Combine(p2, @"platform-tools\adb.exe")) && !File.Exists(Path.Combine(p1, @"platform-tools\adb.exe")) ? p2 : p1;
@@ -1407,7 +1386,7 @@ namespace DofusFarm.Engine {
                     try {
                         var tracked = new HashSet<int>(_proxyProcesses.Values.Where(p => { try { return !p.HasExited; } catch { return false; } }).Select(p => p.Id));
                         var blocking = new HashSet<int>();
-                        QueryWmiProcesses("Name='dofus-net-proxy.exe'", (pid, cl) => {
+                        Platform.Host.QueryWmiProcesses("Name='dofus-net-proxy.exe'", (pid, cl) => {
                             if (cl.Length == 0 || cl.IndexOf("-port " + port, StringComparison.OrdinalIgnoreCase) >= 0) blocking.Add(pid);
                         });
                         foreach (var p in Process.GetProcessesByName("dofus-net-proxy"))
@@ -1551,7 +1530,7 @@ namespace DofusFarm.Engine {
             try {
                 if (!HasRunningProcess("qemu-system-x86_64")) return 1;
                 int farm = 0, total = 0;
-                QueryWmiProcesses("Name='qemu-system-x86_64.exe'", (pid, cmd) => {
+                Platform.Host.QueryWmiProcesses("Name='qemu-system-x86_64.exe'", (pid, cmd) => {
                     total++;
                     if (cmd.IndexOf("-avd dofus-", StringComparison.OrdinalIgnoreCase) >= 0) farm++;
                 });
@@ -1598,9 +1577,8 @@ namespace DofusFarm.Engine {
             if (_hostTotalRamMb > 0) return _hostTotalRamMb;
             try {
                 long bytes = 0;
-                QueryWmi("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem", 4,
-                    mo => { long v; if (long.TryParse((mo["TotalPhysicalMemory"] ?? "0").ToString(), out v)) bytes = v; });
-                _hostTotalRamMb = bytes > 0 ? bytes / (1024 * 1024) : 0;
+                bytes = Platform.Host.GetTotalPhysicalMemoryMb();
+                _hostTotalRamMb = bytes > 0 ? bytes : 0;
             } catch { _hostTotalRamMb = 0; }
             return _hostTotalRamMb;
         }
@@ -1692,7 +1670,7 @@ namespace DofusFarm.Engine {
                 }
                 if (scan == null) {
                     var fresh = new Dictionary<int, int>();
-                    QueryWmiProcesses("Name='qemu-system-x86_64.exe'", (qPid, cmd) => {
+                    Platform.Host.QueryWmiProcesses("Name='qemu-system-x86_64.exe'", (qPid, cmd) => {
                         if (cmd.IndexOf("-avd dofus-", StringComparison.OrdinalIgnoreCase) < 0) return;
                         Match mp = RxQemuPort.Match(cmd);
                         if (mp.Success) fresh[int.Parse(mp.Groups[1].Value)] = qPid;
@@ -2123,7 +2101,7 @@ namespace DofusFarm.Engine {
         }
 
         private void KillProcessForInstance(string name, int port) {
-            QueryWmiProcesses("Name='qemu-system-x86_64.exe' OR Name='emulator.exe'", (pid, cl) => {
+            Platform.Host.QueryWmiProcesses("Name='qemu-system-x86_64.exe' OR Name='emulator.exe'", (pid, cl) => {
                 if (MatchesInstanceCmdLine(cl, name, port)) {
                     try { using (Process p = Process.GetProcessById(pid)) { p.Kill(); p.WaitForExit(1500); } } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
                 }
@@ -2133,7 +2111,7 @@ namespace DofusFarm.Engine {
         private bool IsInstanceProcessAlive(Process launcherProc, string name, int port) {
             try { if (launcherProc != null && !launcherProc.HasExited) return true; } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
             bool alive = false;
-            QueryWmiProcesses("Name='qemu-system-x86_64.exe'", (pid, cl) => {
+            Platform.Host.QueryWmiProcesses("Name='qemu-system-x86_64.exe'", (pid, cl) => {
                 if (!alive && MatchesInstanceCmdLine(cl, name, port)) {
                     lock (_pidCacheLock) _cachedPortToPid[port] = pid;
                     alive = true;
@@ -2329,7 +2307,7 @@ namespace DofusFarm.Engine {
                     AdbShell(serial, WakeAndStartCmd);
                     ThreadPool.QueueUserWorkItem(delegate { InjectDisguiseViaCdp(serial, port, name); });
                     try { File.WriteAllText(Path.Combine(avdDir, "cold_run_completed.flag"), DateTime.UtcNow.ToString("o"), Encoding.UTF8); } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
-                    try { IntPtr hWnd = Win32.FindDeviceWindow(proc != null ? proc.Id : 0); if (hWnd != IntPtr.Zero) Win32.EnsureDeviceWindowInteractive(hWnd); } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
+                    try { IntPtr hWnd = Platform.Host.FindDeviceWindow(proc != null ? proc.Id : 0); if (hWnd != IntPtr.Zero) Platform.Host.EnsureDeviceWindowInteractive(hWnd); } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
                     Log(string.Format("⚡ Instant QuickBoot restored for {0} ({1}) in {2:F1}s! Dofus Touch active in foreground.", name, serial, sw.Elapsed.TotalSeconds));
                     return;
                 }
@@ -2430,7 +2408,7 @@ namespace DofusFarm.Engine {
             } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
             if (shutdownAfterSnapshot) return;
             ThreadPool.QueueUserWorkItem(delegate { InjectDisguiseViaCdp(serial, port, name); });
-            try { IntPtr hWnd = Win32.FindDeviceWindow(proc != null ? proc.Id : 0); if (hWnd != IntPtr.Zero) Win32.EnsureDeviceWindowInteractive(hWnd); } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
+            try { IntPtr hWnd = Platform.Host.FindDeviceWindow(proc != null ? proc.Id : 0); if (hWnd != IntPtr.Zero) Platform.Host.EnsureDeviceWindowInteractive(hWnd); } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
             Log(string.Format("{0} ({1}) is ready! Dofus Touch running in foreground (Boot: {2:F1}s).", name, serial, sw.Elapsed.TotalSeconds));
         }
 
@@ -2679,22 +2657,12 @@ namespace DofusFarm.Engine {
             return (!string.IsNullOrEmpty(serial) && serial.StartsWith("emulator-") && int.TryParse(serial.Substring(9), out p)) ? p : 0;
         }
 
-        private static void ForEachToolhelpProcess(Action<Native.Win32.PROCESSENTRY32> onEntry) {
-            IntPtr snap = Native.Win32.CreateToolhelp32Snapshot(Native.Win32.TH32CS_SNAPPROCESS, 0);
-            if (snap == IntPtr.Zero || snap == (IntPtr)(-1)) return;
-            try {
-                var pe = new Native.Win32.PROCESSENTRY32 { dwSize = (uint)Marshal.SizeOf(typeof(Native.Win32.PROCESSENTRY32)) };
-                if (Native.Win32.Process32First(snap, ref pe))
-                    do { onEntry(pe); } while (Native.Win32.Process32Next(snap, ref pe));
-            } finally { Native.Win32.CloseHandle(snap); }
-        }
-
         private void KillProcessForInstanceFast(string name, int port) {
             try {
                 int qemuPid = FindEmuPidForInstance(name, port);
                 if (qemuPid <= 0) return;
                 var pids = new HashSet<int> { qemuPid };
-                ForEachToolhelpProcess(pe => { if (pe.th32ParentProcessID == (uint)qemuPid) pids.Add((int)pe.th32ProcessID); });
+                foreach (int child in Platform.Host.GetChildProcesses(qemuPid)) pids.Add(child);
                 foreach (int pid in pids) {
                     try { using (Process p = Process.GetProcessById(pid)) { if (!p.HasExited) { p.Kill(); p.WaitForExit(1500); } } } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
                 }
@@ -2703,7 +2671,7 @@ namespace DofusFarm.Engine {
 
         private int FindEmuPidForInstance(string name, int port) {
             int found = -1;
-            QueryWmiProcesses("Name='qemu-system-x86_64.exe' OR Name='emulator.exe'", (pid, cl) => {
+            Platform.Host.QueryWmiProcesses("Name='qemu-system-x86_64.exe' OR Name='emulator.exe'", (pid, cl) => {
                 if (found <= 0 && MatchesInstanceCmdLine(cl, name, port)) found = pid;
             });
             if (found <= 0) {
@@ -2738,12 +2706,10 @@ namespace DofusFarm.Engine {
                     })).ToArray(), 3500);
                 } catch (Exception ex) { Debug.WriteLine("[WARN] farmengine: " + ex.Message); }
             }
-            bool wmiOk = Type.GetType("System.Management.ManagementObjectSearcher, System.Management", false) != null;
             var farmPids = new HashSet<int>();
-            if (wmiOk)
-                QueryWmiProcesses("Name='qemu-system-x86_64.exe' OR Name='emulator.exe'", (pid, cl) => {
-                    if (cl.IndexOf("-avd dofus-", StringComparison.OrdinalIgnoreCase) >= 0) farmPids.Add(pid);
-                });
+            Platform.Host.QueryWmiProcesses("Name='qemu-system-x86_64.exe' OR Name='emulator.exe'", (pid, cl) => {
+                if (cl.IndexOf("-avd dofus-", StringComparison.OrdinalIgnoreCase) >= 0) farmPids.Add(pid);
+            });
             foreach (string pName in new[] { "qemu-system-x86_64", "emulator" }) {
                 try {
                     foreach (Process p in Process.GetProcessesByName(pName))
@@ -2768,7 +2734,7 @@ namespace DofusFarm.Engine {
 
         private static void LinkOrCopyFile(string src, string dst) {
             SafeDeleteFile(dst);
-            if (!Win32.CreateHardLink(dst, src, IntPtr.Zero)) File.Copy(src, dst, true);
+            if (!Platform.Host.CreateHardLink(dst, src)) File.Copy(src, dst, true);
         }
 
         public bool CloneInstance(string sourceName, string targetName, bool cloneState = true, string customTargetName = null) {
@@ -2961,17 +2927,13 @@ namespace DofusFarm.Engine {
                 }
             }
             if (pid == 0) {
-                QueryWmiProcesses("Name='qemu-system-x86_64.exe'", (qPid, cl) => {
+                Platform.Host.QueryWmiProcesses("Name='qemu-system-x86_64.exe'", (qPid, cl) => {
                     if (pid == 0 && cl.Contains("-port " + port)) pid = qPid;
                 });
             }
             if (pid > 0) {
-                IntPtr hWnd = Win32.FindDeviceWindow(pid);
-                if (hWnd != IntPtr.Zero) {
-                    Win32.ShowWindow(hWnd, Win32.SW_RESTORE);
-                    Win32.SetForegroundWindow(hWnd);
-                    Win32.EnsureDeviceWindowInteractive(hWnd);
-                }
+                IntPtr hWnd = Platform.Host.FindDeviceWindow(pid);
+                Platform.Host.FocusWindow(hWnd);
             }
         }
     }
