@@ -11,6 +11,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HARVEST = ROOT / "harvest" / "transitions.jsonl"
+MEASURED_DIR = ROOT / "corpus" / "measured"
+MEASURED_TRANSITIONS = MEASURED_DIR / "transitions.jsonl"
+MEASURED_TRAIN = MEASURED_DIR / "train.jsonl"
+MEASURED_VAL = MEASURED_DIR / "val.jsonl"
 TRAIN = ROOT / "corpus" / "generated" / "train.jsonl"
 VAL = ROOT / "corpus" / "generated" / "val.jsonl"
 CAPABILITIES = ROOT / "data" / "capabilities.json"
@@ -306,12 +310,31 @@ def main():
             lane = "measured" if any(r.get("provenance") == "measured" or r.get("schema") == "measured-decision-v1" for r in records) else "generated"
         reports.append(verify_lane(records, lane, allowed_tools, allow_legacy=args.allow_legacy))
     else:
-        if args.lane in ("measured", "all") and harvest:
-            reports.append(verify_lane(harvest, "measured", allowed_tools, allow_legacy=args.allow_legacy))
+        if args.lane in ("measured", "all"):
+            measured = []
+            measured_sources = []
+            for p in (MEASURED_TRANSITIONS, MEASURED_TRAIN, MEASURED_VAL):
+                rows = load_jsonl(p)
+                if rows:
+                    measured.extend(rows)
+                    measured_sources.append(str(p))
+            if measured:
+                reports.append(verify_lane(measured, "measured", allowed_tools, allow_legacy=args.allow_legacy))
+                reports[-1]["sources"] = measured_sources
+            elif args.lane == "measured":
+                print(json.dumps({
+                    "status": "NO_DATA",
+                    "errors": ["no measured corpus found; pass --records corpus/measured/transitions.jsonl or build corpus/measured/"],
+                    "expected": [str(MEASURED_TRANSITIONS), str(MEASURED_TRAIN), str(MEASURED_VAL)],
+                }, indent=2))
+                sys.exit(1)
         if args.lane in ("generated", "all") and (train or val):
             gen = train + val
             reports.append(verify_lane(gen, "generated", allowed_tools, allow_legacy=args.allow_legacy))
             reports.append(verify_split(train, val))
+        elif args.lane == "generated" and not train and not val and harvest:
+            # Explicit generated fallback to harvest only when generated split absent.
+            reports.append(verify_lane(harvest, "generated", allowed_tools, allow_legacy=args.allow_legacy))
         if not reports:
             print(json.dumps({"status": "NO_DATA", "errors": ["no corpus files found"]}, indent=2))
             sys.exit(1)
