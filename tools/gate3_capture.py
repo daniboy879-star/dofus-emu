@@ -239,7 +239,8 @@ def validate_pilot(records: list[Path], val_records: list[Path] | None = None) -
     # Deduplicate by decision_id if present? Keep simple: count executed records.
     decision_ids = []
     for r in executed:
-        did = r.get("id") or r.get("decision_id") or ((r.get("decision") or {}) if isinstance(r.get("decision"), dict) else {}).get("decision_id")
+        dec = r.get("decision") if isinstance(r.get("decision"), dict) else {}
+        did = r.get("decision_id") or dec.get("decision_id") or r.get("id")
         if did is not None:
             decision_ids.append(str(did))
     unique_decisions = len(set(decision_ids)) if decision_ids else len(executed)

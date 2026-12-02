@@ -153,6 +153,9 @@ def _assets_drift_detected(report: dict | None) -> bool:
 
 
 def run_preflight(args: argparse.Namespace) -> int:
+    if os.environ.get("DOFUS_SKIP_PREFLIGHT") == "1":
+        print("[run] preflight skipped (DOFUS_SKIP_PREFLIGHT=1)", flush=True)
+        return 0
     sync_script = ROOT / "tools" / "sync_client_build.py"
     cmd = [sys.executable, str(sync_script.relative_to(ROOT))]
     if not args.auto_sync:
@@ -197,6 +200,35 @@ def run_preflight(args: argparse.Namespace) -> int:
     return 0
 
 
+def ensure_run_token(env: dict) -> str:
+    """Share one loopback bearer between driver and autopilot (never logged)."""
+    import secrets
+    existing = env.get("DOFUS_RUN_TOKEN", "").strip()
+    if existing:
+        return existing
+    state = Path(env.get("LOCALAPPDATA", str(Path.home()))) / "DofusFarm"
+    path = state / "local_secret"
+    try:
+        token = path.read_text(encoding="utf-8").strip()
+        if token:
+            env["DOFUS_RUN_TOKEN"] = token
+            return token
+    except OSError:
+        pass
+    token = secrets.token_hex(32)
+    state.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            os.write(fd, (token + "\n").encode("ascii"))
+        finally:
+            os.close(fd)
+    except FileExistsError:
+        token = path.read_text(encoding="utf-8").strip()
+    env["DOFUS_RUN_TOKEN"] = token
+    return token
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--instance", default="default")
@@ -209,6 +241,8 @@ def main() -> int:
     ap.add_argument("--allow-stale-static", action="store_true", help="allow capture to continue when staticDataVersion drift is detected")
     ap.add_argument("--autopilot", action="store_true", help="launch dofus-network autopilot alongside capture (also auto-enabled by RANKER_DISABLED=1 or GATE3_MEASURED=1)")
     ap.add_argument("--headed", action="store_true", help="set DOFUS_HEADED=1 for driver.js")
+    ap.add_argument("--goal", action="append", help="autopilot goal (repeatable); defaults to DOFUS_GOAL or active-quest progression")
+    ap.add_argument("--goals-file", help="autopilot goals file, one goal per line")
     args = ap.parse_args()
 
     import shutil
@@ -297,6 +331,8 @@ def main() -> int:
 
     autopilot_enabled = bool(args.autopilot or os.environ.get("RANKER_DISABLED") == "1" or os.environ.get("GATE3_MEASURED") == "1")
     if autopilot_enabled:
+        ensure_run_token(env)
+        env["DOFUS_AGENT_BRIDGE"] = "1"
         autopilot_log = CAPTURE / "logs" / f"autopilot-{args.instance}.log"
         autopilot_log.parent.mkdir(parents=True, exist_ok=True)
         gate3_measured = os.environ.get("GATE3_MEASURED") == "1" or os.environ.get("RANKER_DISABLED") == "1" or bool(args.autopilot)
@@ -308,8 +344,16 @@ def main() -> int:
             "--instance", args.instance,
             "--log", str(autopilot_log),
         ]
+        goals = list(args.goal or [])
+        if not goals and not args.goals_file:
+            goals = [os.environ.get("DOFUS_GOAL") or "advance the active quest and seek productive farm/fight actions"]
+        for goal in goals:
+            autopilot_cmd += ["--goal", goal]
+        if args.goals_file:
+            autopilot_cmd += ["--goals-file", args.goals_file]
         autopilot_env = env.copy()
         autopilot_env["RANKER_DISABLED"] = os.environ.get("RANKER_DISABLED", "1")
+        autopilot_env["AUTOPILOT_BRIDGE_WAIT_S"] = os.environ.get("AUTOPILOT_BRIDGE_WAIT_S", "75")
         if gate3_measured:
             autopilot_env["GATE3_MEASURED"] = "1"
             autopilot_cmd += ["--gate3-measured", "--ranker-disabled", "--measured-out", str(measured_out)]
@@ -342,6 +386,7 @@ def main() -> int:
         from urllib.parse import urlencode
         params = urlencode({
             "capture": "1",
+            "hook": "cdp",
             "appVersion": version["appVersion"],
             "buildVersion": version["buildVersion"],
             "versionCode": version["versionCode"],
@@ -349,6 +394,7 @@ def main() -> int:
             "generation": env["DOFUS_GENERATION"],
             "clientVersion": version["version_id"],
             "pageFrom": env["DOFUS_PAGE_FROM"],
+            **({"agent": "1"} if autopilot_enabled else {}),
         })
         env["DOFUS_PAGE_URL"] = f"http://127.0.0.1:{args.web_port}/standalone.html?{params}"
         proc = subprocess.Popen(["node", str(CAPTURE / "driver.js")], cwd=ROOT, env=env)

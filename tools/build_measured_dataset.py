@@ -76,15 +76,27 @@ def normalize(rec: dict[str, Any]) -> dict[str, Any]:
     # the raw rule verdicts (`advanced`/`noop`/`failed`/`blocked`) reached the corpus,
     # where only `moved`/`world_changed` count as positive: every failed row silently
     # became a negative instead of a labelled hard negative.
-    verdict = out.get("verifier_verdict", out.get("verdict"))
-    if verdict is not None:
+    verdict = out.get("verdict") if isinstance(out.get("verdict"), dict) else out.get("verifier_verdict", out.get("verdict"))
+    if isinstance(verdict, dict):
+        # Preserve measured-decision-v1 verdict provenance; never replace it with
+        # the bare training label or verifier_build/path silently disappears.
+        v = dict(verdict)
+        raw_label = v.get("label") or out.get("verifier_verdict") or "no_change"
+        mapped = verdict_to_label(raw_label)
+        v["label"] = mapped["label"]
+        if not v.get("failure_class") and mapped.get("failure_class"):
+            v["failure_class"] = mapped["failure_class"]
+        if not v.get("failure_class"):
+            v["failure_class"] = "none"
+        out["verdict"] = v
+        out["verifier_verdict"] = mapped["label"]
+        out.setdefault("failure_class", v["failure_class"])
+    elif verdict is not None:
         mapped = verdict_to_label(verdict)
         out["verifier_verdict"] = mapped["label"]
         out["verdict"] = mapped["label"]
         if mapped["failure_class"]:
             out.setdefault("failure_class", mapped["failure_class"])
-        elif isinstance(verdict, dict) and verdict.get("failure_class"):
-            out.setdefault("failure_class", verdict["failure_class"])
         if not out.get("failure_class"):
             out["failure_class"] = "none"
     # pre/pre_vector
@@ -99,12 +111,14 @@ def normalize(rec: dict[str, Any]) -> dict[str, Any]:
             out["candidate"].setdefault("pre_vector", pre)
     # candidate/tool/map
     cand = out.get("candidate") if isinstance(out.get("candidate"), dict) else {}
-    tool = cand.get("tool") or out.get("tool")
+    decision = out.get("decision") if isinstance(out.get("decision"), dict) else {}
+    tool = cand.get("tool") or decision.get("tool") or out.get("tool")
     if tool and not isinstance(out.get("candidate"), dict):
-        out["candidate"] = {"tool": tool, "args": out.get("args", {})}
+        out["candidate"] = {"tool": tool, "args": decision.get("args") or out.get("args", {})}
     elif tool:
         out["candidate"].setdefault("tool", tool)
-    state = out.get("state") if isinstance(out.get("state"), dict) else {}
+        out["candidate"].setdefault("args", decision.get("args") or out.get("args", {}))
+    state = out.get("state") if isinstance(out.get("state"), dict) else (out.get("obs") if isinstance(out.get("obs"), dict) else {})
     map_id = state.get("map_id") or out.get("map") or out.get("map_id")
     if map_id is not None:
         out.setdefault("state", {})

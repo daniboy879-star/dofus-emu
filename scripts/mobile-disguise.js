@@ -11457,15 +11457,20 @@
                     return score(a) - score(b);
                 });
                 if (want === 'guest') {
-                    // Measured on a live client: the tap handlers are
-                    // `function(){t._createGuest(), ...}` (no guest yet) and
-                    // `function(){t._continueGuest(), ...}` (one is stored). Pressing the wrong
-                    // one reports success and changes nothing, so the state picks the method and
-                    // the event is only a fallback. `playWithGuest` is tried first because it is
-                    // the game's own end-to-end guest path (the host's seeding script calls it),
-                    // and it is a prototype method so a key scan cannot see it.
+                    // Fresh profiles must use the client's full registration helper:
+                    // _createGuest opens legalAgreement, and __dfRegisterGuest accepts
+                    // it through the same close handler. Calling playWithGuest first
+                    // only dereferences a null stored login; calling _createGuest alone
+                    // leaves the agreement open forever and never requests a token.
+                    if (!saved && typeof window.__dfRegisterGuest === 'function') {
+                        try {
+                            const reg = window.__dfRegisterGuest();
+                            out.guest_registration = reg;
+                            if (reg && reg.ok) pressed = 'window.__dfRegisterGuest()';
+                        } catch (eReg) { emitErr = '__dfRegisterGuest: ' + eReg; }
+                    }
                     const step = saved ? '_continueGuest' : '_createGuest';
-                    const order = ['playWithGuest', step];
+                    const order = saved ? ['playWithGuest', step] : [step];
                     let oi = 0;
                     for (; oi < order.length && !pressed; oi++) {
                         const name = order[oi];

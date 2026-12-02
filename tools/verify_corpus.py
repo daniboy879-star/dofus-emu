@@ -280,25 +280,39 @@ def main():
     ap.add_argument("--allow-legacy", action="store_true", help="explicitly allow legacy non-measured-decision-v1 rows (migration only)")
     ap.add_argument("--session-dir", type=Path, default=None,
                     help="ingested measured session dir to guard-check (refuses a raw capture bundle)")
+    ap.add_argument("--lane", choices=("measured", "generated", "all"), default="all")
+    ap.add_argument("--records", nargs="+", type=Path, default=None,
+                    help="explicit JSONL record file(s) to verify for --lane")
+    ap.add_argument("--harvest", type=Path, default=HARVEST)
+    ap.add_argument("--train", type=Path, default=TRAIN)
+    ap.add_argument("--val", type=Path, default=VAL)
     args = ap.parse_args()
     allowed_tools = load_allowed_tools()
-    train = load_jsonl(TRAIN)
-    val = load_jsonl(VAL)
-    harvest = load_jsonl(HARVEST)
+    train = load_jsonl(args.train)
+    val = load_jsonl(args.val)
+    harvest = load_jsonl(args.harvest)
 
     reports = []
     if args.session_dir is not None:
         # Session guards only: a targeted check must not be drowned by the corpus
         # lanes' unrelated state (e.g. a generated harvest staging file).
         reports.append(verify_session_dir(args.session_dir))
+    elif args.records:
+        records = []
+        for path in args.records:
+            records.extend(load_jsonl(path))
+        lane = args.lane
+        if lane == "all":
+            lane = "measured" if any(r.get("provenance") == "measured" or r.get("schema") == "measured-decision-v1" for r in records) else "generated"
+        reports.append(verify_lane(records, lane, allowed_tools, allow_legacy=args.allow_legacy))
     else:
-        if harvest:
+        if args.lane in ("measured", "all") and harvest:
             reports.append(verify_lane(harvest, "measured", allowed_tools, allow_legacy=args.allow_legacy))
-        if train or val:
+        if args.lane in ("generated", "all") and (train or val):
             gen = train + val
             reports.append(verify_lane(gen, "generated", allowed_tools, allow_legacy=args.allow_legacy))
             reports.append(verify_split(train, val))
-        else:
+        if not reports:
             print(json.dumps({"status": "NO_DATA", "errors": ["no corpus files found"]}, indent=2))
             sys.exit(1)
 
