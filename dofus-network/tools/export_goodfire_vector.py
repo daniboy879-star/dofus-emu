@@ -21,7 +21,8 @@ def export_goodfire_vector():
     session = ort.InferenceSession(model.SerializeToString())
     
     train_path = "dofus-network/data/transitions_v2/train.jsonl"
-    rows = [json.loads(line) for line in open(train_path, "r", encoding="utf-8") if line.strip()]
+    with open(train_path, "r", encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f if line.strip()]
     valid_rows = [r for r in rows if "x" in r and isinstance(r["x"], list) and len(r["x"]) == 42 and "moved" in r]
     
     X_state = np.asarray([r["x"] for r in valid_rows], dtype=np.float32)

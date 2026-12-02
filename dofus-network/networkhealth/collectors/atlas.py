@@ -400,90 +400,95 @@ def collect_ripe_atlas(config: CollectorConfig, cache_dir: Path) -> tuple[list[d
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     session = new_session()
-    limiter = RateLimiter(config.request_qps)
-    stats = CollectionStats()
+    try:
+        limiter = RateLimiter(config.request_qps)
+        stats = CollectionStats()
 
-    now = int(datetime.now(timezone.utc).timestamp())
-    start = int((datetime.now(timezone.utc) - timedelta(days=config.days)).timestamp())
+        now = int(datetime.now(timezone.utc).timestamp())
+        start = int((datetime.now(timezone.utc) - timedelta(days=config.days)).timestamp())
 
-    if config.measurement_ids:
-        ids = [int(mid) for mid in config.measurement_ids[:config.max_measurements]]
-        log(f"Using {len(ids)} explicitly provided measurement ids")
-    else:
-        log(f"Discovering up to {config.max_measurements} public active ping measurements")
-        ids = discover_measurements(session, config.max_measurements, limiter=limiter,
-                                    page_size=config.page_size, days=config.days,
-                                    timeout=config.timeout, retries=config.retries)
-    if not ids:
-        raise RuntimeError("No measurements discovered. Pass --measurement-ids with known public ids.")
+        if config.measurement_ids:
+            ids = [int(mid) for mid in config.measurement_ids[:config.max_measurements]]
+            log(f"Using {len(ids)} explicitly provided measurement ids")
+        else:
+            log(f"Discovering up to {config.max_measurements} public active ping measurements")
+            ids = discover_measurements(session, config.max_measurements, limiter=limiter,
+                                        page_size=config.page_size, days=config.days,
+                                        timeout=config.timeout, retries=config.retries)
+        if not ids:
+            raise RuntimeError("No measurements discovered. Pass --measurement-ids with known public ids.")
 
-    stats.measurements_requested = len(ids)
-    all_rows: list[dict] = []
-    per_measurement_rows: dict[str, int] = {}
+        stats.measurements_requested = len(ids)
+        all_rows: list[dict] = []
+        per_measurement_rows: dict[str, int] = {}
 
-    def fetch_worker(item: tuple[int, int]) -> tuple[int, list[dict], str | None]:
-        index, mid = item
-        cache_file = _cache_path(cache_dir, mid, start, now)
-        cached = _read_cache(cache_file) if config.resume else []
-        if cached:
-            log(f"[{index}/{len(ids)}] measurement {mid}: {len(cached):,} rows from cache")
-            return mid, cached, None
+        def fetch_worker(item: tuple[int, int]) -> tuple[int, list[dict], str | None]:
+            index, mid = item
+            cache_file = _cache_path(cache_dir, mid, start, now)
+            cached = _read_cache(cache_file) if config.resume else []
+            if cached:
+                log(f"[{index}/{len(ids)}] measurement {mid}: {len(cached):,} rows from cache")
+                return mid, cached, None
 
-        worker_session = new_session()
-        try:
-            if not config.skip_empty and not probe_recent_activity(
-                    worker_session, mid, start, now, limiter=limiter, timeout=config.probe_timeout):
-                log(f"[{index}/{len(ids)}] measurement {mid}: no results in window, skipped")
-                return mid, [], "no_results"
+            worker_session = new_session()
+            try:
+                if not config.skip_empty and not probe_recent_activity(
+                        worker_session, mid, start, now, limiter=limiter, timeout=config.probe_timeout):
+                    log(f"[{index}/{len(ids)}] measurement {mid}: no results in window, skipped")
+                    return mid, [], "no_results"
 
-            worker_rows: list[dict] = []
-            worker_stats = CollectionStats()
-            download_measurement_window(worker_rows, worker_stats, worker_session, mid, start, now, config, limiter)
-            _write_cache(cache_file, worker_rows)
-            log(f"[{index}/{len(ids)}] measurement {mid}: {len(worker_rows):,} rows fetched")
-            return mid, worker_rows, None
-        except Exception as exc:
-            log(f"[{index}/{len(ids)}] skipping measurement {mid}: {exc}")
-            return mid, [], str(exc)
+                worker_rows: list[dict] = []
+                worker_stats = CollectionStats()
+                download_measurement_window(worker_rows, worker_stats, worker_session, mid, start, now, config, limiter)
+                _write_cache(cache_file, worker_rows)
+                log(f"[{index}/{len(ids)}] measurement {mid}: {len(worker_rows):,} rows fetched")
+                return mid, worker_rows, None
+            except Exception as exc:
+                log(f"[{index}/{len(ids)}] skipping measurement {mid}: {exc}")
+                return mid, [], str(exc)
+            finally:
+                worker_session.close()
 
-    indexed = list(enumerate(ids, 1))
-    max_workers = max(1, min(config.workers, len(ids)))
-    log(f"Downloading {len(ids)} measurements concurrently using {max_workers} worker threads...")
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
-        for mid, m_rows, err in executor.map(fetch_worker, indexed):
-            if err == "no_results":
-                stats.measurements_empty += 1
-            elif err is not None:
-                stats.measurements_failed += 1
-                stats.errors.append(f"measurement {mid}: {err}")
-            else:
-                stats.measurements_fetched += 1
-                if m_rows:
-                    per_measurement_rows[str(mid)] = len(m_rows)
-                    all_rows.extend(m_rows)
+        indexed = list(enumerate(ids, 1))
+        max_workers = max(1, min(config.workers, len(ids)))
+        log(f"Downloading {len(ids)} measurements concurrently using {max_workers} worker threads...")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+            for mid, m_rows, err in executor.map(fetch_worker, indexed):
+                if err == "no_results":
+                    stats.measurements_empty += 1
+                elif err is not None:
+                    stats.measurements_failed += 1
+                    stats.errors.append(f"measurement {mid}: {err}")
+                else:
+                    stats.measurements_fetched += 1
+                    if m_rows:
+                        per_measurement_rows[str(mid)] = len(m_rows)
+                        all_rows.extend(m_rows)
 
-    unique_rows, removed = deduplicate(all_rows)
-    stats.duplicates_collapsed = removed
-    log(f"Collected {len(unique_rows):,} unique ping observations "
-        f"({removed:,} duplicates collapsed)")
+        unique_rows, removed = deduplicate(all_rows)
+        stats.duplicates_collapsed = removed
+        log(f"Collected {len(unique_rows):,} unique ping observations "
+            f"({removed:,} duplicates collapsed)")
 
-    if not unique_rows:
-        raise RuntimeError("No observations collected; inspect API access and measurement ids.")
+        if not unique_rows:
+            raise RuntimeError("No observations collected; inspect API access and measurement ids.")
 
-    collection_meta: dict[str, Any] = {
-        "source": SOURCE,
-        "source_url": API,
-        "collected_utc": utc_now_iso(),
-        "window": {"start_epoch": start, "stop_epoch": now,
-                   "start_utc": datetime.fromtimestamp(start, timezone.utc).isoformat(),
-                   "stop_utc": datetime.fromtimestamp(now, timezone.utc).isoformat()},
-        "measurement_ids": [int(m) for m in sorted(per_measurement_rows, key=int)],
-        "rows_per_measurement": per_measurement_rows,
-        "unique_observations": len(unique_rows),
-        "quality": stats.as_dict(),
-        "measurement_metadata": fetch_measurement_meta(session, ids, limiter=limiter,
-                                                       timeout=config.timeout,
-                                                       retries=config.retries),
-        "licence_note": "Public RIPE Atlas measurements; respect the RIPE Atlas terms of use.",
-    }
+        collection_meta: dict[str, Any] = {
+            "source": SOURCE,
+            "source_url": API,
+            "collected_utc": utc_now_iso(),
+            "window": {"start_epoch": start, "stop_epoch": now,
+                       "start_utc": datetime.fromtimestamp(start, timezone.utc).isoformat(),
+                       "stop_utc": datetime.fromtimestamp(now, timezone.utc).isoformat()},
+            "measurement_ids": [int(m) for m in sorted(per_measurement_rows, key=int)],
+            "rows_per_measurement": per_measurement_rows,
+            "unique_observations": len(unique_rows),
+            "quality": stats.as_dict(),
+            "measurement_metadata": fetch_measurement_meta(session, ids, limiter=limiter,
+                                                           timeout=config.timeout,
+                                                           retries=config.retries),
+            "licence_note": "Public RIPE Atlas measurements; respect the RIPE Atlas terms of use.",
+        }
+    finally:
+        session.close()
     return unique_rows, collection_meta

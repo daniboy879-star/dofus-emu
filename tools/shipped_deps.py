@@ -81,6 +81,10 @@ AI_TIER = {"torch", "transformers", "safetensors",
 # case now says why instead of inheriting whatever someone typed.
 RUNTIME_TIER_EXTRA = {
     "requests": "data/sync_full_database.py and the brain's knowledge ingest job",
+    # combat/battle_solver.py is reached through planning seams the static walk
+    # classifies as deferred, but line_points is the only getLine kernel and has
+    # no Python fallback. The wheel must be installed before planning starts.
+    "numba": "combat/battle_solver.py line_points; prebuilt wheels, no compiler",
 }
 
 
@@ -89,6 +93,9 @@ def deferred_modules(files: Dict[str, Set[str]]) -> Set[str]:
     return set(files.get("_deferred") or ())
 DIST = {
     "numpy": "numpy",
+    # battle_solver's only line_points kernel is @njit(cache=True). llvmlite
+    # ships prebuilt wheels, so this is a wheel dependency, not a compiler.
+    "numba": "numba",
     "jax": "jax",
     "scipy": "scipy",
     "sklearn": "scikit-learn",

@@ -388,15 +388,14 @@ def _line_points_numba(x1, y1, x2, y2):
     return out
 
 
-@lru_cache(maxsize=LRU_CACHE_LINE)
 def line_points(x1: int, y1: int, x2: int, y2: int) -> List[Tuple[int, int]]:
     """Origin-exclusive, target-inclusive cells along the client's getLine.
 
-    The Python cache wraps the compiled kernel; a measured map-field run had
-    zero cache hits across 312k calls, so the loop body -- not the cache -- was
-    the cost. The kernel is compiled from prebuilt Numba/llvmlite wheels, with
-    no C compiler and no Python implementation to silently take over.
-    ``test_line_points_numba`` checks it against an independent oracle.
+    The compiled kernel is the whole implementation: no C compiler, no native
+    module, and no Python fallback can silently take over. There is deliberately
+    no ``lru_cache`` here -- a measured map-field run had zero hits across 312k
+    calls, and caching adds ~6% to that suite while the kernel itself is already
+    microsecond-fast. ``test_line_points_numba`` checks it against an oracle.
     """
     return _line_points_numba(x1, y1, x2, y2)
 

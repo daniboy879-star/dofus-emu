@@ -6,7 +6,7 @@
 # so this script does both by hand:
 #
 #   ./scripts/install-python-ai.sh            # runtime tier, then AI tier
-#   ./scripts/install-python-ai.sh --runtime  # runtime tier only (numpy, requests)
+#   ./scripts/install-python-ai.sh --runtime  # runtime tier only (numba, numpy, requests)
 #   ./scripts/install-python-ai.sh --check    # report what is importable, change nothing
 #   ./scripts/install-python-ai.sh --python /usr/bin/python3   # pin the interpreter
 #
@@ -49,7 +49,7 @@ done
 # What each tier is supposed to make importable. Typed here rather than derived
 # from the requirements files, because this is a preflight: it has to fail
 # loudly when a tier "installed" but did not land where the host looks.
-RUNTIME_MODULES=(numpy requests)
+RUNTIME_MODULES=(numba numpy requests)
 AI_MODULES=(onnxruntime torch transformers tokenizers scikit-learn joblib safetensors scipy)
 
 have() { command -v "$1" >/dev/null 2>&1; }

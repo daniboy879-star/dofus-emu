@@ -13,5 +13,6 @@
 # Python packages. Keep it that way: a distribution belongs here when a path the product runs needs
 # it, not when some file in the tree mentions it.
 
+numba
 numpy
 requests
