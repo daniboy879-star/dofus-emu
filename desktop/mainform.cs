@@ -840,7 +840,11 @@ namespace DofusFarm.UI
 
             _grid.ColumnHeadersDefaultCellStyle.ForeColor = ColMuted;
 
+#if MAJORSILENCE_FORMS
+            _grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold).Typeface;
+#else
             _grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+#endif
 
             _grid.ColumnHeadersDefaultCellStyle.Padding = new Padding(8, 4, 8, 4);
 
@@ -917,9 +921,13 @@ namespace DofusFarm.UI
 
             _rowMenu.Items.Add(new ToolStripSeparator());
 
+#if MAJORSILENCE_FORMS
+            _rowMenu.Items.Add("Delete Selected Instance", null, delegate { OnDeleteSelectedClick(null, EventArgs.Empty); });
+            _rowMenu.Items.Add("Delete ALL Instances...", null, delegate { PromptAndDeleteAllInstances(); });
+#else
             _rowMenu.Items.Add("Delete Selected Instance", null, delegate { OnDeleteSelectedClick(null, EventArgs.Empty); }).ForeColor = ColRedText;
-
             _rowMenu.Items.Add("Delete ALL Instances...", null, delegate { PromptAndDeleteAllInstances(); }).ForeColor = ColRedText;
+#endif
 
 
 
@@ -3194,7 +3202,11 @@ namespace DofusFarm.UI
 
 
 
+#if MAJORSILENCE_FORMS
+                                    row.Cells["CustomName"].Style.Font = _customNameFont.Typeface;
+#else
                                     row.Cells["CustomName"].Style.Font = _customNameFont;
+#endif
 
 
 
@@ -3817,13 +3829,12 @@ namespace DofusFarm.UI
 
             // WebView2 keeps EBWebView locked until the browser process exits; Stop
             // only queues the close, so a delete issued now races the shutdown.
+#if WINDOWS
             if (form != null)
-
             {
-
                 for (int i = 0; i < 200 && !form.IsDisposed; i++) Thread.Sleep(100);
-
             }
+#endif
 
             // The loop had to end before the profile goes: it drives the client that is
             // being closed and writes the log this reset deletes. Closing the client is
