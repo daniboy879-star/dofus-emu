@@ -16,6 +16,17 @@ Executable runbook for Gate 3 (farm bit positive control, combat control, pilot/
 - DBs present: `recon/static/world.db`, `recon/static/quest.db`, `text.db`, `recon/static/items.db`.
 - Inputs present: `recon/farm_control_candidates.json`, `recon/cell_bits.json`, `recon/session.template.json`.
 
+**Preferred live launch (no ticket copy/paste):** log in manually in the hooked headed Chromium window. Linux capture injects the existing agent bus and publishes a CDP directive bridge to `DofusFarm/bridge_port.txt`; autopilot waits for it and drives through `state_seeker + predicates` with the ranker disabled.
+
+```bash
+python3 tools/test_linux_directive_bridge.py  # real Chromium bridge smoke, read-only state.snapshot
+RANKER_DISABLED=1 GATE3_MEASURED=1 python3 capture/run.py \
+  --instance live01 --headed --auto-sync --autopilot \
+  --goal "advance the active quest and seek productive farm/fight actions"
+```
+
+Expected: driver logs `[AGENT] directive bridge listening on http://127.0.0.1:<port>/directive`; `GET /agent/health` with the local bearer returns `status=ok,instances=1`; `state.snapshot` returns real page state. `recon/session.json` is only needed for the alternate direct-ticket path, not for headed manual login.
+
 Quick checks:
 
 ```bash
@@ -74,7 +85,7 @@ con.close()
 PY
 ```
 
-Expected: `farm_positive_control.confirmed=true` and `_meta.farm_bit_verified="true"`.
+Expected: `farm_positive_control.confirmed=true`, the stamped `maps.map_id` row has `farm_bit_verified=1`, and `cell_bits.json` carries the live evidence. `_meta.farm_bit_verified` is a global rollup across all farm-candidate maps (progress indicator), so it remains `false` until every such map is verified; it is not the single-cell gate.
 
 ## Step B — Combat control
 

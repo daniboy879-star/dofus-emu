@@ -3364,14 +3364,9 @@ class Autopilot:
 
     def _warn_if_no_bridge(self) -> None:
         """Wait for the capture browser when requested, then fail closed."""
-        if self.dry_run:
-            return
         from agent.bridge import bridge_port, reachable, state_dir
 
-        try:
-            wait_s = max(0.0, float(os.environ.get("AUTOPILOT_BRIDGE_WAIT_S", "0") or 0))
-        except (TypeError, ValueError):
-            wait_s = 0.0
+        wait_s = max(0.0, float(os.environ.get("AUTOPILOT_BRIDGE_WAIT_S", "0") or 0))
         deadline = time.monotonic() + wait_s
         while not reachable():
             if time.monotonic() >= deadline:
@@ -4606,8 +4601,7 @@ class Autopilot:
         if isinstance(call, ToolCall):
             target.setdefault("action", call.tool)
             target.setdefault("tool", call.tool)
-            raw_args = getattr(call, "args", None)
-            args = dict(raw_args) if isinstance(raw_args, dict) else {}
+            args = dict(call.args or {})
             target.setdefault("args", args)
             target.setdefault("kind", {
                 "quest.advance": "quest",
@@ -4687,14 +4681,12 @@ class Autopilot:
             logger.warning("[autopilot] measured policy modules unavailable: %s", exc)
             return call, None, decision_id
 
-        base_args = dict(base_call.args) if isinstance(getattr(base_call, "args", None), dict) else {}
         candidates: List[Dict[str, Any]] = []
         if isinstance(call, ToolCall):
-            call_args = dict(call.args) if isinstance(getattr(call, "args", None), dict) else {}
-            candidates.append({"tool": call.tool, "args": call_args})
+            candidates.append({"tool": call.tool, "args": dict(call.args or {})})
         for alt in ({"tool": "state.snapshot", "args": {}},
                     {"tool": "ui.close_window", "args": {}},
-                    {"tool": "quest.advance", "args": dict(base_args) if base_call.tool == "quest.advance" else {}}):
+                    {"tool": "quest.advance", "args": dict(base_call.args or {}) if base_call.tool == "quest.advance" else {}}):
             if not any(a.get("tool") == alt.get("tool") and a.get("args") == alt.get("args") for a in candidates):
                 candidates.append(alt)
 
@@ -4718,11 +4710,8 @@ class Autopilot:
 
         chosen = decision_result.chosen if isinstance(getattr(decision_result, "chosen", None), dict) else {}
         tool = str(chosen.get("tool") or base_call.tool)
-        args = dict(chosen.get("args") or {}) if isinstance(chosen.get("args"), dict) else dict(base_args)
-        try:
-            measured_call = ToolCall(tool=tool, args=args, goal=getattr(base_call, "goal", goal), meta=getattr(base_call, "meta", None), why=getattr(base_call, "why", None))
-        except Exception:
-            measured_call = base_call
+        args = dict(chosen.get("args") or {}) if isinstance(chosen.get("args"), dict) else dict(base_call.args or {})
+        measured_call = ToolCall(tool=tool, args=args, goal=getattr(base_call, "goal", goal), meta=getattr(base_call, "meta", None), why=getattr(base_call, "why", None))
 
         if tool == "quest.advance":
             self._measured_open_probe(decision_id, obs or {}, target)
@@ -4747,11 +4736,7 @@ class Autopilot:
         probe = getattr(self, "_measured_probes", {}).get(decision_id)
         if pending is None:
             return
-        try:
-            probe_complete = probe is None or probe.is_complete()
-        except Exception:
-            probe_complete = True
-        if not probe_complete:
+        if probe is not None and not probe.is_complete():
             # Keep pending until probe completes; requeue.
             self._measured_pending[decision_id] = pending
             return
@@ -4779,15 +4764,11 @@ class Autopilot:
                 self._measured_steps_since_world_change = 0
             else:
                 self._measured_steps_since_world_change += 1
-        decision_result = pending.get("decision_result")
-        logger_obj = getattr(self, "_measured_logger", None)
-        if decision_result is None or logger_obj is None:
-            return
         try:
-            logger_obj.log_step(
+            self._measured_logger.log_step(
                 decision_id=decision_id,
-                state=pending.get("state", {}) if isinstance(pending.get("state"), dict) else {},
-                decision_result=decision_result,
+                state=pending.get("state", {}),
+                decision_result=pending["decision_result"],
                 verifier_verdict=verifier_verdict,
                 delta=delta or {},
                 failure_class=failure_class,

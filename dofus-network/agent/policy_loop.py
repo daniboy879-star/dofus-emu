@@ -41,6 +41,13 @@ def select_action(
     rel_feats["obs"] = obs
     legal, all_annotated = mask_candidates(candidates, obs)
     rel_feats["legal_alternatives"] = len(legal)
+    planned_tool = target.get("action") or target.get("tool")
+    if planned_tool:
+        planned_args = target.get("args") if isinstance(target.get("args"), dict) else {}
+        rel_feats["target_action_legal"] = any(
+            c.get("tool") == planned_tool and (c.get("args") or {}) == planned_args
+            for c in legal
+        )
 
     mask_only_scores = [
         {
@@ -62,6 +69,23 @@ def select_action(
     # Control tools (state.snapshot, ui.*) can never be weak-disabled; only global/lane disable applies.
     disabled_tools = {str(t) for t in (ranker_disabled_tools or []) if t and not is_control_tool(t)}
 
+    def safe_fallback() -> dict[str, Any]:
+        raw = fallback_fn(obs, target, rel_feats)
+        if not isinstance(raw, dict) or not raw.get("tool"):
+            raw = {"tool": "state.snapshot", "args": {}}
+        _, annotated = mask_candidates([raw], obs)
+        chosen = annotated[0]
+        if not any((c.get("tool"), c.get("args") or {}) == (chosen.get("tool"), chosen.get("args") or {}) for c in all_annotated):
+            all_annotated.append(chosen)
+        if not chosen.get("is_legal", False):
+            # A fallback is not a permission to bypass the predicate mask.
+            _, snapshot = mask_candidates([{"tool": "state.snapshot", "args": {}}], obs)
+            return snapshot[0] if snapshot else {"tool": "state.snapshot", "args": {}, "pre_vector": {}, "is_legal": True}
+        for cand in all_annotated:
+            if (cand.get("tool"), cand.get("args") or {}) == (chosen.get("tool"), chosen.get("args") or {}):
+                return cand
+        return chosen
+
     # Explicit guard: when ranker is globally/lane disabled, never call model for scoring.
     if legal and not ranker_disabled:
         scored = ranker_fn(rel_feats, legal)
@@ -70,7 +94,7 @@ def select_action(
         best_tool = str(best_cand.get("tool", ""))
 
         if best_tool in disabled_tools:
-            fallback_cand = fallback_fn(obs, target, rel_feats)
+            fallback_cand = safe_fallback()
             return DecisionResult(
                 chosen=fallback_cand,
                 confidence=float(best_score),
@@ -105,7 +129,7 @@ def select_action(
                     mask_only_top=mask_only_top,
                     mask_only_scores=mask_only_scores,
                 )
-            fallback_cand = fallback_fn(obs, target, rel_feats)
+            fallback_cand = safe_fallback()
             return DecisionResult(
                 chosen=fallback_cand,
                 confidence=float(best_score),
@@ -128,7 +152,7 @@ def select_action(
                 mask_only_scores=mask_only_scores,
             )
 
-    fallback_cand = fallback_fn(obs, target, rel_feats)
+    fallback_cand = safe_fallback()
     return DecisionResult(
         chosen=fallback_cand,
         confidence=1.0,

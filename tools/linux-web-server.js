@@ -5,7 +5,6 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { checkForUpdate, applyUpdate } = require('./autoupdate-linux');
-const { render: renderInject } = require('../capture/inject.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const WWW_DIR = path.join(ROOT, 'client', 'www');
@@ -36,32 +35,8 @@ let pendingOAuthUrl = null;
 const server = http.createServer(async (req, res) => {
   const parsedUrl = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
   const urlPath = parsedUrl.pathname;
-
-  // Early WebAuth initialization can navigate to /undefinedlogin/... or fetch
-  // /undefinedtoken/... before Config.webAuth is installed. Send only those
-  // malformed auth paths to the real Ankama host; never a general open redirect.
-  if (
-    urlPath.startsWith('/undefinedlogin/') ||
-    urlPath.startsWith('/undefinedregister-direct/') ||
-    urlPath.startsWith('/undefinedtoken/')
-  ) {
-    const target = new URL('https://auth.ankama.com/' + urlPath.slice('/undefined'.length) + parsedUrl.search);
-    const defaults = {
-      client_id: '18',
-      redirect_uri: 'https://dt-proxy-production-login.ankama-games.com/authorized',
-      origin_tracker: 'https://www.dofus-touch.com/',
-    };
-    for (const [key, fallback] of Object.entries(defaults)) {
-      if (target.searchParams.has(key) && (!target.searchParams.get(key) || target.searchParams.get(key) === 'undefined')) {
-        target.searchParams.set(key, fallback);
-      }
-    }
-    res.writeHead(302, { Location: target.toString(), 'Cache-Control': 'no-store' });
-    res.end();
-    return;
-  }
-
   const noStore = urlPath.startsWith('/build/') ||
+    urlPath.startsWith('/__agent/') ||
     urlPath === '/manifest.json' ||
     urlPath === '/assetsVersions.json' ||
     urlPath === '/standalone.html' ||
@@ -121,6 +96,25 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // The desktop host normally injects these at document start. Linux capture
+  // serves the same agent bus only when autopilot explicitly requests it.
+  const agentAssets = {
+    '/__agent/contracts.generated.js': path.join(ROOT, 'scripts', 'contracts.generated.js'),
+    '/__agent/mobile-disguise.js': path.join(ROOT, 'scripts', 'mobile-disguise.js'),
+  };
+  if (agentAssets[urlPath]) {
+    fs.readFile(agentAssets[urlPath], (err, data) => {
+      if (err) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(data);
+    });
+    return;
+  }
+
   // The capture rig injects its JS hook before the bundle runs. Constants are
   // substituted server-side from the environment set by capture/run.py.
   if (urlPath === '/__capture/inject.js') {
@@ -138,20 +132,12 @@ const server = http.createServer(async (req, res) => {
         collector: process.env.DOFUS_CAPTURE_URL || `http://127.0.0.1:${process.env.DOFUS_CAPTURE_PORT || '8766'}`,
         pageFrom: parsedUrl.searchParams.get('pageFrom') || process.env.DOFUS_PAGE_FROM || '0'
       };
-      let out;
-      try {
-        out = renderInject({
-          instance: session.instance,
-          generation: session.generation,
-          clientVersion: session.version,
-          collector: session.collector,
-          pageFrom: Number(session.pageFrom) || 0,
-        });
-      } catch (e) {
-        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('capture hook render failed: ' + e.message);
-        return;
-      }
+      const out = text
+        .replace("'__INSTANCE__'", JSON.stringify(session.instance))
+        .replace("'__GENERATION__'", JSON.stringify(session.generation))
+        .replace("'__CLIENT_VERSION__'", JSON.stringify(session.version))
+        .replace("'__COLLECTOR__'", JSON.stringify(session.collector))
+        .replace('__PAGE_FROM__', session.pageFrom);
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
       res.end(out);
     });
@@ -174,24 +160,18 @@ const server = http.createServer(async (req, res) => {
     }
     const ext = path.extname(safePath).toLowerCase();
     let body = data;
-    const wantsCapture = ext === '.html' && parsedUrl.searchParams.get('capture') === '1' && parsedUrl.searchParams.get('hook') !== 'cdp';
-    const wantsAgent = ext === '.html' && parsedUrl.searchParams.get('agent') === '1';
-    if (wantsCapture || wantsAgent) {
-      let captureScript = '';
-      if (wantsCapture) {
-        const injectParams = new URLSearchParams();
-        for (const k of ['instance', 'generation', 'clientVersion', 'pageFrom']) {
-          const v = parsedUrl.searchParams.get(k);
-          if (v != null) injectParams.set(k, v);
-        }
-        const qs = injectParams.toString();
-        const src = '/__capture/inject.js' + (qs ? '?' + qs : '');
-        captureScript = `<script src="${src}"></script>`;
+    if (ext === '.html' && parsedUrl.searchParams.get('capture') === '1') {
+      const injectParams = new URLSearchParams();
+      for (const k of ['instance', 'generation', 'clientVersion', 'pageFrom']) {
+        const v = parsedUrl.searchParams.get(k);
+        if (v != null) injectParams.set(k, v);
       }
-      const agentScripts = wantsAgent
+      const qs = injectParams.toString();
+      const src = '/__capture/inject.js' + (qs ? '?' + qs : '');
+      const agentScripts = parsedUrl.searchParams.get('agent') === '1'
         ? '<script src="/__agent/contracts.generated.js"></script><script src="/__agent/mobile-disguise.js"></script>'
         : '';
-      body = Buffer.from(String(data).replace(/<head>/i, `<head>${captureScript}${agentScripts}`));
+      body = Buffer.from(String(data).replace(/<head>/i, `<head><script src="${src}"></script>${agentScripts}`));
     }
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
     res.end(body);

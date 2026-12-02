@@ -81,16 +81,16 @@ def normalize(rec: dict[str, Any]) -> dict[str, Any]:
         # Preserve measured-decision-v1 verdict provenance; never replace it with
         # the bare training label or verifier_build/path silently disappears.
         v = dict(verdict)
-        raw_label = v.get("label") or out.get("verifier_verdict") or "no_change"
-        mapped = verdict_to_label(raw_label)
-        v["label"] = mapped["label"]
-        if not v.get("failure_class") and mapped.get("failure_class"):
-            v["failure_class"] = mapped["failure_class"]
-        if not v.get("failure_class"):
-            v["failure_class"] = "none"
+        label = v.get("label") or out.get("verifier_verdict") or "no_change"
+        if label not in ("moved", "no_change"):
+            label = verdict_to_label(label)["label"]
+        v["label"] = label
         out["verdict"] = v
-        out["verifier_verdict"] = mapped["label"]
-        out.setdefault("failure_class", v["failure_class"])
+        out["verifier_verdict"] = label
+        if v.get("failure_class"):
+            out.setdefault("failure_class", v["failure_class"])
+        if not out.get("failure_class"):
+            out["failure_class"] = "none"
     elif verdict is not None:
         mapped = verdict_to_label(verdict)
         out["verifier_verdict"] = mapped["label"]
@@ -117,7 +117,7 @@ def normalize(rec: dict[str, Any]) -> dict[str, Any]:
         out["candidate"] = {"tool": tool, "args": decision.get("args") or out.get("args", {})}
     elif tool:
         out["candidate"].setdefault("tool", tool)
-        out["candidate"].setdefault("args", decision.get("args") or out.get("args", {}))
+        out["candidate"].setdefault("args", decision.get("args") or {})
     state = out.get("state") if isinstance(out.get("state"), dict) else (out.get("obs") if isinstance(out.get("obs"), dict) else {})
     map_id = state.get("map_id") or out.get("map") or out.get("map_id")
     if map_id is not None:

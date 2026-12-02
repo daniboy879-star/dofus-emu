@@ -19,6 +19,9 @@ class MeasuredTrajectoryLogger:
     def __init__(self, out_path: Path, build_hash: str) -> None:
         self.out_path = out_path
         self.build_hash = build_hash
+        verifier = Path(__file__).resolve().parent / "verifier.py"
+        self.verifier_path = "dofus-network/agent/verifier.py"
+        self.verifier_build = hashlib.sha256(verifier.read_bytes()).hexdigest()[:12]
         self.out_path.parent.mkdir(parents=True, exist_ok=True)
 
     def log_step(
@@ -43,8 +46,32 @@ class MeasuredTrajectoryLogger:
         if failure_class in ("", "none") and mapped["failure_class"]:
             failure_class = mapped["failure_class"]
 
+        candidates = []
+        for cand in [chosen, *list(decision_result.all_annotated)]:
+            entry = {
+                "tool": cand.get("tool", ""),
+                "args": cand.get("args", {}) if isinstance(cand.get("args"), dict) else {},
+                "pre_vector": cand.get("pre_vector", {}),
+                "is_legal": bool(cand.get("is_legal", True)),
+                "blocked": cand.get("blocked"),
+            }
+            if not any((c["tool"], c["args"]) == (entry["tool"], entry["args"]) for c in candidates):
+                candidates.append(entry)
+
         exec_rec = {
+            "schema": "measured-decision-v1",
             "decision_id": decision_id,
+            "decision": {"decision_id": decision_id, "tool": chosen["tool"], "args": chosen.get("args", {})},
+            "obs": state,
+            "candidates": candidates,
+            "verdict": {
+                "label": label,
+                "verifier": self.verifier_path,
+                "verifier_build": self.verifier_build,
+                "failure_class": failure_class,
+                "delta": delta,
+                "raw": str(verifier_verdict),
+            },
             "provenance": "measured",
             "build": self.build_hash,
             "activity": activity,
@@ -71,7 +98,19 @@ class MeasuredTrajectoryLogger:
             if cand.get("is_legal", True):
                 continue
             nm_rec = {
+                "schema": "measured-decision-v1",
                 "decision_id": decision_id,
+                "decision": {"decision_id": decision_id, "tool": cand["tool"], "args": cand.get("args", {})},
+                "obs": state,
+                "candidates": candidates,
+                "verdict": {
+                    "label": "no_change",
+                    "verifier": self.verifier_path,
+                    "verifier_build": self.verifier_build,
+                    "failure_class": f"blocked:{cand.get('blocked', 'unknown')}",
+                    "delta": {},
+                    "raw": "rejected",
+                },
                 "provenance": "measured",
                 "build": self.build_hash,
                 "activity": activity,

@@ -273,6 +273,11 @@ def main() -> int:
         "DOFUS_CDP_PORT": str(args.cdp_port),
     })
 
+    autopilot_enabled = bool(args.autopilot or os.environ.get("RANKER_DISABLED") == "1" or os.environ.get("GATE3_MEASURED") == "1")
+    if autopilot_enabled:
+        ensure_run_token(env)
+        env["DOFUS_AGENT_BRIDGE"] = "1"
+
     children: list[subprocess.Popen] = []
     stopping = False
 
@@ -329,7 +334,6 @@ def main() -> int:
         stop_children()
         return preflight_rc
 
-    autopilot_enabled = bool(args.autopilot or os.environ.get("RANKER_DISABLED") == "1" or os.environ.get("GATE3_MEASURED") == "1")
     if autopilot_enabled:
         ensure_run_token(env)
         env["DOFUS_AGENT_BRIDGE"] = "1"
