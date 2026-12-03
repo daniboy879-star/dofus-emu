@@ -18370,16 +18370,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         (REPO_ROOT / "data" / "last_gate_run.json").write_text(json.dumps({
             "checks": checks,
             "failed": len(failures),
+            "failures": failures,
             "at": time.time(),
             "per_test": CHECK_COUNTS,
         }), encoding="utf-8")
     except OSError as exc:
         logger.debug("[regression] summary write failed: %s", exc)
-    logger.debug("\n%d checks, %d failed" % (checks, len(failures)))
+    print("\n%d checks, %d failed" % (checks, len(failures)))
     if failures:
-        logger.debug("\nFAILURES:\n  " + "\n  ".join(failures))
+        print("\nFAILURES:\n  " + "\n  ".join(failures))
         return 1
-    logger.debug("all regression cases passed")
+    print("all regression cases passed")
     return 0
 
 if __name__ == "__main__":

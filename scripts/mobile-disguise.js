@@ -33,7 +33,7 @@
     // client's own adjacency form refuses, and the `door_step_off` marker. Unverified on
     // a live client -- the injected script is replaced only by a full app restart, so a
     // session reporting 2026-11-10a is still running the previous page.
-    const AGENT_BUILD = '2026-11-17b';
+    const AGENT_BUILD = '2026-12-03a';
     window.__agentObservationEpoch = Array.from(
         window.crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');
     window.__agentEvidenceSequence = 0;
@@ -566,9 +566,12 @@
     }
 
     const FROZEN_LANGUAGES = Object.freeze ? Object.freeze(['fr-FR', 'fr', 'en-US', 'en']) : ['fr-FR', 'fr', 'en-US', 'en'];
+    // Photino uses native mouse/touch input. Forcing a touch-only surface there
+    // makes the vendor client ignore ordinary mouse coordinates and handlers.
+    const nativeInput = window.__DOFUS_INPUT_MODE === 'native';
     const navOverrides = {
         platform: MOBILE_PLATFORM, userAgent: MOBILE_UA, appVersion: MOBILE_APP_VERSION,
-        maxTouchPoints: 5, hardwareConcurrency: _hwSpecs.cores, deviceMemory: _hwSpecs.ram,
+        maxTouchPoints: nativeInput ? undefined : 5, hardwareConcurrency: _hwSpecs.cores, deviceMemory: _hwSpecs.ram,
         vendor: 'Google Inc.', webdriver: false, pdfViewerEnabled: false, language: 'fr-FR', languages: FROZEN_LANGUAGES,
         onLine: true, plugins: emptyPluginArray, mimeTypes: emptyMimeTypeArray,
         connection: connectionObj, mozConnection: connectionObj, webkitConnection: connectionObj, battery: fakeBattery,
@@ -686,7 +689,7 @@
     }
 
     // 6. Coherent Touch & PointerEvent Disguise
-    try {
+    if (!nativeInput) try {
         if (!('ontouchstart' in window)) window.ontouchstart = window.ontouchend = window.ontouchmove = window.ontouchcancel = null;
         const eventContactCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
         const baseTouchRadius = 14 + (_instanceHash % 4);

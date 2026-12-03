@@ -4267,15 +4267,7 @@ namespace DofusFarm.UI
 
                     {
 
-                        var form = _webViewBackend != null ? _webViewBackend.GetForm(inst.Name) : null;
-
-                        if (form != null && !form.IsDisposed)
-
-                        {
-
-                            SafeInvoke(delegate { form.BringToFront(); form.Focus(); });
-
-                        }
+                        _webViewBackend.Focus(inst.Name);
 
                     }
 

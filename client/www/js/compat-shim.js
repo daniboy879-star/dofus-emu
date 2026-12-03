@@ -44,7 +44,6 @@
   function report(text) {
     try {
       console.warn("[compat] " + text);
-      if (typeof window !== 'undefined' && window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
       if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
         window.chrome.webview.postMessage('{"type":"COMPAT_DIAG","text":"'
           + String(text).replace(/["\\]/g, "'") + '"}');
@@ -55,7 +54,9 @@
   function notifyHostUpdateRequest(reason) {
     try {
       report("Ankama update requested (reason=" + reason + ")");
-      if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
+      var capabilities = window.__DOFUS_HOST_CAPABILITIES;
+      if ((!capabilities || capabilities.clientUpdate !== false)
+          && window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
         window.chrome.webview.postMessage(JSON.stringify({
           type: "ANKAMA_UPDATE_REQUEST",
           reason: String(reason || "INCOMPATIBLE_BUILD_VERSION")

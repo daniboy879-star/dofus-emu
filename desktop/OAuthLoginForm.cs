@@ -122,7 +122,7 @@ namespace DofusFarm.Engine
 
             Controls.Add(_topBar);
 
-            if (_webView != null) { try { _webView.Dispose(); } catch { } _webView = null; }
+            if (_webView != null) { try { _webView.Dispose(); } catch (Exception ex) { Debug.WriteLine("[WARN] OAuthLoginForm.Dispose: " + ex.Message); } _webView = null; }
             _webView = new WebView2
             {
                 Dock = DockStyle.Fill,

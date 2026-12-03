@@ -18,9 +18,14 @@ namespace DofusFarm.UI
 #endif
         private static bool _captured;
 
-        /// <summary>Call once, on the UI thread, immediately before Application.Run.</summary>
+        /// <summary>Call on the UI thread after its backend initializes, before creating the main form.</summary>
         public static void Capture()
         {
+#if MAJORSILENCE_FORMS
+            if (SynchronizationContext.Current == null ||
+                !Majorsilence.Forms.Backends.Platform.Backend.CheckAccess())
+                throw new InvalidOperationException("Initialize the UI backend on its owning thread before capturing UiThread.");
+#endif
             _uiThreadId = Thread.CurrentThread.ManagedThreadId;
             _context = SynchronizationContext.Current;
 #if WINDOWS

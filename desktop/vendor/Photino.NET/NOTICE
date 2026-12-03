@@ -1,0 +1,12 @@
+Photino.NET
+Copyright (C) 2025 TryPhotino
+https://github.com/tryphotino/photino.NET
+
+The seven managed source files named in README.md come from release v4.0.16.
+They are distributed under the Apache License, Version 2.0 in LICENSE.
+The upstream release contains no separate NOTICE file.
+
+DofusFarm adds PhotinoWindow.Activation.cs, PhotinoWindow.Hosted.cs and a
+Linux-only project definition.
+The upstream files retain their original content. The native dependency remains
+the original Photino.Native 4.0.22 package.

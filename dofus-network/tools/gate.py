@@ -302,11 +302,18 @@ def main(argv=None):
     parser.add_argument("--no-interpreter-fallback", action="store_true",
                         help="do not retry a missing-dependency suite under another python")
     parser.add_argument("--json", default=None, help="write a report to this path")
+    parser.add_argument("--log-dir", default=None,
+                        help="save complete subprocess output for every suite in this directory")
     args = parser.parse_args(argv)
 
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUNBUFFERED"] = "1"
+
+    log_dir = Path(args.log_dir) if args.log_dir else None
+    if log_dir is not None:
+        log_dir.mkdir(parents=True, exist_ok=True)
 
     only = args.only or ""
     steps = []                                     # (label, command, seconds or None)
@@ -356,9 +363,19 @@ def main(argv=None):
     completed = 0
     print_lock = threading.Lock()
 
+    def record_log(row, output, append=False):
+        if log_dir is None:
+            return
+        filename = row["suite"].replace("/", "__").replace("\\", "__") + ".log"
+        path = log_dir / filename
+        with path.open("a" if append else "w", encoding="utf-8") as handle:
+            handle.write(output or "")
+        row["log"] = str(path)
+
     def report(row, output):
         nonlocal completed
         with print_lock:
+            record_log(row, output)
             completed += 1
             print("[%2d/%2d] %-8s %6.2fs  %s%s" % (
                 completed, len(steps), row["verdict"], row["seconds"],
@@ -402,6 +419,7 @@ def main(argv=None):
                 continue
             label, command, budget = steps[index - 1]
             retry, retry_output = execute(label, command, budget, args, env)
+            record_log(row, "\n=== retry in isolation ===\n" + retry_output, append=True)
             if retry["verdict"] == "pass":
                 row["retried"] = True
                 row["verdict"] = "pass"

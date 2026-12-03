@@ -10,6 +10,16 @@ const ROOT = path.resolve(__dirname, '..');
 const WWW_DIR = path.join(ROOT, 'client', 'www');
 const PORT = parseInt(process.env.DOFUS_WEB_PORT || '8765', 10);
 
+function relayPortForPage(parsedUrl) {
+  // An explicit host value owns this page, including an invalid/disabled one:
+  // never silently send a per-instance page to another instance's default relay.
+  const raw = parsedUrl.searchParams.has('relayPort')
+    ? parsedUrl.searchParams.get('relayPort') : process.env.DOFUS_PROXY_PORT;
+  if (!/^\d+$/.test(String(raw || ''))) return null;
+  const port = Number(raw);
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -36,6 +46,7 @@ const server = http.createServer(async (req, res) => {
   const parsedUrl = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
   const urlPath = parsedUrl.pathname;
   const noStore = urlPath.startsWith('/build/') ||
+    urlPath.startsWith('/js/') ||
     urlPath.startsWith('/__agent/') ||
     urlPath === '/manifest.json' ||
     urlPath === '/assetsVersions.json' ||
@@ -164,7 +175,13 @@ const server = http.createServer(async (req, res) => {
       const wantsCapture = parsedUrl.searchParams.get('capture') === '1';
       const wantsAgent = parsedUrl.searchParams.get('agent') === '1';
       const wantsHostShim = wantsAgent || parsedUrl.searchParams.get('hostshim') === '1';
-      let inject = '';
+      const relayPort = relayPortForPage(parsedUrl);
+      // This bootstrap precedes both the agent and the page's CDN shim. The
+      // Photino message bridge supports eval/OAuth, but has no update handler.
+      let inject = '<script>window.__DOFUS_HOST_CAPABILITIES={clientUpdate:false};'
+        + 'window.__DOFUS_INPUT_MODE="native";'
+        + 'window.__DOFUS_CDN_RELAY=' + JSON.stringify({ enabled: !!relayPort, port: relayPort })
+        + ';</script><script src="/js/linux-input.js"></script>';
       if (wantsHostShim) {
         inject += '<script>(function(){'
           + 'if(!window.chrome)window.chrome={};'
@@ -213,5 +230,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Serving ${WWW_DIR} on http://127.0.0.1:${PORT}/standalone.html`);
+  console.log(`Serving ${WWW_DIR} on http://127.0.0.1:${server.address().port}/standalone.html`);
 });

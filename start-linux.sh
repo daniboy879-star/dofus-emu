@@ -57,7 +57,7 @@ if port_busy "$WEB_PORT"; then
     echo "[2/3] web server already listening on 127.0.0.1:${WEB_PORT}"
 else
     echo "[2/3] Serving client/www on http://127.0.0.1:${WEB_PORT}/standalone.html..."
-    DOFUS_WEB_PORT="$WEB_PORT" node "$ROOT_DIR/tools/linux-web-server.js" &
+    DOFUS_WEB_PORT="$WEB_PORT" DOFUS_PROXY_PORT="$PROXY_PORT" node "$ROOT_DIR/tools/linux-web-server.js" &
     PIDS+=($!)
 fi
 
