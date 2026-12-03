@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+#if MAJORSILENCE_FORMS
 using Majorsilence.Forms;
 using Majorsilence.Forms.Drawing;
+#else
 using System.Windows.Forms;
+#endif
 
 namespace DofusFarm.UI
 {

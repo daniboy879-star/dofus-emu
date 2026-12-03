@@ -53,7 +53,9 @@
     <Compile Include="Ini.cs" />
     <Compile Include="netsettings.cs" />
     <Compile Include="runtimesettings.cs" />
-    <Compile Include="farmengine.cs" />
+    <Compile Include="DeviceProfile.cs" />
+    <Compile Include="InstanceModel.cs" />
+    <Compile Include="FarmEngine.cs" />
     <Compile Include="proxysupervisor.cs" />
     <Compile Include="watchdog.cs" />
     <Compile Include="prioritygovernor.cs" />
@@ -69,7 +71,9 @@
     <Compile Include="AiSettings.cs" />
     <Compile Include="AiPanel.cs" />
     <Compile Include="ShortcutEditorForm.cs" />
-    <Compile Include="mainform.cs" />
+    <Compile Include="MainForm.cs" />
+    <Compile Include="InstanceEditorDialog.cs" />
+    <Compile Include="CloneDialog.cs" />
     <Compile Include="pages.cs" />
     <Compile Include="SafeDataGridView.cs" />
     <Compile Include="win32.cs" />
@@ -92,7 +96,9 @@
     <Compile Include="clientbundle.cs" />
     <Compile Include="DynamicVersionResolver.cs" />
     <Compile Include="EmulatorBackend.cs" />
-    <Compile Include="farmengine.cs" />
+    <Compile Include="DeviceProfile.cs" />
+    <Compile Include="InstanceModel.cs" />
+    <Compile Include="FarmEngine.cs" />
     <Compile Include="hardware.cs" />
     <Compile Include="IAgentBridgeHost.cs" />
     <Compile Include="IClientBackend.cs" />
@@ -111,13 +117,16 @@
     <Compile Include="AiSettings.cs" />
     <Compile Include="AiPanel.cs" />
     <Compile Include="ShortcutEditorForm.cs" />
-    <Compile Include="mainform.cs" />
+    <Compile Include="MainForm.cs" />
+    <Compile Include="InstanceEditorDialog.cs" />
+    <Compile Include="CloneDialog.cs" />
     <Compile Include="NetPill.cs" />
     <Compile Include="pages.cs" />
     <Compile Include="SafeDataGridView.cs" />
     <Compile Include="program.cs" />
     <Compile Include="WebView2Backend.cs" />
     <Compile Include="WebView2ClientForm.cs" />
+    <Compile Include="OAuthLoginForm.cs" />
     <Compile Include="win32.cs" />
   </ItemGroup>
 

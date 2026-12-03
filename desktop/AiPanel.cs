@@ -22,10 +22,22 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 #if MAJORSILENCE_FORMS
+using Font = Majorsilence.Forms.Drawing.Font;
+using Pen = Majorsilence.Forms.Drawing.Pen;
+using SolidBrush = Majorsilence.Forms.Drawing.SolidBrush;
+using Majorsilence.Forms.Drawing;
+using Majorsilence.Forms.Drawing.Drawing2D;
+#else
+using Font = System.Drawing.Font;
+using Pen = System.Drawing.Pen;
+using SolidBrush = System.Drawing.SolidBrush;
+using System.Drawing.Drawing2D;
 #endif
 using System.Net;
+using System.IO;
 using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;

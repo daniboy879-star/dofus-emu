@@ -22,11 +22,16 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
+using DofusFarm.Engine;
+#if MAJORSILENCE_FORMS
 using Majorsilence.Forms;
 using Majorsilence.Forms.Drawing;
+#else
 using System.Windows.Forms;
+#endif
 
 namespace DofusFarm.UI
 {
