@@ -35,3 +35,23 @@ original model provenance and all numerical accuracy assertions remain unchanged
 Provisioning authentic historical weights does not demonstrate their quality or
 compatibility. The existing model, inventory, corpus and metric tests must still
 pass. Unit fixtures must never replace those artifacts or bypass those checks.
+
+## Full navigation and transition coverage
+
+The broad regression job additionally uses `--map-corpus` to restore all 2,697
+files from the historical map directory at the commit above. The pinned Git tree,
+file count, byte count, and canonical SHA-256 in `tools/gate-map-corpus.json`
+identify the complete original corpus. Preparation verifies every byte before
+installing it and refuses to overwrite different runtime maps. Missing Git blobs
+are fetched together rather than making a network request for every map.
+
+The required artifact manifest also includes the three `transitions_temporal`
+JSONL files. Their real 11,147 rows must agree with the existing transition
+manifest; LFS pointer lines are not transition records. Restoring these inputs
+does not change the replay coverage, geometry assertions or model thresholds.
+
+Run the complete preparation before broad regression:
+
+```sh
+python tools/prepare_gate_fixtures.py --artifacts --map-corpus --fetch
+```

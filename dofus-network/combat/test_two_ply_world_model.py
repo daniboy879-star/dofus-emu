@@ -325,11 +325,28 @@ class InterpreterGateTests(unittest.TestCase):
 
     def test_windows_prefers_the_packaged_runtime_when_present(self):
         from agent.regression_suites import combat as gate
+        ready = gate.subprocess.CompletedProcess([], 0, "gate-runtime-ok\n", "")
         with mock.patch.object(gate.sys, "platform", "win32"), \
-                mock.patch.object(Path, "is_file", return_value=True):
+                mock.patch.object(Path, "is_file", return_value=True), \
+                mock.patch.object(gate.subprocess, "run", return_value=ready) as probe:
             executable, description = gate.timing_interpreter()
         self.assertEqual(executable, str(gate.REPO_ROOT.parent / "runtimes/python/python.exe"))
         self.assertEqual(description, "packaged Windows interpreter")
+        self.assertIn("import encodings", probe.call_args.args[0][-1])
+
+    def test_partial_packaged_runtime_does_not_prevent_native_mechanics_checks(self):
+        from agent.regression_suites import combat as gate
+        broken = gate.subprocess.CompletedProcess([], 1, "", "No module named encodings")
+        for outcome in (broken, OSError("not executable"), gate.subprocess.TimeoutExpired("python", 5)):
+            kwargs = {"side_effect": outcome} if isinstance(outcome, Exception) else {"return_value": outcome}
+            with self.subTest(outcome=outcome), \
+                    mock.patch.object(gate.sys, "platform", "win32"), \
+                    mock.patch.object(gate.sys, "executable", "native-python"), \
+                    mock.patch.object(Path, "is_file", return_value=True), \
+                    mock.patch.object(gate.subprocess, "run", **kwargs):
+                executable, description = gate.timing_interpreter()
+            self.assertEqual(executable, "native-python")
+            self.assertIn("incomplete packaged Windows runtime not exercised", description)
 
     def test_clean_windows_and_linux_checkouts_still_run_the_timing_assertions(self):
         from agent.regression_suites import combat as gate

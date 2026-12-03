@@ -278,6 +278,27 @@
       "commit": "6a830c6a7c29624bb8b9a4deb9780a02fb1057e8",
       "sha256": "de484d104ee38380258f21574fb906ed64c74fdde8465379d4b5f55977759f8a",
       "size": 368642
+    },
+    {
+      "path": "dofus-network/data/transitions_temporal/train.jsonl",
+      "source": "lfs",
+      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
+      "sha256": "d10c0abc9436dd7622d388918e205a37cf1f2fbacd2c03f0287ff46cc8d8514b",
+      "size": 18134154
+    },
+    {
+      "path": "dofus-network/data/transitions_temporal/val.jsonl",
+      "source": "lfs",
+      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
+      "sha256": "9d1f5c98c5d5aae36fde4810e51774a8d703535476e8825c404f642196de74bc",
+      "size": 907992
+    },
+    {
+      "path": "dofus-network/data/transitions_temporal/test.jsonl",
+      "source": "lfs",
+      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
+      "sha256": "a9e35af42cd3cf23cab840b8153d52e0aa26e662a8674aa9f0e57a9eb55e81a9",
+      "size": 2221902
     }
   ]
 }

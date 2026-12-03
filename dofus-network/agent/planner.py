@@ -1408,16 +1408,24 @@ class QuestPlanner:
                                 % (obj.get("type_id"), target, hops,
                                    hop_dir, hop_map)),
                     }
-                # Fall back to map_id: the client walks onto the door/border cell
-                # for hop_map itself, which is the transition even when the index's
-                # edge disagrees with the client's published exits.
-                return {
-                    "tool": "nav.goto",
-                    "args": {"map_id": hop_map},
-                    "why": ("objective %s: map %s is %d crossing(s) away; "
-                            "walk the border cell to %s"
-                            % (obj.get("type_id"), target, hops, hop_map)),
-                }
+                # The cached route cannot introduce an exit the live map omitted.
+                # When the client is silent, ask the route's next hop through the
+                # shared path so cached walls, refusals and border budgets still
+                # apply. Passing the final destination would rotate to an unrelated
+                # neighbour whenever that destination is more than one hop away.
+                ask = self._indexed_crossing_ask(obj, obs, here, key, hop_map)
+                if ask is not None:
+                    return ask
+                if reported_exits and not exits:
+                    return {
+                        "tool": "state.snapshot",
+                        "args": {},
+                        "why": ("objective %s: map %s reports no crossable border "
+                                "and no indexed crossing is usable towards %s"
+                                % (obj.get("type_id"), here, target)),
+                    }
+                # A populated live exit list is authoritative. Continue below
+                # with its allowed hint or an observed exit, never the hidden hop.
             hint = direction_hint(obj)
             allowed_dirs = {e["direction"] for e in exits}
             if hint and hint in allowed_dirs:

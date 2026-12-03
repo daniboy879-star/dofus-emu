@@ -1917,14 +1917,7 @@ def test_csharp_compile() -> None:
 
 def test_cs_secret_redaction() -> None:
     section("The manager recorder's ticket regex, executed (not grepped)")
-    compiler = _find_csharp_compiler()
-    if compiler is None:
-        logger.debug("   SKIP: no C# compiler found")
-        _delegation("recorder regex probe", False, ROOT / "desktop",
-                    "no C# compiler found")
-        return
-    _delegation("recorder regex probe", True, ROOT / "desktop")
-    host = (ROOT / "desktop" / "WebView2ClientForm.cs").read_text(
+    host = (ROOT / "desktop" / "OAuthLoginForm.cs").read_text(
         encoding="utf-8", errors="replace")
     lines = host.splitlines()
     pattern = replacement = None
@@ -1940,6 +1933,13 @@ def test_cs_secret_redaction() -> None:
           bool(pattern and replacement), (pattern, replacement))
     if not pattern or not replacement:
         return
+    compiler = _find_csharp_compiler()
+    if compiler is None:
+        logger.debug("   SKIP: no C# compiler found")
+        _delegation("recorder regex probe", False, ROOT / "desktop",
+                    "no C# compiler found")
+        return
+    _delegation("recorder regex probe", True, ROOT / "desktop")
     program = r'''
 using System;
 using System.Text.RegularExpressions;
@@ -3418,6 +3418,7 @@ def test_js_page_suites() -> None:
                    "tools/test_login_guard.js",
                    "tools/test_challenges.js",
                    "tools/test_transition_watchdog.js",
+                   "tools/test_map_loading_resilience.js",
                    "tools/test_cdn_diag_throttle.js",
                    "tools/test_page_assets.js",
                    "tools/test_boot_canary.js",
@@ -8573,10 +8574,20 @@ def test_installed_payload_and_dependencies() -> None:
           "static void ReportPatchVerdict()" in source
           and source.count("ReportPatchVerdict();") >= 2,
           "called after the patch run and after the no-node skip")
-    check("a patched bundle under the quarantine flag stops the build",
-          "if (quarantined && patched)" in source,
-          "packaging a bundle that contradicts client-patches.quarantine is the black screen again")
     witness = re.search(r'const string Witness = "([^"]+)"', source)
+    legacy_witness = re.search(r'const string LegacyWitness = "([^"]+)"', source)
+    patched_predicate = re.search(
+        r"bool\s+patched\s*=\s*js\.IndexOf\(Witness,\s*StringComparison\.Ordinal\)\s*>=\s*0"
+        r"\s*\|\|\s*js\.IndexOf\(LegacyWitness,\s*StringComparison\.Ordinal\)\s*>=\s*0\s*;",
+        source)
+    quarantine_branch = re.search(
+        r"if \(quarantined && patched\)\s*\{(.*?)\n            \}", source, re.S)
+    check("current and legacy patched bundles under quarantine stop the build",
+          witness is not None and legacy_witness is not None
+          and legacy_witness.group(1) == "var _seriesDone=!1"
+          and patched_predicate is not None and quarantine_branch is not None
+          and "Environment.Exit(1);" in code_only(quarantine_branch.group(1)),
+          "a skipped repatch must not classify an older patched bundle as vendor code")
     rules_src = (ROOT / "tools" / "apply-map-resilience.js").read_text(
         encoding="utf-8", errors="replace")
     check("the builder's patched-witness is a string the rules really emit",
@@ -14509,8 +14520,14 @@ def test_a_silent_house_map_is_left_by_the_crossings_it_knows() -> None:
         if call.get("tool") == "nav.goto":
             asked[args.get("direction") or args.get("map_id")] += 1
     known = map_graph()[1].get(145490432) or {}
+    # The pinned geometry for 145490432 seals its top edge; left, right and
+    # bottom contain walkable cells. Keep this expectation independent of the
+    # planner's filtering helper so a broken filter cannot bless itself.
+    usable = {"left", "right", "bottom"}
+    traversed = {direction for tool, direction in tools if tool == "nav.goto"}
     check("the interior is left by the crossings the index knows, not by a read",
-          len({d for _, d in tools if d in known}) >= 3, "%s / known %s" % (tools, sorted(known)))
+          traversed == usable,
+          "%s / usable %s / indexed %s" % (tools, sorted(usable), sorted(known)))
     check("and every one of them pays the same border budget",
           bool(asked) and max(asked.values()) <= CROSSING_ASK_LIMIT + 1, str(dict(asked)))
     # "Stops asking" is a statement about the tail, not about how many reads follow:
@@ -17900,7 +17917,8 @@ def test_plan_reason_recorded() -> None:
                 "ready_objectives": [free, fight], "step_objectives": [free, fight],
                 "quests_active": {"9262": 0, "9264": 0},
                 "map": {"map_id": here, "cell": 330, "groups": [], "npcs": [],
-                        "exits": [{"map_id": other, "cell": 100}],
+                        "exits": [{"direction": "right" if here == A else "left",
+                                   "map_id": other, "cells": [100]}],
                         "interactives": ([{"elem_id": 513208, "cell": 330,
                                            "skill_uid": 111, "enabled_skills": [111]}]
                                          if here == A else [])},

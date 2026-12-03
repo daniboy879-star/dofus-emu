@@ -198,7 +198,18 @@ def test_damage_calibration_live_evidence() -> None:
 def timing_interpreter() -> tuple[str, str]:
     shipped = REPO_ROOT.parent / "runtimes" / "python" / "python.exe"
     if sys.platform == "win32" and shipped.is_file():
-        return str(shipped), "packaged Windows interpreter"
+        # The source checkout carries the executable but not necessarily its
+        # standard-library archive. A real payload must be able to initialize
+        # encodings before it can be used as the mechanics-test interpreter.
+        try:
+            probe = subprocess.run(
+                [str(shipped), "-I", "-c", "import encodings; print('gate-runtime-ok')"],
+                capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            probe = None
+        if probe is not None and probe.returncode == 0 and probe.stdout.strip() == "gate-runtime-ok":
+            return str(shipped), "packaged Windows interpreter"
+        return sys.executable, "native checkout interpreter; incomplete packaged Windows runtime not exercised"
     return sys.executable, "native checkout interpreter; packaged Windows runtime not exercised"
 
 

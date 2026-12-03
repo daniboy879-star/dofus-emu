@@ -4,7 +4,8 @@ Run this explicitly on a clean checkout before the gate. Runtime data stays
 ignored; a fixture is never silently substituted into a different installed
 dataset. The default installs the small tracked map; --artifacts also installs
 the hash-checked model/corpus manifest. --fetch explicitly permits selective
-downloads of those pinned inputs. Missing required artifacts are errors.
+downloads of those pinned inputs. --map-corpus also restores the pinned real
+terrain corpus used by the broad navigation checks. Missing inputs are errors.
 """
 from __future__ import annotations
 
@@ -169,11 +170,18 @@ def prepare(root: Path = ROOT) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", action="store_true", help="install the required pinned gate inputs")
+    parser.add_argument("--map-corpus", action="store_true", help="install the complete pinned real map corpus for navigation regression")
     parser.add_argument("--fetch", action="store_true", help="fetch only pinned Git/LFS objects from the public source repository")
     parser.add_argument("--cache", type=Path, help="use a local artifact cache (all bytes are still hash checked)")
     args = parser.parse_args()
-    if args.fetch and not args.artifacts:
-        parser.error("--fetch requires --artifacts")
+    if args.fetch and not (args.artifacts or args.map_corpus):
+        parser.error("--fetch requires --artifacts or --map-corpus")
     prepare()
     if args.artifacts:
         prepare_artifacts(fetch=args.fetch, cache=args.cache)
+    if args.map_corpus:
+        if __package__:
+            from .prepare_gate_map_corpus import prepare_map_corpus
+        else:
+            from prepare_gate_map_corpus import prepare_map_corpus
+        prepare_map_corpus(fetch=args.fetch, cache=args.cache)

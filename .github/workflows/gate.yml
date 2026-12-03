@@ -65,7 +65,7 @@ jobs:
         run: python tools/check_case.py
 
       - name: Artifact preparation integrity checks
-        run: python -m unittest tools.test_prepare_gate_fixtures -v
+        run: python -m unittest tools.test_prepare_gate_fixtures tools.test_prepare_gate_map_corpus -v
 
       - name: Kaggle toolkit drift check
         run: test ! -d dofus-network/kaggle/toolkit || python dofus-network/tools/sync_kaggle_toolkit.py --check
@@ -135,7 +135,7 @@ jobs:
       # for several minutes. --only regression runs just that step.
       - name: Gate (agent.regression)
         run: |
-          python tools/prepare_gate_fixtures.py --artifacts --fetch
+          python tools/prepare_gate_fixtures.py --artifacts --map-corpus --fetch
           python dofus-network/tools/gate.py \
             --strict \
             --only regression \
@@ -314,7 +314,7 @@ jobs:
       # regression job for the wider Windows-only runtime probes as well.
       - name: Gate (agent.regression, Windows)
         run: |
-          python tools/prepare_gate_fixtures.py --artifacts --fetch
+          python tools/prepare_gate_fixtures.py --artifacts --map-corpus --fetch
           python dofus-network/tools/gate.py `
             --strict `
             --only regression `
