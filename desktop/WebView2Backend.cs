@@ -162,7 +162,7 @@ namespace DofusFarm.Engine
             // Prepare mobile disguise script to close the blackbox completely
             if (string.IsNullOrEmpty(options.DisguiseScript))
             {
-                string scriptDir = Path.GetDirectoryName(typeof(WebView2Backend).Assembly.Location);
+                string scriptDir = AppContext.BaseDirectory;
                 string[] scriptCandidates = new[]
                 {
                     Path.Combine(scriptDir ?? "", "scripts", "mobile-disguise.js"),
@@ -242,7 +242,7 @@ namespace DofusFarm.Engine
                         Path.Combine(Directory.GetCurrentDirectory(), "dofus-network", "data", "safety", "kick_signatures.json"),
                         Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "dofus-network", "data", "safety", "kick_signatures.json"),
                         Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "safety", "kick_signatures.json"),
-                        Path.Combine(Path.GetDirectoryName(typeof(WebView2Backend).Assembly.Location) ?? "", "data", "safety", "kick_signatures.json")
+                        Path.Combine(AppContext.BaseDirectory ?? "", "data", "safety", "kick_signatures.json")
                     };
                     foreach (string seedPath in seedCandidates)
                     {
@@ -270,7 +270,7 @@ namespace DofusFarm.Engine
             // page this host maps and navigates to; index.html belongs to the older
             // client tree and is not a substitute for it here.
             bool explicitEntryUrl = !string.IsNullOrEmpty(options.EntryUrl);
-            string entryAsmDir = Path.GetDirectoryName(typeof(WebView2Backend).Assembly.Location);
+            string entryAsmDir = AppContext.BaseDirectory;
             string[] clientCandidates = new[]
             {
                 // Keep this order identical to WebView2ClientForm's virtual-host

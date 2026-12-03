@@ -68,7 +68,7 @@ jobs:
       - name: Verify schema codegen freshness
         run: |
           python tools/codegen_schemas.py --check
-          git diff --exit-code desktop/generated/contracts.cs dofus-network/generated/contracts.py scripts/contracts_gen.go scripts/contracts.generated.js
+          git diff --exit-code desktop/generated/contracts.cs dofus-network/generated/contracts.py scripts/cmd/dofus-net-proxy/contracts_gen.go scripts/contracts.generated.js
 
       # storage/ has its own tests and none of the tools/gate.py suites reach
       # them: the append store, the msgpack payload format and the DB lock are
@@ -184,9 +184,8 @@ jobs:
     # `test_go_relay_suites`, which SKIPS when `go` is not on PATH -- so a Linux runner
     # without the toolchain reported green for a suite that never ran.
     #
-    # The invocation is the gate's own, not `go test ./...`: every `scripts/*.go` is its own
-    # `package main`, so a package-wide test collides the many `main()` declarations and
-    # fails to build. Naming the relay file plus the test files is the only form that works.
+    # Each command now lives in scripts/cmd/<name>. Test the relay package with
+    # its generated contracts and all tests, plus the shared netproxy packages.
     name: Go relay (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -199,16 +198,64 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.22"
+          go-version-file: scripts/go.mod
           cache-dependency-path: scripts/go.sum
 
       - name: Relay and netproxy tests
         working-directory: scripts
         run: |
           set -e
-          go vet dofus-net-proxy.go contracts_gen.go || true
-          go test dofus-net-proxy.go contracts_gen.go dofus_net_proxy_equiv_test.go
+          go vet ./cmd/dofus-net-proxy
+          go test ./cmd/dofus-net-proxy
           go test -v ./netproxy/...
+
+  desktop-build:
+    name: Desktop publish (${{ matrix.project }})
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [DofusFarm.Desktop, DofusFarm.Installer, DofusFarm.Uninstaller]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Validate release source layout
+        run: |
+          python tools/check_case.py
+          python -m unittest discover -s tools -p test_build_layout.py -v
+      - name: Compile packager bootstrap without running it
+        run: |
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $sources = (Get-ChildItem builder/Program*.cs).FullName
+          & $csc /nologo /target:exe /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xml.dll "/out:$env:RUNNER_TEMP/DofusBuild.exe" $sources
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare installer payload fixture
+        if: matrix.project == 'DofusFarm.Installer'
+        run: |
+          $fixtureDir = "$env:RUNNER_TEMP/DofusBuildFixture"
+          New-Item -ItemType Directory -Path $fixtureDir -Force | Out-Null
+          Set-Content -LiteralPath "$fixtureDir/build-check.txt" -Value "Build validation only; not a release payload."
+          Compress-Archive -Path "$fixtureDir/*" -DestinationPath "$env:RUNNER_TEMP/DofusPayload.zip" -Force
+      - name: Publish standalone executable (build validation only)
+        run: |
+          $publishArgs = @("publish", "desktop/${{ matrix.project }}.csproj",
+            "-f", "net10.0-windows", "-c", "Release", "-r", "win-x64", "--self-contained", "true",
+            "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true",
+            "-p:EnableCompressionInSingleFile=false", "-p:PublishTrimmed=false", "-p:DebugType=None",
+            "-o", "$env:RUNNER_TEMP/publish/${{ matrix.project }}")
+          if ("${{ matrix.project }}" -eq "DofusFarm.Installer") {
+            $publishArgs += "-p:DofusPayloadPath=$env:RUNNER_TEMP/DofusPayload.zip"
+          }
+          & dotnet @publishArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   host:
     # The C# host is what the operator actually runs, and CI has never compiled it: the
@@ -241,8 +288,17 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-gate.txt
 
-      # --only regression is the only selector that reaches test_csharp_compile; there is no
-      # standalone "compile the host" step to call.
+      - name: Set up the desktop SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Learning persistence and daemon parity (Windows locks)
+        working-directory: dofus-network
+        run: python -m unittest agent.test_persistent_memory_concurrency agent.test_learning_services agent.test_brain_daemon -v
+
+      # The separate desktop-build job validates publication. Keep the historical
+      # regression job for the wider Windows-only runtime probes as well.
       - name: Gate (agent.regression, Windows)
         run: |
           python dofus-network/tools/gate.py `

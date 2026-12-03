@@ -110,6 +110,7 @@ namespace DofusFarm.UI
         // definition of one port is how two services quietly drift onto it.
         private static readonly int SentinelPort = DofusFarm.Engine.NetworkSettings.BrainPort;
         private bool _brainHadInstances;
+        private string _idleTrainingUnavailableReason;
         // This is the *net daemon*, a different service from the sentinel above, so
         // it keeps its own override -- but the default is derived rather than
         // written out, which leaves the port audit no literal to flag.
@@ -2496,8 +2497,8 @@ namespace DofusFarm.UI
         }
 
         /// <summary>
-        /// Fire-and-forget the idle trainer. It refuses on its own if a loop holds
-        /// the lock or a client bridge is answering, so this stays a hint.
+        /// Start the optional idle trainer when installed. It refuses on its own
+        /// if a loop holds the lock or a client bridge is answering.
         /// </summary>
         private void TryIdleTraining()
         {
@@ -2505,7 +2506,17 @@ namespace DofusFarm.UI
             {
                 string python = ResolvePython();
                 string script = Path.Combine(_baseDir, Path.Combine("dofus-network", "ai", "idle_trainer.py"));
-                if (python == null || !File.Exists(script)) return;
+                string unavailable = !File.Exists(script)
+                    ? "the optional trainer is not installed"
+                    : python == null ? "the Python runtime was not found" : null;
+                if (unavailable != null)
+                {
+                    if (_idleTrainingUnavailableReason != unavailable)
+                        Append("[train] Idle training unavailable: " + unavailable + ".");
+                    _idleTrainingUnavailableReason = unavailable;
+                    return;
+                }
+                _idleTrainingUnavailableReason = null;
 
                 var psi = new ProcessStartInfo();
                 psi.FileName = python;

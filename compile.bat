@@ -6,13 +6,12 @@ echo    DOFUS TOUCH FARM 1-CLICK COMPILER
 echo ==========================================================
 echo.
 
-REM desktop\ requires C# 6+. Build.exe refuses to run without a Roslyn compiler, but
-REM the climb to that point spans three csc invocations; checking here turns a cryptic
-REM late failure into one line before anything is built.
+REM The desktop, installer and uninstaller target .NET 10. Build.exe checks the SDK
+REM version before publishing; this preflight catches a missing dotnet command.
 where dotnet >nul 2>nul
 if errorlevel 1 (
-    echo [ERROR] No .NET SDK found on PATH. desktop\ requires C# 6+ Roslyn.
-    echo         Install it with:  winget install Microsoft.DotNet.SDK.8
+    echo [ERROR] No .NET SDK found on PATH. desktop\ requires the .NET 10 SDK.
+    echo         Install it with:  winget install Microsoft.DotNet.SDK.10
     echo         or from https://dotnet.microsoft.com/download
     exit /b 2
 )
@@ -47,10 +46,9 @@ if errorlevel 1 (
     popd
 )
 
-echo [2/3] Compiling Build.exe from builder\build.cs...
-REM The tracked file is lowercase `build.cs`; Windows resolves either spelling, a
-REM case-sensitive checkout does not. Keep the literal in sync with `git ls-files`.
-%CSC% /nologo /target:exe /r:System.IO.Compression.FileSystem.dll /out:Build.exe builder\build.cs
+echo [2/3] Compiling Build.exe from builder\Program*.cs...
+REM Keep all partial-class files in the bootstrap; the builder publishes the SDK projects.
+%CSC% /nologo /target:exe /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xml.dll /out:Build.exe builder\Program.cs builder\Program.Build.cs builder\Program.Compiler.cs builder\Program.Clean.cs
 if %ERRORLEVEL% neq 0 (
     echo [ERROR] Failed to compile Build.exe
     exit /b %ERRORLEVEL%

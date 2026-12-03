@@ -1,4 +1,4 @@
-"""Guard against hardcoded constants in `desktop/farmengine.cs`.
+"""Guard against hardcoded constants in `desktop/FarmEngine.cs`.
 
 `RegKeyPath`, `SysImgSubPath`, `WakeAndStartCmd`, `LiveScanCacheMs=12000`,
 `maxBytes=64KiB`, `ValidGpuModes`, `GpuModeProbeOrder` are baked into source.
@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-FARMENGINE = REPO / "desktop" / "farmengine.cs"
+FARMENGINE = REPO / "desktop" / "FarmEngine.cs"
 
 FAILURES = 0
 
@@ -43,7 +43,7 @@ checks = [
 ]
 for literal, name in checks:
     if literal in text:
-        fail(f"farmengine.cs hardcodes {name} ({literal}) — make configurable")
+        fail(f"FarmEngine.cs hardcodes {name} ({literal}) — make configurable")
     else:
         ok(f"{name} not hardcoded")
 

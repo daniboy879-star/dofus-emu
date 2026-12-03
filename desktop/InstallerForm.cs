@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
 
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -127,7 +129,7 @@ namespace DofusStandaloneSetup
 
             {
 
-                string exeLoc = Assembly.GetExecutingAssembly().Location;
+                string exeLoc = Environment.ProcessPath;
 
                 if (!string.IsNullOrEmpty(exeLoc) && File.Exists(exeLoc))
 

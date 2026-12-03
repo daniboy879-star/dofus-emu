@@ -1,4 +1,4 @@
-"""Guard against hardcoded CDP port offset in `desktop/farmengine.cs`.
+"""Guard against hardcoded CDP port offset in `desktop/FarmEngine.cs`.
 
 `cdpPort = port + 4000` is baked into source. The Chrome DevTools Protocol
 port offset should be configurable to avoid conflicts with other services.
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-FARMENGINE = REPO / "desktop" / "farmengine.cs"
+FARMENGINE = REPO / "desktop" / "FarmEngine.cs"
 
 FAILURES = 0
 
@@ -32,7 +32,7 @@ def ok(msg: str) -> None:
 text = FARMENGINE.read_text(encoding="utf-8", errors="replace")
 
 if "int cdpPort = port + 4000" in text:
-    fail("farmengine.cs hardcodes CDP port offset 4000 — make configurable")
+    fail("FarmEngine.cs hardcodes CDP port offset 4000 — make configurable")
 else:
     ok("CDP port offset not hardcoded")
 

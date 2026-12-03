@@ -22,17 +22,20 @@ has this exact call already failed here, and what has worked here before -- and 
 caller decides what to do with them. A memory that starts deciding is a second planner
 with no evaluation behind it.
 
-Persistence is atomic (write a temp file, then replace) because a process killed mid-run
-is the normal case for this loop, not the exception: a half-written memory would be
-indistinguishable from a memory that never recorded anything, and would silently lose
-every solution it held.
+Persistence is atomic (write a temp file, then replace). Each writer also reloads the
+latest file under an OS lock and applies its pending observations, so two client loops
+cannot replace each other's learning with their own older snapshots.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from copy import deepcopy
+import errno
 import json
 import os
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -48,6 +51,51 @@ DEFAULT_PATH = Path(__file__).resolve().parent.parent / "data" / "learned_memory
 # string because JSON object keys must be strings, and a tuple would round-trip as a
 # list that no longer hashes the same way.
 _SEP = "\x1f"
+
+
+@contextmanager
+def _file_lock(path: Path):
+    """Serialize writers across threads/processes; the OS releases a dead owner's lock.
+
+    Lock a stable sidecar, not the JSON inode that ``os.replace`` changes. A bounded
+    wait keeps an unavailable store from indefinitely holding up a client loop.
+    """
+    with path.with_name(path.name + ".lock").open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"\0")
+                handle.flush()
+            def acquire():
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            def release():
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            def acquire():
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            def release():
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        deadline = time.monotonic() + 5.0
+        while True:
+            try:
+                acquire()
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("learned-memory writer is busy") from exc
+                time.sleep(0.01)
+        try:
+            yield
+        finally:
+            release()
 
 
 def context_key(context: Optional[Tuple]) -> str:
@@ -88,6 +136,8 @@ class PersistentMemory(ActionMemory):
         # context_key -> {call_sig: {"tool","args","count","last"}}
         self._dead: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self._evidence_outcomes: Dict[str, Dict[str, Any]] = {}
+        self._mutex = threading.RLock()
+        self._pending: List[Dict[str, Any]] = []
         self._dirty = False
         self.loaded_from: Optional[str] = None
         self._load()
@@ -119,9 +169,53 @@ class PersistentMemory(ActionMemory):
         self.loaded_from = str(self.path)
 
     def save(self, path: Optional[Path] = None) -> Optional[Path]:
-        """Atomically write the store. Returns the path written, or None on failure."""
+        """Merge pending operations and write atomically; return None on I/O failure.
+
+        Observations from different writers are committed in save order. Revisions
+        still use their action id and revision number, so a stale revision cannot
+        undo a newer one. A failed write keeps the pending operations for retry.
+        An explicit different path remains a snapshot export; it does not consume
+        updates still owed to this object's primary file.
+        """
         target = Path(path) if path is not None else self.path
-        self._bound()
+        with self._mutex:
+            try:
+                storage = target.resolve()
+                is_primary = storage == self.path.resolve()
+                storage.parent.mkdir(parents=True, exist_ok=True)
+                with _file_lock(storage):
+                    merged = PersistentMemory(storage)
+                    if not is_primary or merged.loaded_from is None:
+                        # A new/corrupt file has no usable baseline. Preserve what
+                        # this object already knows (including pending changes).
+                        merged._solutions = deepcopy(self._solutions)
+                        merged._dead = deepcopy(self._dead)
+                        merged._evidence_outcomes = deepcopy(self._evidence_outcomes)
+                    else:
+                        for operation in self._pending:
+                            if operation["kind"] == "observe":
+                                merged._observe(
+                                    operation["context"], operation["tool"],
+                                    operation["args"], operation["verdict"], operation["at"])
+                            else:
+                                merged._replace_outcome(operation["revision"], operation["at"])
+                    merged._bound()
+                    merged._write_atomic(storage)
+                    if is_primary:
+                        # No fallible I/O follows the commit. Mark these operations
+                        # committed before releasing the file lock, even if unlock
+                        # itself reports an error.
+                        self._solutions = merged._solutions
+                        self._dead = merged._dead
+                        self._evidence_outcomes = merged._evidence_outcomes
+                        self._pending.clear()
+                        self._dirty = False
+                        self.loaded_from = str(self.path)
+                return target
+            except OSError:
+                return None
+
+    def _write_atomic(self, target: Path) -> None:
         doc = {
             "version": 1,
             "saved_at": round(time.time(), 3),
@@ -129,11 +223,12 @@ class PersistentMemory(ActionMemory):
             "dead": self._dead,
             "evidence_outcomes": self._evidence_outcomes,
         }
+        temporary = None
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
             handle = tempfile.NamedTemporaryFile(
                 "w", encoding="utf-8", dir=str(target.parent),
                 prefix=target.name + ".", suffix=".tmp", delete=False)
+            temporary = handle.name
             try:
                 json.dump(doc, handle, indent=1, sort_keys=True)
                 handle.flush()
@@ -141,20 +236,35 @@ class PersistentMemory(ActionMemory):
             finally:
                 handle.close()
             os.replace(handle.name, str(target))
-        except OSError:
-            return None
-        self._dirty = False
-        return target
+            temporary = None
+        finally:
+            if temporary is not None:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
 
     # -- recording ---------------------------------------------------------
 
     def observe(self, context: Optional[Tuple], tool: str,
                 args: Optional[Dict[str, Any]], verdict: str) -> None:
         """Record one outcome in both the episode store and the durable one."""
+        with self._mutex:
+            now = round(time.time(), 3)
+            arguments = deepcopy(args or {})
+            self._observe(context, tool, arguments, verdict, now)
+            if verdict == "advanced" or verdict in FAIL_VERDICTS:
+                self._pending.append({
+                    "kind": "observe", "context": context, "tool": tool,
+                    "args": arguments, "verdict": verdict, "at": now,
+                })
+
+    def _observe(self, context: Optional[Tuple], tool: str,
+                 args: Optional[Dict[str, Any]], verdict: str, now: float) -> None:
+        """Apply one observation without journaling it again during a merge."""
         super().observe(context, tool, args, verdict)
         key = context_key(context)
         sig = call_signature(tool, args)
-        now = round(time.time(), 3)
         if verdict == "advanced":
             bucket = self._solutions.setdefault(key, {})
             row = bucket.get(sig) or {"tool": tool, "args": dict(args or {}),
@@ -183,6 +293,15 @@ class PersistentMemory(ActionMemory):
             self._dirty = True
 
     def replace_outcome(self, revision: Dict[str, Any]) -> bool:
+        with self._mutex:
+            revision = deepcopy(revision)
+            now = round(time.time(), 3)
+            if not self._replace_outcome(revision, now):
+                return False
+            self._pending.append({"kind": "revision", "revision": revision, "at": now})
+            return True
+
+    def _replace_outcome(self, revision: Dict[str, Any], now: float) -> bool:
         action_id = revision["action_id"]
         previous = self._evidence_outcomes.get(action_id)
         identity = (revision["context"], revision["tool"], revision["args"])
@@ -201,7 +320,9 @@ class PersistentMemory(ActionMemory):
             key = min(self._evidence_outcomes, key=lambda k: self._evidence_outcomes[k]["order"])
             row = self._evidence_outcomes.pop(key)
             if row["verdict"] is not None:
-                self.observe(tuple(row["context"]), row["tool"], row["args"], row["verdict"])
+                # This is part of applying the revision, not a second observation
+                # to replay independently when the writer later saves.
+                self._observe(tuple(row["context"]), row["tool"], row["args"], row["verdict"], now)
         self._dirty = True
         return True
 

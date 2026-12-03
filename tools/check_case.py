@@ -1,11 +1,8 @@
 """Fail when a source literal names a tracked file with the wrong case.
 
-`builder/build.cs` said `Path.Combine(desktopDir, "MainForm.cs")` while git
-stored `desktop/mainform.cs`. Windows resolves either spelling, so the builder
-worked, and the gate's own "every builder source file exists" check passed --
-on the one machine that cannot see the bug. A Linux checkout has the lowercase
-names, so the same check fails on files that are right there, and the failure
-looks like a missing file rather than a casing mistake.
+The builder, SDK projects and regression checks must name the same source
+files. A Windows checkout can hide a spelling mismatch that fails on Linux;
+two distinct paths differing only in case cannot coexist on normal Windows.
 
 This compares the C# path literals in the builder and the gate against the names
 `git ls-files` reports. It also reports two tracked paths that differ only by
@@ -32,20 +29,27 @@ REPO = Path(__file__).resolve().parent.parent
 # The files that open C# sources by name. Kept explicit: a repo-wide scan of
 # every quoted string would report strings that are not paths.
 SOURCES = (
-    "builder/build.cs",
+    "builder/Program.cs",
+    "builder/Program.Build.cs",
+    "builder/Program.Compiler.cs",
+    "builder/Program.Clean.cs",
+    "desktop/DofusFarm.Desktop.csproj",
+    "desktop/DofusFarm.Installer.csproj",
+    "desktop/DofusFarm.Uninstaller.csproj",
     "compile.bat",
     "dofus-network/agent/regression.py",
-)
+) + tuple(str(path.relative_to(REPO)).replace("\\", "/")
+          for path in sorted((REPO / "tools").glob("test_no_hardcoded*.py")))
 
-# `Path.Combine(desktopDir, "MainForm.cs")` -- the shape builder/build.cs uses
-# for both the host and the installer source lists.
+# Literal source paths in build orchestration and Python source-contract checks.
 DESKTOP_DIR = re.compile(r'Path\.Combine\(\s*desktopDir\s*,\s*"([A-Za-z0-9_.]+\.cs)"\s*\)')
-# `Path.Combine(RepoRoot, "builder", "Build.cs")` -- the builder locating itself.
+# `Path.Combine(RepoRoot, "builder", "Program.cs")` -- the builder locating itself.
 TWO_PART = re.compile(r'Path\.Combine\(\s*[A-Za-z_]+Root\s*,\s*"(builder|desktop)"\s*,\s*"([A-Za-z0-9_.]+\.cs)"\s*\)')
 # `ROOT / "desktop" / "Program.cs"` and the `Path / "x" / "y"` variant.
 SLASH = re.compile(r'"(builder|desktop)"\s*/\s*"([A-Za-z0-9_.]+\.cs)"')
-# `builder\build.cs` in compile.bat (backslash is a literal in a batch file).
+# Bootstrap source filenames (backslash is a literal in a batch file).
 BATCH = re.compile(r'\b(builder|desktop)\\([A-Za-z0-9_.]+\.cs)\b')
+COMPILE = re.compile(r'<Compile\s+Include="([^"]+\.cs)"')
 
 
 def tracked_files() -> set[str] | None:
@@ -69,6 +73,10 @@ def literals(text: str, name: str) -> list[tuple[str, str]]:
     if name.endswith(".bat"):
         for match in BATCH.finditer(text):
             found.append((match.group(1) + "/" + match.group(2), match.group(2)))
+    if name.endswith(".csproj"):
+        for match in COMPILE.finditer(text):
+            relative = match.group(1).replace("\\", "/")
+            found.append((str(Path(name).parent / relative).replace("\\", "/"), relative))
     # `_builder_host_sources`' docstring spells the shape as `"X.cs"`. A stem with
     # no lowercase letter is a placeholder, not a filename -- every tracked .cs
     # file here has one, including `Ini.cs`.
@@ -99,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     for rel in SOURCES:
         path = REPO / rel
         if not path.is_file():
+            problems.append("audit source is missing: %s" % rel)
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         for expected, literal in literals(text, rel):

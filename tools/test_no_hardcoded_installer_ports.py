@@ -1,4 +1,4 @@
-"""Guard against hardcoded ports in `desktop/installer.cs`.
+"""Guard against hardcoded ports in `desktop/InstallerEngine.cs`.
 
 The installer writes `base_port=8880` and `socks_port=40000` into the generated
 `network.ini`, and uses port `5554` as the ADB emulator base. These are machine
@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-INSTALLER = REPO / "desktop" / "installer.cs"
+INSTALLER = REPO / "desktop" / "InstallerEngine.cs"
 
 FAILURES = 0
 
@@ -40,7 +40,7 @@ checks = [
 ]
 for literal, name in checks:
     if literal in text:
-        fail(f"installer.cs hardcodes {name} ({literal}) — use network.ini/env")
+        fail(f"InstallerEngine.cs hardcodes {name} ({literal}) — use network.ini/env")
     else:
         ok(f"{name} not hardcoded")
 

@@ -1,4 +1,4 @@
-"""Guard against hardcoded Chrome UA version in `desktop/farmengine.cs`.
+"""Guard against hardcoded Chrome UA version in `desktop/FarmEngine.cs`.
 
 `DeviceCatalog.BuildUa` hardcodes `Chrome/112.0.5615.137` as the default Chrome
 version when `DOFUS_CHROME_UA_VERSION` is not set. Ankama can fingerprint or block
@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-FARMENGINE = REPO / "desktop" / "farmengine.cs"
+FARMENGINE = REPO / "desktop" / "FarmEngine.cs"
 
 FAILURES = 0
 
@@ -33,7 +33,7 @@ def ok(msg: str) -> None:
 text = FARMENGINE.read_text(encoding="utf-8", errors="replace")
 
 if 'chromeVer = "Chrome/112.0.5615.137"' in text:
-    fail("farmengine.cs hardcodes Chrome/112.0.5615.137 as default UA version — "
+    fail("FarmEngine.cs hardcodes Chrome/112.0.5615.137 as default UA version — "
          "make configurable or update regularly")
 else:
     ok("Chrome UA version not hardcoded")

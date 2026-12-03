@@ -713,13 +713,13 @@ class Autopilot:
         # steps and 29 retirements on one quest and never escaped.
         self._retired_qids: set = set()
         # The objective ledger: what has been tried *for this objective* and what that proved.
-        # Set by `main`; None keeps the loop exactly as it was when it is absent.
+        # Attached by LearningServices in both production entrypoints.
         self.ledger = None
         self._ledger_pending = None
         # The conjugate posterior store (`planning/experience.py`). Until now it was reachable
         # only through `serve.py --schedule`, which nothing launches, so the loop that actually
         # ran kept its outcomes in the controller's in-memory table and the JSONL and never in a
-        # posterior. Set by `main`; None leaves the loop exactly as it was.
+        # posterior. Attached by LearningServices; None keeps learning optional.
         self.experience = None
         # G126: the `planning/` stack had no production caller at all. This tap feeds
         # each executed step into `ScheduleManager.record_action` using the *same*
@@ -5808,6 +5808,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
     from agent import jsonio
+    from agent.learning_services import LearningServices, save_learning
     jsonio.utf8_console()  # captured text must not meet a cp1252 console
     args = build_parser().parse_args(list(argv) if argv is not None else None)
     goals = _load_goals(args)
@@ -5856,61 +5857,18 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         gate3_measured=gate3_measured,
         measured_build_hash=_resolve_build_hash() if gate3_measured else None,
     )
-    # Per-instance objective belief, so a rethink survives a restart. It is only consulted when the
-    # policy has nothing to say, which is the state that used to become a 40-pass wait.
-    try:
-        from agent.objective_ledger import ObjectiveLedger
-
-        state = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DofusFarm"
-        pilot.ledger = ObjectiveLedger(
-            state / ("objectives.%s.json" % (args.instance or "default")),
-            instance=args.instance or "default")
-    except Exception as exc:  # noqa: BLE001 - never block a run on the ledger
-        print("[autopilot] objective ledger unavailable: %s: %s" % (type(exc).__name__, exc))
-    try:
-        from planning.experience import ExperienceStore
-
-        state = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DofusFarm"
-        pilot.experience = ExperienceStore(log_path=state / "experience.jsonl",
-                                           snapshot_path=state / "posteriors.json")
-        if len(pilot.experience):
-            print("[autopilot] experience store: %d posterior(s), %d event(s) seen"
-                  % (len(pilot.experience), pilot.experience.events_seen))
-        # The store is only worth writing if something reads it: seed the repair table with what
-        # earlier sessions measured, so a new run starts from that evidence instead of from nothing.
-        seeded = pilot.controller.seed_from_store(pilot.experience)
-        if seeded:
-            print("[autopilot] repair table seeded with %d row(s) from the experience store"
-                  % seeded)
-    except Exception as exc:  # noqa: BLE001 - never block a run on the store
-        print("[autopilot] experience store unavailable: %s: %s" % (type(exc).__name__, exc))
-    try:
-        # G126. Reuse the store above: a second ExperienceStore would fork the
-        # learning state. All of the stack's files go to app data, not data/kb,
-        # because data/kb is staged into setup.exe (G129).
-        from planning.live_tap import attach as attach_schedule_tap
-
-        pilot.schedule_tap = attach_schedule_tap(pilot.experience)
-        if pilot.schedule_tap is not None:
-            print("[autopilot] schedule tap: recording live outcomes into %s"
-                  % pilot.schedule_tap.root)
-    except Exception as exc:  # noqa: BLE001 - never block a run on the planner
-        print("[autopilot] schedule tap unavailable: %s: %s" % (type(exc).__name__, exc))
+    # The daemon uses the same setup, retaining its owner across pilot restarts.
+    learning = LearningServices()
+    learning.attach(pilot)
     try:
         summary = pilot.run()
     except KeyboardInterrupt:
         summary = pilot._finish("interrupted")
     finally:
-        pilot.stop_client()
-        # The store buffers its event log (autosave every 25), so a short session would end with
-        # the posteriors unsaved and the next run starting from nothing -- the same defect the
-        # controller had when its state file was keyed on the session.
-        if pilot.experience is not None:
-            try:
-                pilot.experience.save()
-            except Exception as exc:  # noqa: BLE001
-                print("[autopilot] experience store not saved: %s: %s"
-                      % (type(exc).__name__, exc))
+        try:
+            pilot.stop_client()
+        finally:
+            save_learning(pilot)
     print(json.dumps(summary, ensure_ascii=False))
     return 0
 

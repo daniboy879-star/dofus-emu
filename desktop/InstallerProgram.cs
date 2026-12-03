@@ -112,6 +112,7 @@ namespace DofusStandaloneSetup
 
         {
 
+            Platform.SetHost(new WindowsPlatformHost());
             Application.EnableVisualStyles();
 
             Application.SetCompatibleTextRenderingDefault(false);
