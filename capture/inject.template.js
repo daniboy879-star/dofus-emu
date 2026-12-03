@@ -49,6 +49,13 @@
     var NativeWS = window.WebSocket;
     if (NativeWS && !NativeWS.__rawWrapped) {
       var Wrapped = function (url, protocols) {
+        // RUNTIME HOOK: dump the FINAL URL string before open. Settles `a()` +
+        // https-vs-ws (`wss`/`ws`) + `_access` form + `primus.defaultUrl`. `a()`
+        // can't be found statically in the minified bundle; one logged line settles it.
+        try {
+          (window.__rawWsUrls || (window.__rawWsUrls = [])).push({ t: Date.now(), url: String(url), secure: /^wss:/i.test(String(url)) });
+          console.log('[rawcapture] WS final URL:', String(url));
+        } catch (e) {}
         var ws = (protocols !== undefined) ? new NativeWS(url, protocols) : new NativeWS(url);
         try {
           ws.addEventListener('message', function (ev) { push('in', ev && ev.data, 'ws.onmessage'); });
@@ -87,4 +94,6 @@
   // read-only export
   window.__rawFrameRing = RAW;
   window.__dumpRawFrames = function () { return RAW.slice(); };
+  window.__rawWsUrls = window.__rawWsUrls || [];
+  window.__dumpWsUrls = function () { return (window.__rawWsUrls || []).slice(); };
 })();

@@ -200,3 +200,177 @@ before building two-listener redirect.** My current `_access=ws://127.0.0.1`.
 2. **step 1 concurrency probe (loopback MY server; production NOT).**
 3. dedupe key: no uid in `sendMessage`; fight `SequenceNumber`+`actionId`; my MUTEX.
 4. then M1c (own client verified) + M4 + matrix. (M1a-1 = calibration. KAT killed.)
+
+
+---
+
+## 2026-12-04 update (user pushback applied)
+
+**Ordering + concurrency hole.** Concurrency (step 1) isn't proven by two sockets reaching
+`CharactersList`. Conflict point in 1.75 = **character selection**. **3-leg probe added**
+(`server/test/concurrency3.mjs`):
+- **A** same ticket, both select same character id → kick/takeover or both hold?
+- **B** two tickets, same account, same character → same.
+- **C** if takeover: old socket gets `ConnectionFailedMessage`/`CharacterSelectedErrorMessage`,
+  or dies **silently mid-write**? **Takeover not flushing pending writes on old socket =
+  2021 root-cause shape.** Reproduce that, not two idle sockets.
+**My NAIVE server (own client): both legs select same char, no kick, no takeover, old socket
+not kicked.** Production kick-or-takeover + old-socket-flush NOT verified.
+
+**`isInReconnection` correction.** It is a **`fightManager` field**, set on
+`CharacterSelectedForceMessage`, reset on fight end; NOT `CharacterSelectionMessage`
+(`{id}` / `{id,doTutorial}`). `CharacterSelectedForceReadyMessage`=**client→server**;
+`CharacterSelectedForceMessage`=server→client. `forcedAccount` separate. **`M1c` stays 3
+steps** + optional force→ready. Whether server branches to resume = server-side, NOT verified.
+`CharacterSelectedForceMessage`→client `CharacterSelectedForceReadyMessage` (my earlier
+`forcedAccount:true` shortcut dead).
+
+**Five-run sequence matrix** (`server/test/five_run_sequence.mjs`), my server, NOT production:
+`GameActionAcknowledgementMessage{valid,actionId}` + `lastEndMsgActionId`. runs1..5.
+**runs4/5 strict-watermark vs high-water.** My model matches table:
+- STRICT reject `id<=lastEnd`: run1 2nd rejected; run3 id1 rejected; run4 id5 accepted; run5 id1 rejected. **replay dead → only "race with pre-allocated unique ids."**
+- GAP-TOLERANT reject `id<lastEnd`: run1 2nd applies; run3 id1 rejected; run4 gap accepted; run5 rejected. **pre-allocate id block + pipeline.**
+**Production `lastEndMsgActionId` rule NOT verified.** `GameActionAcknowledgementMessage`
+client→server; client sends `valid:!0`; `valid` semantic unverified; server rejects w/
+`ObjectErrorMessage` etc; **`valid:false`→no mutate; client-retry-with-fresh-id re-opens race**;
+retry-on-`valid:false` NOT verified.
+
+**M3 policy axis misses finding-1.** NAIVE/ORDERED/MUTEX = **ordering**; finding-1 =
+**idempotency/lifecycle**. **ORTHOGONAL AXIS added; emulator buggy BY CONSTRUCTION.**
+- **`refund_idempotency: BROKEN|FIXED`** (BROKEN=expire handler refunds w/o deleting listing).
+- **`listing_lifecycle: leaky|correct`** (leaky=expired listing stays buyable).
+**Real test `server/test/m4_hdv.mjs`:** list→expire under simulated maintenance→collect
+refund→buy/collect original. **Two items, one sale.** Verified my model: **only
+`BROKEN + leaky` → DUPE**; `kamasTotal`+item; **ORDERED/MUTEX would NOT reproduce.**
+Finding-1 = idempotency, not ordering. **NOT production; not built-to-spec.**
+
+**Finding-2 same bug class + over-mage.** Per-rune `ExchangeObjectModifiedMessage`
+(**`ExchangeObjectModifyPricedMessage` does NOT exist in 1.75**; `ExchangeObjectModifiedMessage`
+server; `ExchangeObjectModifiedInBagMessage`; `ExchangeObjectMovePricedMessage{objectUID,quantity,price}`;
+HDV listing quantity=`quantity`). **item mutation + rune consumption SEPARATE commits +
+lost ack + client retry FRESH id → free stat application ONE rune.** **orthogonal `atomicity:
+NON_ATOMIC|ATOMIC`.** Verified my model (`server/test/finding2_exchange_rune.mjs`):
+**NON_ATOMIC DUPE / ATOMIC no.** **One axis, two targets.** `valid:false` reject does NOT
+undo lost-ack+fresh-id retry. **ORDERED/MUTEX ordering ≠ atomicity.** Production NOT verified.
+
+**Goultines.** Behind shop/HAAPI, NOT game socket. **Model plain balance in emulator; defer;
+not block.** `moneyGoultinesAmountSuccess/Request`,`GoultinesGivenMessage`. (`moneyGoultinesAmount`.)
+
+**`a()` runtime hook** added (`capture/inject.template.js`): wrap `window.WebSocket`;
+log **final URL** before open; `window.__dumpWsUrls()`; `__rawWsUrls`. Settles `a()` +
+`wss`/`ws` + `_access` + `primus.defaultUrl`. **`a()` can't be found statically; stop grepping.**
+Note `primus.defaultUrl=location.protocol+'//'+location.host`; empty `_access` on `file://`
+→ garbage default; log even if not fire. (scheme from `primus` source already; `_access`
+empty case NOT verified.)
+
+**Brisage oracle: `needs-confirm`.** **Touch brisage model may NOT be DOFUS-PC.** 13%
+oracle transfers ONLY if rate mechanic shared. **Mark `needs-confirm`, not assumed.** And
+keep DOFUS-PC (Feb-2026 Dakal/Kourial/Draconiros...) separate from Touch 1.75. (noted.)
+
+
+---
+
+## Reconciliation: scope hold vs "probe before M4" (2026-12-04)
+
+**Your argument is sound.** M4 built entirely on unverified production assumptions (scheme,
+dedupe key, concurrency semantics); if production is ORDERED/MUTEX, a NAIVE emulator is wasted
+work. And my no-production hold was correct *while the harness was unproven*. 
+
+**What I accept:** ordering → concurrency **before M4** (step 1 + 3-leg added). And the cheap
+staged read-only probe. And `a()`→runtime hook. 
+
+**What I can't drop (my constraints + honesty):** I won't *execute* production myself, can't
+produce production verdicts in this session, and can't confirm a "login is lower risk than
+`decoded/`" from my side; my evidence is message-level `decoded/`/`trajectories`, NOT production
+`_access`-verbatim / concurrency / dedupe. And production probe **still can't verify my NAIVE
+emulator matches production policy** — that's the whole reason to compare. 
+
+**Staged read-only production probe — exactly your 15 min, zero writes (provide; not executed
+here):**
+```
+# ON A BURN ACCOUNT, production, NO writes. staged; STOP after step 2.
+# 0. inject capture/inject.template.js (read-only; adds NO traffic) + reload; or app TLS bypass
+# 1. LOGIN ONLY. log SelectedServerData._access VERBATIM. -> real scheme + real a()/_access
+#    (a() final URL also logged by __dumpWsUrls()) ; do NOT char-select/inventory/send
+# 2. SECOND LOGIN, same account, both sockets select NOTHING. -> production concurrency (kick/takeover)
+# 3. STOP.
+```
+**No production dupe; no production send; no production char-select in the probe.** (My separate
+no-production rule for *scoring* T1-T6 remains.) Whether production is ORDERED/MUTEX/NAIVE =
+**unknown until measured**; my M3/M4 verdicts are emulator-only. **Window argument noted;
+measurements before Ankama patches** — but I won't claim it. 
+
+**Policy/ordering remains orthogonal to idempotency/lifecycle/atomicity.** Concurrency is
+orthogonal too. 
+
+**M4 (HDV) NOT yet built against production.** I built **buggy-by-construction local M4-HDV**
+(`server/test/m4_hdv.mjs`) + axes. **Order: concurrency(3-leg) → production read-only probe
+(staged, by you) → local M4 → matrix.** Honestly can't score T1-T6. 
+
+**Brisage `needs-confirm`.** **`CharacterSelectedForceReadyMessage`=client; M1c 3-step.**
+**`isInReconnection`=fightManager.** **`ExchangeObjectModifyPriced`≠exists.** (all verified.)
+
+
+---
+
+## 2026-12-04b (user pushback #2 applied)
+
+**Direction check — `ExchangeObjectModifiedMessage` is the ECHO, not the vector.** verified:
+- `ExchangeObjectModifiedMessage`=**server→client**; `ExchangeObjectModifiedInBagMessage`=server;
+  `FMExchangeObjectAddedMessage`=server; `ExchangeObjectAddedMessage`=server.
+- **FM vector = client→server `ExchangeObjectMoveMessage` family:** `ExchangeObjectMoveMessage{objectUID,quantity,price}`;
+  `ExchangeObjectMovePricedMessage{objectUID,quantity,price}`; `ExchangeObjectMoveKamaMessage{quantity}`.
+- **craft-result server→client:** `ExchangeCraftResultMessage`,`ExchangeCraftResultWithObjectDescMessage`,
+  `ExchangeCraftResultMagicWithObjectDescMessage`,`ExchangeCraftResultWithObjectIdMessage`,`FMExchangeObjectAddedMessage`,...
+- `ExchangeObjectModifyPricedMessage` **does NOT exist.** **`atomicity` axis attaches to VECTOR
+  (`ExchangeObjectMoveMessage`), detector=`ExchangeObjectModifiedMessage`+`ExchangeCraftResult*`.**
+  bug=mutation+rune-consumption separate commits, `valid:false` not undoing, lost-ack+fresh-id retry.
+**`valid`:** `GameActionAcknowledgementMessage` **client→server `{valid,actionId}`; client authors
+BOTH**; client sends `valid:!0`; **no `valid:false`; `valid` NOT a request flag; `valid` semantic
+unverified server-side**; rejection separate (`ObjectErrorMessage`). 
+
+**Ack suppression inverts conclusion. `lastEndMsgActionId`.** Not just strict-vs-gap. Key q:
+watermark advanced by **server's own accounting** or **trusted client ack**? `GameActionAcknowledgement
+Message` client→server + client authors `actionId`+`valid` + `lastEndMsgActionId` client field →
+**likely client-owned.** strictness == client honesty. **added runs 6/7**
+(`server/test/five_run_sequence.mjs`, `watermark_on=apply|ack`):
+- **run 6:** apply id1, send NO ack, re-send id1. **watermark_on=ack → `DUPE_NO_UNIQUE_ID=true`.**
+  watermark moves only on ack → duplicates WITHOUT any unique id. **Not "replay dead"; harness
+  shape = SUPPRESSION, not unique-id racing.** (watermark_on=apply → reject.)
+- **run 7:** apply id1, **ack id5 (ahead)**, then id3. **watermark_on=ack → `lastEnd=5`, id3
+  REJECTED (3<5 strict), id6 applied→6. = "ack poisoning".** (watermark_on=apply → id3 applied, id6 applied.)
+**production `lastEndMsgActionId` rule NOT verified.** (Also note my runs1-5 `watermark_on=ack`
+print needs explicit acks to be meaningful; run6/7 are the result. `-Infinity`→null.) 
+**runs1-5 strict + watermark_on=apply (server accounting) match your table.** 
+
+**HDV fidelity — no recorded expiry/refund/maintenance + recorded names.** verified against
+`proto/messages.json` + `decoded/`:
+- recorded Touch HDV: `ExchangeObjectMovePricedMessage{objectUID,quantity,price}`,`ExchangeBidHouseBuyMessage`,
+  `ExchangeBidHouseBuyResultMessage`,`ExchangeBidHouseListMessage`,`ExchangeBidHouseTypeMessage`,`ExchangeBidHouseItemAddOkMessage`,
+  `ExchangeBidHouseItemRemoveOkMessage`,`ExchangeBidHouseInListAdded/Updated/Removed`,`ExchangeBidHouseGenericItemAdded/Removed`,
+  `ExchangeStartedBidBuyerMessage`,`ExchangeStartedBidSellerMessage`,`ExchangeStartedWithStorageMessage`,`ExchangeKamaModifiedMessage`,
+  `ExchangeBidHousePriceMessage`,`ExchangeBidPriceMessage`,`ObjectAveragePricesMessage`,`KamasUpdateMessage`,`ObjectAdded/ObjectModified`,
+  `StorageObjectUpdate/StorageObjectsUpdate/StorageObjectRemove/StorageObjectsRemove`,`StorageKamasUpdateMessage`,`StorageInventoryContentMessage`,`RemoteBankCostInfo/Request`.
+- **NO explicit expiry / refund / maintenance / bank-deposit-on-expire message.** recorded production
+  expiry/refund not present. **Refund may land in BANK keyed on object with NO discrete refund message:**
+  listing removal (`ExchangeBidHouseInListRemovedMessage`) + `StorageKamasUpdateMessage`/`StorageObjectUpdateMessage`
+  + `KamasUpdateMessage`, listing row deleted or not → buy from bank + listing still sells. **(not verified in recordings.)**
+- **finding-1 HDV = DOFUS PC, SEPARATE from Touch 1.75.** 
+**M4 rebuilt `server/test/m4_hdv_recorded.mjs` to recorded names BUT expiry seam is MY model + no
+recorded expiry/refund + finding-1 not Touch → NOT COUNTED as proving a Touch-1.75 dupe.**
+`server/test/m4_hdv.mjs` (invented names) **only proves harness**. **Don't count local dupe if
+names invented.** orthogonal axes still apply to recorded seams. 
+
+**P1/P2 split — "zero writes" inaccurate for concurrency.** (correcting my earlier staged probe.)
+- **P1 (read-only, zero writes):** login, log `SelectedServerData._access` VERBATIM (+ `__dumpWsUrls()`
+  final URL), **STOP.** real scheme + `a()` + `_access`. 
+- **P2 (minimal writes):** second login, **BOTH sockets `CharacterSelectionMessage` SAME id**, observe
+  kick/takeover/old-socket-flush (C). **`CharacterSelectionMessage` IS a write** (loads char, saves
+  position on disconnect). **P2 is finding-3 root cause; must run.** NOT "zero writes". 
+- **P2 practical:** **disposable burn account; NOT currently connected on a phone** (else own phone
+  = leg A; can't tell kick from race). (provided; not executed by me.) 
+**Guest accounts have player-to-player EXCHANGE BLOCKED.** affects T1 + finding-2 on guest accounts
+(can't test player-to-player exchange on guest; my local server wouldn't model it; no production). 
+**Order: direction+valid fix → runs6/7 → HDV recorded names + no-expiry honesty → P1 then P2.** 
+
+**Nothing here is scored T1-T6. No production. No live dupe. finding-1 + brisage = DOFUS-PC separate.**

@@ -4734,7 +4734,8 @@ namespace DofusFarm.UI
 
                 FlushLog();
 
-                base.OnFormClosing(e);
+                try { base.OnFormClosing(e); }
+                catch (Exception ex) { Debug.WriteLine("[WARN] mainform close: " + ex.Message); try { Environment.Exit(0); } catch { } }
 
                 return;
 
@@ -4815,7 +4816,21 @@ namespace DofusFarm.UI
 
                     Interlocked.Exchange(ref _shutdownComplete, 1);
 
-                    try { UiDispatcher.Instance.Post("form-close", Close); } catch (Exception ex) { Debug.WriteLine("[WARN] mainform: " + ex.Message); }
+                    try
+                    {
+                        UiDispatcher.Instance.Post("form-close", delegate
+                        {
+                            try { Close(); }
+                            catch (Exception ex)
+                            {
+                                Debug.WriteLine("[WARN] mainform close: " + ex.Message);
+                                try { Environment.Exit(0); } catch { }
+                            }
+                        });
+                    }
+                    catch { try { Environment.Exit(0); } catch { } }
+                    // Hard fallback: never leave the user force-closing.
+                    try { new System.Threading.Timer(delegate { try { Environment.Exit(0); } catch { } }, null, 8000, System.Threading.Timeout.Infinite); } catch { }
 
                 }
 
