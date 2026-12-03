@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Photino.NET;
@@ -10,17 +11,24 @@ namespace DofusFarm.Engine
     {
         private readonly ClientLaunchOptions _options;
         private readonly Action<string> _log;
+        private readonly object _lifecycleGate = new object();
         private PhotinoWindow _window;
+#if !LINUX
         private Thread _thread;
+#endif
         private volatile bool _ready;
         private volatile bool _closed;
-        private volatile bool _closedNotified;
+        private bool _nativeCreated;
+        private bool _nativeCloseRequested;
+        private int _closedNotified;
         private int _evalSeq;
         private readonly ConcurrentDictionary<int, TaskCompletionSource<string>> _pendingEvals = new ConcurrentDictionary<int, TaskCompletionSource<string>>();
 
         public string InstanceId { get { return _options.InstanceId; } }
         public bool IsReady { get { return _ready && !_closed; } }
         public event Action<string, string> OnAiRequest; // (instanceId, action)
+        public event Action<string> OnReady;
+        public event Action<string> OnFocused;
         public event Action<string> OnClosed;
         public event Action<string, string> OnLog; // (instanceId, msg)
 
@@ -32,16 +40,21 @@ namespace DofusFarm.Engine
 
         public void Start()
         {
+#if LINUX
+            PhotinoUiLoop.Post(ThreadMain, FailWindow);
+#else
             _thread = new Thread(ThreadMain);
             _thread.IsBackground = true;
             _thread.Name = "Photino-" + (_options.InstanceId ?? "client");
             _thread.Start();
+#endif
         }
 
         private void ThreadMain()
         {
             try
             {
+                if (_closed) return;
                 string title = string.IsNullOrEmpty(_options.DisplayName) ? (_options.InstanceId ?? "Dofus") : _options.DisplayName;
                 _window = new PhotinoWindow()
                     .SetTitle(title)
@@ -55,11 +68,29 @@ namespace DofusFarm.Engine
 
                 _window.RegisterWebMessageReceivedHandler(OnWebMessage);
 
+                _window.RegisterWindowCreatedHandler((sender, args) =>
+                {
+                    _nativeCreated = true;
+                    lock (_lifecycleGate)
+                    {
+                        if (_closed) { CloseNativeWindow(); return; }
+                        _ready = true;
+                        // Serialize readiness with close notifications so a close
+                        // racing creation cannot leave the backend at Running.
+                        try { OnReady?.Invoke(_options.InstanceId); }
+                        catch (Exception ex) { Log("Ready handler error: " + ex.Message); }
+                    }
+                });
+                _window.RegisterFocusInHandler((sender, args) =>
+                {
+                    try { OnFocused?.Invoke(_options.InstanceId); }
+                    catch (Exception ex) { Log("Focus handler error: " + ex.Message); }
+                });
+
                 _window.RegisterWindowClosingHandler((sender, args) =>
                 {
-                    _closed = true;
-                    _ready = false;
-                    NotifyClosed();
+                    _nativeCloseRequested = true;
+                    MarkClosed();
                     return false;
                 });
 
@@ -81,32 +112,41 @@ namespace DofusFarm.Engine
                 // (POST /Ankama/v5/Api/CreateApiKey) and never touches the browser flow.
                 StartGuestSeedAndLogin();
 
+#if LINUX
+                _window.CreateWindow();
+#else
                 _window.WaitForClose();
+                MarkClosed();
+#endif
             }
             catch (Exception ex)
             {
-                Log("Photino window error: " + ex.ToString());
-                // A window that never opened must not leave the backend reporting
-                // Running: the launcher then treats a phantom instance as live and
-                // refuses to restart it.
-                _closed = true;
-                _ready = false;
-                NotifyClosed();
+                FailWindow(ex);
             }
-            finally
+        }
+
+        private void FailWindow(Exception error)
+        {
+            Log("Photino window error: " + error);
+            MarkClosed();
+        }
+
+        private void MarkClosed()
+        {
+            lock (_lifecycleGate)
             {
                 _closed = true;
                 _ready = false;
-                foreach (var kv in _pendingEvals) kv.Value.TrySetResult(null);
+                foreach (var item in _pendingEvals) item.Value.TrySetResult(null);
                 _pendingEvals.Clear();
+                NotifyClosed();
             }
         }
 
         /// <summary>Fire OnClosed at most once, from whichever path closed the window.</summary>
         private void NotifyClosed()
         {
-            if (_closedNotified) return;
-            _closedNotified = true;
+            if (Interlocked.Exchange(ref _closedNotified, 1) != 0) return;
             try { OnClosed?.Invoke(_options.InstanceId); } catch { }
         }
 
@@ -119,24 +159,26 @@ namespace DofusFarm.Engine
                 int webPort = int.TryParse(Environment.GetEnvironmentVariable("DOFUS_WEB_PORT"), out var _wp) ? _wp : 8765;
                 baseUrl = "http://127.0.0.1:" + webPort + "/standalone.html";
             }
-            // Ensure agent=1 and hostshim=1 for bridge parity
-            string sep = baseUrl.Contains("?") ? "&" : "?";
-            if (baseUrl.IndexOf("agent=", StringComparison.OrdinalIgnoreCase) < 0)
-                baseUrl += sep + "agent=1";
-            if (baseUrl.IndexOf("hostshim=", StringComparison.OrdinalIgnoreCase) < 0)
-                baseUrl += "&hostshim=1";
-            if (baseUrl.IndexOf("instance=", StringComparison.OrdinalIgnoreCase) < 0 && !string.IsNullOrEmpty(_options.InstanceId))
-                baseUrl += "&instance=" + Uri.EscapeDataString(_options.InstanceId);
+            // Parse the query so fragments/duplicate keys cannot change the host
+            // configuration. Relay port 0 is explicit: the server must not fall
+            // back to some other instance's environment/default relay.
+            var uri = new UriBuilder(baseUrl);
+            var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+            query["agent"] = "1";
+            query["hostshim"] = "1";
+            if (!string.IsNullOrEmpty(_options.InstanceId)) query["instance"] = _options.InstanceId;
+            int relayPort = _options.ProxyPort >= 1 && _options.ProxyPort <= 65535 ? _options.ProxyPort : 0;
+            query["relayPort"] = relayPort.ToString(CultureInfo.InvariantCulture);
             // The Linux launcher has no APK metadata resolver, and the shipped
             // build reports 1.75.0, which the live servers reject with
             // INCOMPATIBLE_APP_VERSION. standalone.html feeds this param into
             // window.appInfo.version, the value the login handshake advertises.
-            if (baseUrl.IndexOf("appVersion=", StringComparison.OrdinalIgnoreCase) < 0)
-                baseUrl += "&appVersion=" + Uri.EscapeDataString(
-                    string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DOFUS_APP_VERSION"))
-                        ? "4.0.0"
-                        : Environment.GetEnvironmentVariable("DOFUS_APP_VERSION"));
-            return baseUrl;
+            if (string.IsNullOrEmpty(query["appVersion"]))
+                query["appVersion"] = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DOFUS_APP_VERSION"))
+                    ? "4.0.0"
+                    : Environment.GetEnvironmentVariable("DOFUS_APP_VERSION");
+            uri.Query = query.ToString();
+            return uri.Uri.AbsoluteUri;
         }
 
         private void OnWebMessage(object sender, string message)
@@ -694,23 +736,25 @@ namespace DofusFarm.Engine
 
         public virtual Task<string> ExecuteScriptAsync(string script, int timeoutMs)
         {
-            if (_window == null || _closed) return Task.FromResult<string>(null);
+            if (_window == null || !IsReady) return Task.FromResult<string>(null);
             int id = Interlocked.Increment(ref _evalSeq);
             var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             _pendingEvals[id] = tcs;
 
-            try
+            RunOnWindowThread(() =>
             {
-                // Send eval request through the shim injected by linux-web-server.js
+                if (_closed)
+                {
+                    if (_pendingEvals.TryRemove(id, out var pending)) pending.TrySetResult(null);
+                    return;
+                }
                 string payload = "{\"__hostEval\":" + id + ",\"script\":" + JsonQuote(script) + "}";
                 _window.SendWebMessage(payload);
-            }
-            catch (Exception ex)
+            }, ex =>
             {
                 _pendingEvals.TryRemove(id, out _);
                 tcs.TrySetResult("{\"ok\":false,\"error\":" + JsonQuote(ex.Message) + "}");
-                return tcs.Task;
-            }
+            });
 
             var delay = Task.Delay(timeoutMs).ContinueWith(_ =>
             {
@@ -722,37 +766,56 @@ namespace DofusFarm.Engine
 
         public void SendState(string script)
         {
-            if (_window == null || _closed) return;
-            try
-            {
-                // Send as eval request to execute in page context
-                int id = Interlocked.Increment(ref _evalSeq);
-                string payload = "{\"__hostEval\":" + id + ",\"script\":" + JsonQuote(script) + "}";
-                _window.SendWebMessage(payload);
-                // We don't care about the result; clean up after a short delay
-                var tcs = new TaskCompletionSource<string>();
-                _pendingEvals[id] = tcs;
-                tcs.Task.ContinueWith(_ => _pendingEvals.TryRemove(id, out TaskCompletionSource<string> dummy));
-                Task.Delay(2000).ContinueWith(_ => tcs.TrySetResult(null));
-            }
-            catch { }
+            _ = ExecuteScriptAsync(script, 2000);
         }
 
         public void Close()
         {
-            try
+            if (_closed) return;
+            var window = _window;
+            MarkClosed();
+            if (window != null) RunOnWindowThread(CloseNativeWindow, ex => Log("Close failed: " + ex.Message));
+        }
+
+        // Runs only on the native owner thread. A close requested during startup
+        // is also handled by WindowCreated, without closing the same handle twice.
+        private void CloseNativeWindow()
+        {
+            if (!_nativeCreated || _nativeCloseRequested) return;
+            _nativeCloseRequested = true;
+            _window.Close();
+        }
+
+        public virtual void Focus()
+        {
+            var window = _window;
+            if (window == null || !IsReady) return;
+            RunOnWindowThread(() =>
             {
-                if (_window != null && !_closed)
-                {
-                    _window.Invoke(() => { try { _window.Close(); } catch { } });
-                }
-            }
-            catch { }
+                if (_closed || !_ready) return;
+#if LINUX
+                window.Restore();
+#else
+                throw new PlatformNotSupportedException("Linux window activation requires the Linux host.");
+#endif
+            }, ex => Log("Window activation failed: " + ex.Message));
         }
 
         public void SetMaximized(bool maximized)
         {
-            try { if (_window != null && !_closed) _window.Invoke(() => { try { _window.SetMaximized(maximized); } catch { } }); } catch { }
+            if (_window == null || _closed) return;
+            RunOnWindowThread(() => { if (!_closed) _window.SetMaximized(maximized); },
+                ex => Log("Maximize failed: " + ex.Message));
+        }
+
+        private void RunOnWindowThread(Action action, Action<Exception> failed)
+        {
+#if LINUX
+            PhotinoUiLoop.Post(action, failed);
+#else
+            try { _window.Invoke(action); }
+            catch (Exception ex) { failed(ex); }
+#endif
         }
 
         private void Log(string msg)

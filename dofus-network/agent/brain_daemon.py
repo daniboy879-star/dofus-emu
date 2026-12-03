@@ -82,7 +82,10 @@ def stale_modules(
     """
     started = PROCESS_START if start is None else start
     table = sys.modules if modules is None else modules
-    base = REPO_ROOT if root is None else root
+    # Resolve both sides before testing containment. Windows temporary roots can
+    # use an 8.3 spelling while the module path resolves to its long spelling;
+    # relative roots and symlink aliases have the same mismatch on other hosts.
+    base = (REPO_ROOT if root is None else root).resolve()
     out: List[Dict[str, Any]] = []
     for name, mod in list(table.items()):
         path = getattr(mod, "__file__", None)

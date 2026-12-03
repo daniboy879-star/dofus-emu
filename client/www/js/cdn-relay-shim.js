@@ -15,6 +15,7 @@
  *    Config.assetsUrl) are unwrapped back to the CDN origin for that retry,
  *    so relay failures on gated assets still fall through to the intercept;
  *  - <img>/<audio> retry the original URL once on error.
+ * CSS background URLs are outside these JavaScript hooks and stay direct.
  *
  * Idempotent: safe to load both as a page script and via host script
  * injection.
@@ -22,10 +23,13 @@
 (function () {
   "use strict";
   if (window.__DOFUS_CDN_RELAY_SHIM_INSTALLED) return;
-  window.__DOFUS_CDN_RELAY_SHIM_INSTALLED = true;
 
   var cfg = window.__DOFUS_CDN_RELAY;
-  if (!cfg || !cfg.enabled || !cfg.port) return;
+  if (!cfg || !cfg.enabled || !/^\d+$/.test(String(cfg.port))
+      || Number(cfg.port) < 1 || Number(cfg.port) > 65535) return;
+  // A page may be evaluated before its host supplies configuration. Do not
+  // consume the idempotency guard until a later injection can actually install.
+  window.__DOFUS_CDN_RELAY_SHIM_INSTALLED = true;
 
   var relayPrefix = "http://127.0.0.1:" + cfg.port + "/__cdn/";
   var cdnRe = /^https?:\/\/([a-z0-9.-]*\.cdn\.ankama(?:-games)?\.com)\/(?:assets|ui)\//i;
