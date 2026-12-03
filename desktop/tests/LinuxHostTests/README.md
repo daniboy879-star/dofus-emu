@@ -9,6 +9,9 @@ dotnet run --project desktop/tests/LinuxHostTests/LinuxHostTests.csproj -c Relea
 These exercise the production launch URL builder, backend focus/script routing,
 and UI queue using the real Majorsilence headless backend. The timer must deliver
 work on its owner thread, including a drain requested by a worker.
+They also call the actual Linux entrypoint with unsupported headless instance
+launches and incomplete `--launch` arguments. Those requests must return an
+actionable error before dependency checks, servers or windows start.
 
 Run the native GTK/WebKit smoke test inside an X11 session with a window manager:
 

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "repository": "https://github.com/saoxdxd2/dofus-emu.git",
+  "commit": "6a830c6a7c29624bb8b9a4deb9780a02fb1057e8",
+  "directory": "dofus-network/data/maps",
+  "tree": "3ef9a6f789096fb1bd6ebf36c4da1f92262aca13",
+  "count": 2697,
+  "bytes": 48517264,
+  "digest_format": "sorted UTF-8 path + NUL + decimal size + NUL + bytes + NUL",
+  "sha256": "f01ba64cc8af49503f47e9a6c8d3a0d5c99eca94494d50994a016e1681468eb7"
+}

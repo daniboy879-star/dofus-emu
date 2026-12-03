@@ -24,6 +24,23 @@ namespace DofusFarm
 
         public static int Main(string[] args)
         {
+            bool headless = HasFlag(args, "--headless") || HasFlag(args, "--no-window");
+            string requestedInstance = GetArg(args, "--launch");
+            if (HasFlag(args, "--launch")
+                && (string.IsNullOrWhiteSpace(requestedInstance) || requestedInstance.StartsWith("--", StringComparison.Ordinal)))
+            {
+                Console.Error.WriteLine("[ERROR] --launch requires an instance name.");
+                return 2;
+            }
+            if (headless && !string.IsNullOrEmpty(requestedInstance))
+            {
+                // A client requires the configured GUI launch path, including its
+                // relay and account isolation. Do not open an unconfigured Photino
+                // window while claiming to run bridge-only/headless.
+                Console.Error.WriteLine("[ERROR] --launch requires the desktop launcher. Remove --headless/--no-window to launch an instance, or omit --launch for bridge-only mode.");
+                return 2;
+            }
+
             try
             {
                 for (int i = 0; i < args.Length - 1; i++)
@@ -72,17 +89,6 @@ namespace DofusFarm
                 _watchdog.OnLog += msg => Console.WriteLine(msg);
                 _watchdog.Start();
 
-                bool headless = HasFlag(args, "--headless") || HasFlag(args, "--no-window");
-                string requestedInstance = null;
-                for (int i = 0; i < args.Length - 1; i++)
-                {
-                    if (args[i] == "--launch" && !string.IsNullOrEmpty(args[i + 1]))
-                    {
-                        requestedInstance = args[i + 1];
-                        break;
-                    }
-                }
-
                 if (!headless)
                 {
                     try
@@ -105,6 +111,9 @@ namespace DofusFarm
                     }
                     catch (Exception ex)
                     {
+                        string continuation = string.IsNullOrEmpty(requestedInstance)
+                            ? "Falling back to headless mode."
+                            : "The requested instance was not started because its configured desktop launcher failed.";
                         try
                         {
                             string logDir = Path.Combine(Environment.GetFolderPath(
@@ -112,16 +121,14 @@ namespace DofusFarm
                             Directory.CreateDirectory(logDir);
                             File.WriteAllText(Path.Combine(logDir, "startup_error.txt"),
                                 "[FATAL] Majorsilence MainForm failed: " + ex + "\n" +
-                                "Falling back to headless mode.\n", Encoding.UTF8);
+                                continuation + "\n", Encoding.UTF8);
                         }
                         catch { }
                         Console.Error.WriteLine("[FATAL] Majorsilence MainForm failed: " + ex);
-                        Console.WriteLine("[DofusFarm.Linux] Falling back to headless mode.");
+                        Console.WriteLine("[DofusFarm.Linux] " + continuation);
+                        if (!string.IsNullOrEmpty(requestedInstance)) return 1;
                     }
                 }
-
-                if (!string.IsNullOrEmpty(requestedInstance))
-                    LaunchInstance(requestedInstance, repoRoot);
 
                 Console.WriteLine("[DofusFarm.Linux] Headless mode: bridge+web server only (no GUI window)");
                 Console.WriteLine("[DofusFarm.Linux] Running. Ctrl+C to stop.");
@@ -138,18 +145,6 @@ namespace DofusFarm
             {
                 Shutdown();
             }
-        }
-
-        private static void LaunchInstance(string instanceId, string repoRoot)
-        {
-            int webPort = GetIntEnv("DOFUS_WEB_PORT", 8765);
-            var opts = new ClientLaunchOptions
-            {
-                InstanceId = instanceId,
-                DisplayName = instanceId,
-                EntryUrl = "http://127.0.0.1:" + webPort + "/standalone.html?agent=1&hostshim=1&instance=" + Uri.EscapeDataString(instanceId),
-            };
-            _backend.Start(opts);
         }
 
         private static string SlotToInstance(int slot)

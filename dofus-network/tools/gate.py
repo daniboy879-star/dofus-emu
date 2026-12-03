@@ -310,6 +310,9 @@ def main(argv=None):
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUNBUFFERED"] = "1"
+    # Offline checks must not initialize runtime telemetry in child processes.
+    env["ORT_DISABLE_TELEMETRY"] = "1"
+    env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
 
     log_dir = Path(args.log_dir) if args.log_dir else None
     if log_dir is not None:

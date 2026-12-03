@@ -25,12 +25,19 @@ from __future__ import annotations
 
 import json
 import os
+
+# Offline validation must not initialize dependency telemetry uploaders.
+# ONNX reads this once when its native runtime is first imported; children
+# inherit the opt-out before loading their own models.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+os.environ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -108,6 +115,7 @@ DURATIONS: Dict[str, float] = {}
 # reported 1788 / 1785 / 1788 / 1788 checks. Per-test counts turn "the total moved" into
 # "this suite stopped answering".
 CHECK_COUNTS: Dict[str, int] = {}
+SKIPPED_TESTS: Dict[str, str] = {}
 
 # Wheels this repository treats as optional. `tools/gate.py` already carries the same
 # list for the suites it dispatches ("reported as blocked, not failed, so the gate's exit
@@ -1857,7 +1865,7 @@ def test_go_relay_suites() -> None:
 # The number is a ratchet, not a target: `<=` means cleaning one up is always allowed and
 # never needs this constant edited, while a sixteenth fails the gate. Turning empty bodies
 # into structured logging is a deliberate pass, not something to do blind in a hot path.
-EMPTY_CATCHES_MAX = 15
+EMPTY_CATCHES_MAX = 0
 def test_csharp_error_swallowing_is_bounded() -> None:
     """The host must not grow more places that hide a failure.
 
@@ -1867,8 +1875,9 @@ def test_csharp_error_swallowing_is_bounded() -> None:
     2026-11-17, after the host's error handling was made observable, it is 15 -- 14 in
     WebView2ClientForm.cs and 1 in mainform.cs.
 
-    This is a ratchet: the ceiling is the measured count, so the next `catch { }` is a
-    decision rather than an accident, and a new file entering the list is named.
+    The raw-text count included embedded JavaScript. The dedicated C# lexer now
+    removes strings/comments before counting: the current C# count is zero.
+    Keep that stricter ceiling so an actual swallowed host exception is visible.
     """
     section("C# error swallowing is counted, not discovered")
     sources = sorted((REPO_ROOT.parent / "desktop").glob("*.cs"))
@@ -1908,14 +1917,7 @@ def test_csharp_compile() -> None:
 
 def test_cs_secret_redaction() -> None:
     section("The manager recorder's ticket regex, executed (not grepped)")
-    compiler = _find_csharp_compiler()
-    if compiler is None:
-        logger.debug("   SKIP: no C# compiler found")
-        _delegation("recorder regex probe", False, ROOT / "desktop",
-                    "no C# compiler found")
-        return
-    _delegation("recorder regex probe", True, ROOT / "desktop")
-    host = (ROOT / "desktop" / "WebView2ClientForm.cs").read_text(
+    host = (ROOT / "desktop" / "OAuthLoginForm.cs").read_text(
         encoding="utf-8", errors="replace")
     lines = host.splitlines()
     pattern = replacement = None
@@ -1931,6 +1933,13 @@ def test_cs_secret_redaction() -> None:
           bool(pattern and replacement), (pattern, replacement))
     if not pattern or not replacement:
         return
+    compiler = _find_csharp_compiler()
+    if compiler is None:
+        logger.debug("   SKIP: no C# compiler found")
+        _delegation("recorder regex probe", False, ROOT / "desktop",
+                    "no C# compiler found")
+        return
+    _delegation("recorder regex probe", True, ROOT / "desktop")
     program = r'''
 using System;
 using System.Text.RegularExpressions;
@@ -3409,6 +3418,7 @@ def test_js_page_suites() -> None:
                    "tools/test_login_guard.js",
                    "tools/test_challenges.js",
                    "tools/test_transition_watchdog.js",
+                   "tools/test_map_loading_resilience.js",
                    "tools/test_cdn_diag_throttle.js",
                    "tools/test_page_assets.js",
                    "tools/test_boot_canary.js",
@@ -4072,15 +4082,17 @@ def test_guest_registration() -> None:
     check("the blind playWithGuest press is gone from the seeder",
           "window.gui.loginScreen.playWithGuest();" not in form,
           "that exact call is the TypeError the live log shows")
+    oauth = code_only((ROOT / "desktop" / "OAuthLoginForm.cs").read_text(
+        encoding="utf-8", errors="replace"))
     # The OAuth popup is the other way an account comes into existence, and it threw its
     # browser profile away on every open (%TEMP%\DofusFarm_OAuth_<guid>). Google reads a
     # browser with no cookies, no history and a relay egress as a new device and answers
     # the signup with "Verify some info ... Scan the QR code with your phone" -- measured
     # live 2026-11-12 on every attempt. The egress is not ours to fix; the cookie jar is.
     check("the OAuth popup keeps one browser profile per instance",
-          'Path.Combine(oauthProfileRoot, "oauth-profile")' in form
+          'Path.Combine(oauthProfileRoot, "oauth-profile")' in oauth
           and "public string ProfileDir { get { return _userDataDir; } }" in form
-          and "DofusFarm_OAuth_" not in form,
+          and "DofusFarm_OAuth_" not in oauth,
           "a fresh profile per popup is a brand-new device to every identity provider")
 
 def test_oauth_system_browser() -> None:
@@ -4094,6 +4106,8 @@ def test_oauth_system_browser() -> None:
     # posts `open_oauth`, the page parses `__onDeepLinkCallback`); what was missing was
     # the host choosing a different container and a way to hand the callback back.
     form = code_only((ROOT / "desktop" / "WebView2ClientForm.cs").read_text(
+        encoding="utf-8", errors="replace"))
+    oauth = code_only((ROOT / "desktop" / "OAuthLoginForm.cs").read_text(
         encoding="utf-8", errors="replace"))
     prog = code_only((ROOT / "desktop" / "program.cs").read_text(
         encoding="utf-8", errors="replace"))
@@ -4110,9 +4124,9 @@ def test_oauth_system_browser() -> None:
           and "_activeOAuthDialog = new OAuthLoginForm(url, _options, this, _logCallback, _env);" in form,
           "one container for both settings means the fallback is gone")
     check("the handler is a per-user protocol key pointing at this exe",
-          '@"Software\\Classes\\dofustouch"' in form
-          and 'key.SetValue("URL Protocol", "");' in form
-          and 'string command = "\\"" + exe + "\\" \\"%1\\"";' in form,
+          '@"Software\\Classes\\dofustouch"' in oauth
+          and 'key.SetValue("URL Protocol", "");' in oauth
+          and 'string command = "\\"" + exe + "\\" \\"%1\\"";' in oauth,
           "a handler without URL Protocol or with an unquoted path opens nothing")
     # The callback arrives as argv to a SECOND process, and the single-instance mutex
     # would drop it. It has to be forwarded before that decision, not after.
@@ -4163,30 +4177,30 @@ def test_oauth_system_browser() -> None:
     # so the code was never issued. The operator's report was "a white windows
     # that popup with no way to progress".
     check("the challenge document is recognised by what it contains",
-          "window.awsWafCookieDomainList && !window.gokuProps" in form
-          and "WAFCHALLENGE|" in form,
+          "window.awsWafCookieDomainList && !window.gokuProps" in oauth
+          and "WAFCHALLENGE|" in oauth,
           "a 202 with a 2 KB white body looks like a loaded page to NavigationCompleted")
     check("a challenge the probe misses is still caught from the response",
-          "else if (st == 202 && WafActionHeader(evR.Response.Headers) != null)" in form
-          and "_wafSeen202 = true;" in form,
+          "else if (st == 202 && WafActionHeader(evR.Response.Headers) != null)" in oauth
+          and "_wafSeen202 = true;" in oauth,
           "the challenge can redirect before the probe runs")
     check("the blank page is covered, not rewritten",
-          "d.id='__dfWafWait'" in form
-          and "(document.body||document.documentElement).appendChild(d)" in form,
+          "d.id='__dfWafWait'" in oauth
+          and "(document.body||document.documentElement).appendChild(d)" in oauth,
           "replacing the body removes the challenge script that has to finish")
     check("the grant is re-requested until the challenge cookie lands",
-          "private const int MaxWafAttempts = 5;" in form
-          and "_webView.CoreWebView2.Navigate(_wafUrl);" in form
-          and "if (_wafAttempts > MaxWafAttempts)" in form,
+          "private const int MaxWafAttempts = 5;" in oauth
+          and "_webView.CoreWebView2.Navigate(_wafUrl);" in oauth
+          and "if (_wafAttempts > MaxWafAttempts)" in oauth,
           "a blank window that silently retries is still a window with no way out")
     check("giving up names the cause and the way out",
-          "[WAF-CHALLENGE] Ankama's challenge did not " in form
-          and "challenge unsolved" in form
-          and "sign in with the system browser" in form,
+          "[WAF-CHALLENGE] Ankama's challenge did not " in oauth
+          and "challenge unsolved" in oauth
+          and "sign in with the system browser" in oauth,
           "an operator cannot act on a blank window")
     check("the log line never carries the guest token",
-          "private static string WafHostOf(string url)" in form
-          and "int q = url.IndexOf('?');" in form,
+          "private static string WafHostOf(string url)" in oauth
+          and "int q = url.IndexOf('?');" in oauth,
           "the query string holds a live guest token")
 
     # G122: the guest grant follows the operator setting. The system browser is
@@ -4206,12 +4220,12 @@ def test_oauth_system_browser() -> None:
           "&& OAuthBrowserHandoff.Open(url, _instanceId, _logCallback))\n                return;" in form,
           "Open() returning false must fall through, not dead-end the sign-in")
     check("the guest URL is fetched with the engine's own UA, not a mobile one",
-          'bool guestUrl = !string.IsNullOrEmpty(_initialUrl)' in form
-          and "if (guestUrl && !string.IsNullOrEmpty(cleanUa))" in form
-          and 'else if (u.IndexOf("ankama-guest", StringComparison.OrdinalIgnoreCase) >= 0)' in form,
+          'bool guestUrl = !string.IsNullOrEmpty(_initialUrl)' in oauth
+          and "if (guestUrl && !string.IsNullOrEmpty(cleanUa))" in oauth
+          and 'else if (u.IndexOf("ankama-guest", StringComparison.OrdinalIgnoreCase) >= 0)' in oauth,
           "a mobile UA on a desktop engine is the fingerprint a bot challenge rejects")
     check("Google keeps the UA it has always had",
-          'else if (u.Contains("ankama"))\n                    {\n                        s.UserAgent = mobileUa;' in form,
+          'else if (u.Contains("ankama"))\n                    {\n                        s.UserAgent = mobileUa;' in oauth,
           "the working Google path must not be changed while fixing the guest one")
 
 def test_console_guard() -> None:
@@ -7042,7 +7056,7 @@ def test_packet_redaction() -> None:
     corpus = REPO_ROOT / "data" / "replay" / "planner_obs.jsonl"
     check("the frozen replay corpus carries no packet arguments",
           corpus.exists() and b'"ticket"' not in corpus.read_bytes(), str(corpus))
-    host = (ROOT / "desktop" / "WebView2ClientForm.cs").read_text(
+    host = (ROOT / "desktop" / "OAuthLoginForm.cs").read_text(
         encoding="utf-8", errors="replace")
     check("the manager's own recorder strips the ticket before writing",
           "json = RedactSecrets(json);" in host
@@ -8560,10 +8574,20 @@ def test_installed_payload_and_dependencies() -> None:
           "static void ReportPatchVerdict()" in source
           and source.count("ReportPatchVerdict();") >= 2,
           "called after the patch run and after the no-node skip")
-    check("a patched bundle under the quarantine flag stops the build",
-          "if (quarantined && patched)" in source,
-          "packaging a bundle that contradicts client-patches.quarantine is the black screen again")
     witness = re.search(r'const string Witness = "([^"]+)"', source)
+    legacy_witness = re.search(r'const string LegacyWitness = "([^"]+)"', source)
+    patched_predicate = re.search(
+        r"bool\s+patched\s*=\s*js\.IndexOf\(Witness,\s*StringComparison\.Ordinal\)\s*>=\s*0"
+        r"\s*\|\|\s*js\.IndexOf\(LegacyWitness,\s*StringComparison\.Ordinal\)\s*>=\s*0\s*;",
+        source)
+    quarantine_branch = re.search(
+        r"if \(quarantined && patched\)\s*\{(.*?)\n            \}", source, re.S)
+    check("current and legacy patched bundles under quarantine stop the build",
+          witness is not None and legacy_witness is not None
+          and legacy_witness.group(1) == "var _seriesDone=!1"
+          and patched_predicate is not None and quarantine_branch is not None
+          and "Environment.Exit(1);" in code_only(quarantine_branch.group(1)),
+          "a skipped repatch must not classify an older patched bundle as vendor code")
     rules_src = (ROOT / "tools" / "apply-map-resilience.js").read_text(
         encoding="utf-8", errors="replace")
     check("the builder's patched-witness is a string the rules really emit",
@@ -10158,7 +10182,9 @@ def test_read_streak_is_bounded() -> None:
             self.calls += 1
             if self.calls > 12:
                 (tmp / "STOP").write_text("stop", encoding="utf-8")
-            return ToolCall("state.snapshot", {}, goal)
+            # An answered query advances the read counter. state.snapshot is
+            # intentionally a noop and belongs to the separate no-progress guard.
+            return ToolCall("quest.list", {}, goal)
 
         def note_result(self, *a, **k) -> None:
             return None
@@ -10496,12 +10522,20 @@ def test_reads_are_not_world_progress() -> None:
 
     # The positive control. Without it "never clear the streak" passes every check
     # above, and a legitimate action sequence would be diagnosed as a dead end.
-    out2, counts2, report2 = drive([say], change_on=(2,), limit=4)
+    # Following claims cell movement and, like chat, does not use the settle
+    # tool's separate counter. A chat call cannot claim ambient cell movement.
+    follow = ("nav.follow", {"name": "fixture leader"})
+    out2, counts2, report2 = drive([follow], change_on=(2,), limit=4)
     check("a call that changed the observation restarts the streak",
           counts2.get("noop") == 4, counts2)
     check("a call that changed the observation is a world change",
           report2.get("world_changes") == 1 and report2.get("read_answers") == 0,
           {k: report2.get(k) for k in ("verdicts", "world_changes", "read_answers")})
+    _ambient_out, ambient_counts, ambient_report = drive([say], change_on=(2,), limit=4)
+    check("ambient movement during chat does not clear the no-progress streak",
+          ambient_counts.get("noop") == 3 and ambient_report.get("world_changes") == 0
+          and ambient_report.get("read_answers") == 0,
+          {k: ambient_report.get(k) for k in ("verdicts", "world_changes", "read_answers")})
     check("advanced is exactly world changes plus read answers, in both runs",
           counts.get("advanced", 0) == (report.get("world_changes", -1)
                                         + report.get("read_answers", -1))
@@ -13232,8 +13266,7 @@ def test_cause_head_artifact() -> None:
     section("Cause head artifact (experimental; not a promotion gate)")
     path = REPO_ROOT / "models" / "cause_head.json"
     if not path.is_file():
-        logger.debug("   SKIP: models/cause_head.json not present")
-        return
+        raise unittest.SkipTest("optional experimental cause_head.json is absent; no model evaluation performed")
     import json as _json
     metrics = _json.loads(path.read_text(encoding="utf-8"))
     val = metrics.get("val") or {}
@@ -14487,8 +14520,14 @@ def test_a_silent_house_map_is_left_by_the_crossings_it_knows() -> None:
         if call.get("tool") == "nav.goto":
             asked[args.get("direction") or args.get("map_id")] += 1
     known = map_graph()[1].get(145490432) or {}
+    # The pinned geometry for 145490432 seals its top edge; left, right and
+    # bottom contain walkable cells. Keep this expectation independent of the
+    # planner's filtering helper so a broken filter cannot bless itself.
+    usable = {"left", "right", "bottom"}
+    traversed = {direction for tool, direction in tools if tool == "nav.goto"}
     check("the interior is left by the crossings the index knows, not by a read",
-          len({d for _, d in tools if d in known}) >= 3, "%s / known %s" % (tools, sorted(known)))
+          traversed == usable,
+          "%s / usable %s / indexed %s" % (tools, sorted(usable), sorted(known)))
     check("and every one of them pays the same border budget",
           bool(asked) and max(asked.values()) <= CROSSING_ASK_LIMIT + 1, str(dict(asked)))
     # "Stops asking" is a statement about the tail, not about how many reads follow:
@@ -16401,6 +16440,7 @@ def test_no_suite_stops_answering() -> None:
     mine = "test_no_suite_stops_answering"
     silent = sorted(name for name, count in previous.items()
                     if count and name != mine and name not in _RETIRED_SUITES
+                    and name not in SKIPPED_TESTS
                     and not CHECK_COUNTS.get(name))
     check("no suite that answered in the previous run went silent in this one",
           not silent, silent[:8])
@@ -16461,6 +16501,9 @@ def _run_test(fn) -> None:
     witness.start(name)
     try:
         fn()
+    except unittest.SkipTest as exc:
+        SKIPPED_TESTS[name] = str(exc)
+        print("SKIP %s: %s" % (name, exc))
     except Exception as exc:  # noqa: BLE001 - the gate must survive its own tests
         absent = None
         if isinstance(exc, ModuleNotFoundError):
@@ -17874,7 +17917,8 @@ def test_plan_reason_recorded() -> None:
                 "ready_objectives": [free, fight], "step_objectives": [free, fight],
                 "quests_active": {"9262": 0, "9264": 0},
                 "map": {"map_id": here, "cell": 330, "groups": [], "npcs": [],
-                        "exits": [{"map_id": other, "cell": 100}],
+                        "exits": [{"direction": "right" if here == A else "left",
+                                   "map_id": other, "cells": [100]}],
                         "interactives": ([{"elem_id": 513208, "cell": 330,
                                            "skill_uid": 111, "enabled_skills": [111]}]
                                          if here == A else [])},
@@ -18371,6 +18415,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             "checks": checks,
             "failed": len(failures),
             "failures": failures,
+            "skipped": SKIPPED_TESTS,
             "at": time.time(),
             "per_test": CHECK_COUNTS,
         }), encoding="utf-8")
@@ -18380,7 +18425,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if failures:
         print("\nFAILURES:\n  " + "\n  ".join(failures))
         return 1
-    print("all regression cases passed")
+    if SKIPPED_TESTS:
+        print("all executed regression cases passed; %d optional suite(s) skipped"
+              % len(SKIPPED_TESTS))
+    else:
+        print("all regression cases passed")
     return 0
 
 if __name__ == "__main__":

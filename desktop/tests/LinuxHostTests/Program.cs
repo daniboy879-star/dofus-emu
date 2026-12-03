@@ -18,6 +18,7 @@ internal static class Program
             if (args.Contains("--native")) NativeWindowsWithLauncherLoop();
             else
             {
+                UnsupportedLaunchFailsBeforeStartup();
                 EntryUrlUsesActualRelay();
                 HostCallbacksReachRequestedWindows();
                 UiWorkRunsOnOwnerThread();
@@ -35,6 +36,37 @@ internal static class Program
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static void UnsupportedLaunchFailsBeforeStartup()
+    {
+        TextWriter previousOutput = Console.Out;
+        TextWriter previousError = Console.Error;
+        try
+        {
+            foreach (string[] arguments in new[] {
+                new[] { "--headless", "--launch", "dofus-01" },
+                new[] { "--launch", "dofus-02", "--no-window" },
+                new[] { "--launch" },
+                new[] { "--launch", "--headless" }
+            })
+            {
+                using var output = new StringWriter();
+                using var error = new StringWriter();
+                Console.SetOut(output);
+                Console.SetError(error);
+                int result = DofusFarm.LinuxProgram.Main(arguments);
+                Check(result == 2, "unsupported launch must report a command-line error");
+                Check(output.ToString().Length == 0, "invalid launch started the host before validating its arguments");
+                Check(error.ToString().Contains("--launch"), "invalid launch must explain how to correct the request");
+            }
+        }
+        finally
+        {
+            Console.SetOut(previousOutput);
+            Console.SetError(previousError);
+        }
+        Console.WriteLine("PASS unsupported headless launch and missing instance rejected before host startup");
     }
 
     private static void Until(Func<bool> condition, string message, Action? pump = null, int milliseconds = 5000)
