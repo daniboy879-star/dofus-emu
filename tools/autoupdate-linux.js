@@ -9,7 +9,7 @@ const { execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..');
 const DESKTOP_WWW = path.join(ROOT, 'desktop', 'client', 'www');
 const CLIENT_WWW = path.join(ROOT, 'client', 'www');
-const LOGIN_HOST = process.env.DOFUS_LOGIN_HOST || 'proxyconnection.touch.dofus.com';
+const LOGIN_HOST = process.env.DOFUS_LOGIN_HOST || 'dt-proxy-production-login.ankama-games.com';
 const UA = 'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36';
 
 function fetchUrl(url) {
@@ -96,13 +96,26 @@ async function applyUpdate() {
 
   writeLocalVersions(status.remote);
 
-  // Re-apply client patches if not quarantined
+  // Re-apply client patches if not quarantined.
+  // IMPORTANT: refresh the .bak from the freshly downloaded script.js so the
+  // patch engine works on the new build, not a stale backup from a previous run.
+  const bakPath = path.join(DESKTOP_WWW, 'build', 'script.js.bak');
+  const newScript = path.join(DESKTOP_WWW, 'build', 'script.js');
+  if (fs.existsSync(newScript)) {
+    fs.copyFileSync(newScript, bakPath);
+  }
+
   const quarantineFile = path.join(ROOT, 'client-patches.quarantine');
   if (!fs.existsSync(quarantineFile)) {
-    execFileSync(process.execPath, [path.join(ROOT, 'tools', 'patch-engine.js')], {
-      cwd: ROOT,
-      stdio: 'inherit',
-    });
+    try {
+      execFileSync(process.execPath, [path.join(ROOT, 'tools', 'patch-engine.js')], {
+        cwd: ROOT,
+        stdio: 'inherit',
+      });
+    } catch (e) {
+      // Patch engine skipping needles is not fatal — the unpatched files still run.
+      console.warn('[autoupdate-linux] patch-engine warning (non-fatal):', e.message);
+    }
     const patched = path.join(DESKTOP_WWW, 'build', 'script.js');
     const target = path.join(CLIENT_WWW, 'build', 'script.js');
     if (fs.existsSync(patched) && fs.existsSync(path.dirname(target))) {

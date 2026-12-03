@@ -17,6 +17,7 @@ namespace DofusFarm
         private static Process _webServer;
         private static AgentDirectiveBridge _bridge;
         private static LinuxWebViewBackend _backend;
+        internal static LinuxWebViewBackend SharedBackend => _backend;
         private static FarmEngine _engine;
         private static ProxySupervisor _proxySupervisor;
         private static FarmWatchdog _watchdog;
@@ -25,6 +26,20 @@ namespace DofusFarm
         {
             try
             {
+                for (int i = 0; i < args.Length - 1; i++)
+                {
+                    if (args[i] == "--oauth-callback" && !string.IsNullOrEmpty(args[i + 1]))
+                    {
+                        File.WriteAllText("/tmp/dofustouch_oauth_callback.txt", args[i + 1]);
+                        return 0;
+                    }
+                    if (args[i] == "--oauth-window" && !string.IsNullOrEmpty(args[i + 1]))
+                    {
+                        RunOAuthWindowProcess(args[i + 1]);
+                        return 0;
+                    }
+                }
+
                 string repoRoot = FindRepoRoot();
                 Console.WriteLine("[DofusFarm.Linux] repo: " + repoRoot);
 
@@ -60,6 +75,18 @@ namespace DofusFarm
                 _watchdog.Start();
 
                 bool headless = HasFlag(args, "--headless") || HasFlag(args, "--no-window");
+                for (int i = 0; i < args.Length - 1; i++)
+                {
+                    if (args[i] == "--launch" && !string.IsNullOrEmpty(args[i + 1]))
+                    {
+                        string launchId = args[i + 1];
+                        _backend.Start(new ClientLaunchOptions
+                        {
+                            InstanceId = launchId
+                        });
+                        break;
+                    }
+                }
 
                 if (!headless)
                 {
@@ -532,6 +559,36 @@ namespace DofusFarm
         {
             if (s == null) return "''";
             return "'" + s.Replace("'", "'\"'\"'") + "'";
+        }
+
+        private static void RunOAuthWindowProcess(string oauthUrl)
+        {
+            Photino.NET.PhotinoWindow win = null;
+            win = new Photino.NET.PhotinoWindow()
+                .SetTitle("Ankama OAuth")
+                .SetUseOsDefaultSize(false)
+                .SetSize(520, 720)
+                .SetResizable(true)
+                .RegisterCustomSchemeHandler("dofustouch", (object sender, string scheme, string url, out string contentType) =>
+                {
+                    contentType = "text/html";
+                    try
+                    {
+                        var uri = new Uri(url);
+                        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+                        string code = query["code"];
+                        if (!string.IsNullOrEmpty(code))
+                        {
+                            Console.WriteLine("OAUTH_CODE:" + code);
+                            Console.Out.Flush();
+                        }
+                    }
+                    catch { }
+                    try { win?.Close(); } catch { }
+                    return new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes("<html><body>Authorized. You may close this window.</body></html>"));
+                })
+                .Load(oauthUrl);
+            win.WaitForClose();
         }
 
         private static string FindRepoRoot()

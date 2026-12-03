@@ -10221,6 +10221,18 @@
                     fighter_present: !!fighter, states: states,
                     count: rows.length, spells: rows });
             },
+            'auth.guest': function(args) {
+                try {
+                    if (typeof window.__dfRegisterGuest !== 'function') {
+                        return { ok: false, data: null, error: '__dfRegisterGuest not available' };
+                    }
+                    const res = window.__dfRegisterGuest();
+                    return { ok: !!(res && res.ok), data: res, error: (res && !res.ok) ? res.why : null };
+                } catch (e) {
+                    return { ok: false, data: null, error: String(e) };
+                }
+            },
+
             'debug.ui_click': function(args) {
                 // Test-only: tap the first visible element matching a CSS selector.
                 // The menu icons carry stable classes (`menuIconMap`,

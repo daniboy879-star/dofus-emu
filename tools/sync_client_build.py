@@ -467,6 +467,19 @@ def main() -> int:
         atomic_write_json(STAMP_PATH, stamp)
         log(f"Wrote {STAMP_PATH}")
 
+        # Keep desktop/client/www in sync if present
+        desktop_www = ROOT / "desktop" / "client" / "www"
+        if desktop_www.is_dir():
+            desktop_build = desktop_www / "build"
+            if desktop_build.exists():
+                shutil.rmtree(desktop_build)
+            shutil.copytree(BUILD_DIR, desktop_build)
+            for fname in ("manifest.json", "assetsVersions.json", "build_stamp.json"):
+                src = CLIENT_WWW / fname
+                if src.exists():
+                    shutil.copy2(src, desktop_www / fname)
+            log(f"Synced build into {desktop_www}")
+
         if build_changed:
             log("Build changed; running beautify + cell flags extraction")
             old_cell_bits = snapshot_cell_bits()

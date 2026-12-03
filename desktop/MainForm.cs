@@ -1945,7 +1945,7 @@ namespace DofusFarm.UI
 #if WINDOWS
                 _webViewBackend = new WebView2Backend();
 #else
-                _webViewBackend = new LinuxWebViewBackend();
+                _webViewBackend = DofusFarm.LinuxProgram.SharedBackend ?? new LinuxWebViewBackend();
 #endif
 
                 _webViewBackend.OnLog += Log;

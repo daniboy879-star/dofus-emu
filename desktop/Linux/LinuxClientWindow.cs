@@ -153,6 +153,18 @@ namespace DofusFarm.Engine
                     return;
                 }
 
+                if (message.Contains("\"type\":\"open_oauth\"") || message.Contains("\"type\": \"open_oauth\""))
+                {
+                    string oauthUrl = ExtractJsonStringValue(message, "url");
+                    if (!string.IsNullOrEmpty(oauthUrl))
+                    {
+                        oauthUrl = oauthUrl.Replace("\\/", "/");
+                        Log("open_oauth: " + oauthUrl);
+                        OpenOAuthWindow(oauthUrl);
+                    }
+                    return;
+                }
+
                 if (message.Contains("\"type\":\"CONSOLE_LOG\"")) return; // noisy
 
                 // Forward other messages as log for visibility
@@ -165,6 +177,66 @@ namespace DofusFarm.Engine
             {
                 Log("WebMessage error: " + ex.Message);
             }
+        }
+
+        private void OpenOAuthWindow(string oauthUrl)
+        {
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    const string cbFile = "/tmp/dofustouch_oauth_callback.txt";
+                    try { if (System.IO.File.Exists(cbFile)) System.IO.File.Delete(cbFile); } catch { }
+
+                    string chrome = System.IO.File.Exists("/usr/bin/chromium") ? "/usr/bin/chromium"
+                                  : System.IO.File.Exists("/usr/bin/google-chrome") ? "/usr/bin/google-chrome"
+                                  : "xdg-open";
+                    var psi = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = chrome,
+                        UseShellExecute = false
+                    };
+                    if (chrome != "xdg-open")
+                    {
+                        psi.ArgumentList.Add("--user-data-dir=/tmp/dofus-oauth-profile");
+                        psi.ArgumentList.Add("--window-size=520,720");
+                        psi.ArgumentList.Add("--app=" + oauthUrl);
+                    }
+                    else
+                    {
+                        psi.ArgumentList.Add(oauthUrl);
+                    }
+                    System.Diagnostics.Process.Start(psi);
+
+                    for (int i = 0; i < 240; i++)
+                    {
+                        Thread.Sleep(500);
+                        if (System.IO.File.Exists(cbFile))
+                        {
+                            string cbUrl = System.IO.File.ReadAllText(cbFile).Trim();
+                            try { System.IO.File.Delete(cbFile); } catch { }
+                            var uri = new Uri(cbUrl);
+                            var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+                            string code = query["code"];
+                            if (!string.IsNullOrEmpty(code))
+                            {
+                                Log("oauth code received: " + (code.Length > 8 ? code.Substring(0, 8) + "..." : code));
+                                string escapedUrl = cbUrl.Replace("\\", "\\\\").Replace("'", "\\'");
+                                _ = ExecuteScriptAsync(
+                                    "window.IonicDeeplink && window.IonicDeeplink.fire({ url: '" + escapedUrl + "' });",
+                                    3000);
+                            }
+                            return;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("OpenOAuthWindow error: " + ex.Message);
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         public virtual Task<string> ExecuteScriptAsync(string script, int timeoutMs)
