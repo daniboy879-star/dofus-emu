@@ -1829,22 +1829,25 @@ def test_go_relay_suites() -> None:
         _delegation("go relay tests", False, ROOT / "scripts", "go not on PATH")
         return
     scripts = ROOT / "scripts"
-    relay = scripts / "dofus-net-proxy.go"
+    relay_dir = scripts / "cmd" / "dofus-net-proxy"
+    relay = relay_dir / "dofus-net-proxy.go"
     if not relay.exists():
         check("relay source present", False, str(relay))
         return
-    test_files = sorted(p.name for p in scripts.glob("*_test.go"))
-    if not test_files:
-        check("at least one relay test present", False, "none in scripts/")
+    contracts = relay_dir / "contracts_gen.go"
+    if not contracts.exists():
+        check("generated Go contract present", False, str(contracts))
         return
-    # Each scripts/*.go is its own package main; the relay test set must be built
-    # by naming the relay file plus the test files together (not `go test ./...`,
-    # which collides the many main()s). The relay now reads the generated contract
-    # document, so that file is part of the same package and must be named too;
-    # omitting it made this check fail on a build error, not a test failure.
-    contracts = scripts / "contracts_gen.go"
-    generated = [contracts.name] if contracts.exists() else []
-    proc = subprocess.run(["go", "test", relay.name, *generated, *test_files],
+    test_files = sorted(p.name for p in relay_dir.glob("*_test.go"))
+    if not test_files:
+        check("at least one relay test present", False,
+              "none in scripts/cmd/dofus-net-proxy/")
+        return
+    # scripts/ is now a module and the relay is one package under cmd/. The old
+    # file-list build was needed when every scripts/*.go was an independent
+    # package main; here `go test` on the package compiles the relay, the
+    # generated contract and its tests together.
+    proc = subprocess.run(["go", "test", "./cmd/dofus-net-proxy"],
                           cwd=str(scripts), capture_output=True, text=True, timeout=300)
     check("go relay tests pass (%s)" % ", ".join(test_files), proc.returncode == 0,
           (proc.stderr or proc.stdout).strip()[-300:])

@@ -66,7 +66,9 @@
     <Compile Include="PythonLocator.cs" />
     <Compile Include="NetPill.cs" />
     <Compile Include="generated/contracts.cs" Condition="Exists('generated/contracts.cs')" />
-    <Compile Include="aipanel.cs" />
+    <Compile Include="AiSettings.cs" />
+    <Compile Include="AiPanel.cs" />
+    <Compile Include="ShortcutEditorForm.cs" />
     <Compile Include="mainform.cs" />
     <Compile Include="pages.cs" />
     <Compile Include="SafeDataGridView.cs" />
@@ -106,7 +108,9 @@
     <Compile Include="uithread.cs" />
     <Compile Include="watchdog.cs" />
     <Compile Include="generated/contracts.cs" Condition="Exists('generated/contracts.cs')" />
-    <Compile Include="aipanel.cs" />
+    <Compile Include="AiSettings.cs" />
+    <Compile Include="AiPanel.cs" />
+    <Compile Include="ShortcutEditorForm.cs" />
     <Compile Include="mainform.cs" />
     <Compile Include="NetPill.cs" />
     <Compile Include="pages.cs" />

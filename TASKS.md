@@ -30,7 +30,7 @@ strategist inside roughly 200 MB per instance with no cloud at runtime.
 |---|---|---|
 | desktop host | `desktop/` (`installer.cs`, `WebView2Backend.cs`, `BootState.cs`, `clientbundle.cs`) | windows, installer, page build, boot canary |
 | game adapter | `scripts/mobile-disguise.js` | the only code that touches the game |
-| transport | `scripts/dofus-net-proxy.go`, `desktop/proxysupervisor.cs` | HTTP/CONNECT relay, asset cache, pinned fail-closed egress |
+| transport | `scripts/cmd/dofus-net-proxy/dofus-net-proxy.go`, `desktop/proxysupervisor.cs` | HTTP/CONNECT relay, asset cache, pinned fail-closed egress |
 | agent | `dofus-network/agent/` | observe -> choose -> guard -> execute -> label -> decide |
 | knowledge | `dofus-network/knowledge/`, `dofus-network/planning/` | quest/monster/item data, quest graph |
 | combat | `dofus-network/combat/`, `dofus-network/kaggle/` | solver, duel benchmarks, grid teacher, WSP gates |

@@ -57,8 +57,8 @@ if [[ $PREFLIGHT_FAIL -ne 0 ]]; then
 fi
 
 if command -v go >/dev/null 2>&1; then
-    echo "[1/4] Building dofus-net-proxy from scripts/dofus-net-proxy.go..."
-    (cd scripts && go build -ldflags "-s -w" -o ../dofus-net-proxy dofus-net-proxy.go contracts_gen.go)
+    echo "[1/4] Building dofus-net-proxy from scripts/cmd/dofus-net-proxy..."
+    (cd scripts && go build -ldflags "-s -w" -o ../dofus-net-proxy ./cmd/dofus-net-proxy)
 else
     echo "[WARN] go is not on PATH; skipping dofus-net-proxy build."
 fi

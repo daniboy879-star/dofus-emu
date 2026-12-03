@@ -22,7 +22,7 @@ gate runs). Editing a generated file is always wrong: change the schema and re-r
 Targets
 -------
     dofus-network/generated/contracts.py       typed dataclasses + validators
-    scripts/generated/contracts_gen.go         structs + validators (package main)
+    scripts/cmd/dofus-net-proxy/contracts_gen.go  structs + validators (package main)
     desktop/generated/contracts.cs             classes over DofusFarm.Json.JsonText
     scripts/contracts.generated.js             browser/module validators
 
@@ -44,7 +44,7 @@ SCHEMA_DIR = ROOT / "schema"
 
 TARGETS = {
     "python": ROOT / "dofus-network" / "generated" / "contracts.py",
-    "go": ROOT / "scripts" / "contracts_gen.go",
+    "go": ROOT / "scripts" / "cmd" / "dofus-net-proxy" / "contracts_gen.go",
     "csharp": ROOT / "desktop" / "generated" / "contracts.cs",
     "js": ROOT / "scripts" / "contracts.generated.js",
 }

@@ -72,7 +72,7 @@ def check_fail_closed(text: str) -> None:
 
 
 def check_allow_direct() -> None:
-    proxy = REPO / "scripts" / "dofus-net-proxy.go"
+    proxy = REPO / "scripts" / "cmd" / "dofus-net-proxy" / "dofus-net-proxy.go"
     if not proxy.exists():
         fail("dofus-net-proxy.go missing")
         return
@@ -91,7 +91,7 @@ def check_allow_direct() -> None:
 
 
 def check_admin_token() -> None:
-    proxy = REPO / "scripts" / "dofus-net-proxy.go"
+    proxy = REPO / "scripts" / "cmd" / "dofus-net-proxy" / "dofus-net-proxy.go"
     if not proxy.exists():
         return
     ptext = proxy.read_text(encoding="utf-8", errors="replace")

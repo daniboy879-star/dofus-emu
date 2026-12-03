@@ -41,7 +41,7 @@ port_busy() {
 if [[ ! -x ./dofus-net-proxy ]]; then
     command -v go >/dev/null 2>&1 || fail "dofus-net-proxy is missing and go is not on PATH (run ./scripts/setup-linux.sh)"
     echo "[1/3] Building dofus-net-proxy..."
-    ( cd scripts && go build -ldflags "-s -w" -o ../dofus-net-proxy dofus-net-proxy.go contracts_gen.go )
+    ( cd scripts && go build -ldflags "-s -w" -o ../dofus-net-proxy ./cmd/dofus-net-proxy )
 fi
 
 if port_busy "$PROXY_PORT"; then

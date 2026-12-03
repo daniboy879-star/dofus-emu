@@ -45,7 +45,7 @@ for cs in (REPO / "desktop").rglob("*.cs"):
                 break
 
 # --- Go relay: hardcoded upstream test target -------------------------------
-go = REPO / "scripts" / "dofus-net-proxy.go"
+go = REPO / "scripts" / "cmd" / "dofus-net-proxy" / "dofus-net-proxy.go"
 gtext = go.read_text(encoding="utf-8", errors="replace")
 for line in gtext.splitlines():
     if '1.1.1.1' in line:

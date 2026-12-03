@@ -244,8 +244,17 @@ namespace DofusBuild
 
         static bool TryBuildGoProxy()
         {
-            string proxySrc = Path.Combine(RepoRoot, @"scripts\dofus-net-proxy.go");
+            string relayDir = Path.Combine(RepoRoot, "scripts", "cmd", "dofus-net-proxy");
+            string proxySrc = Path.Combine(relayDir, "dofus-net-proxy.go");
+            string contractsSrc = Path.Combine(relayDir, "contracts_gen.go");
             if (!File.Exists(proxySrc)) return true;
+            if (!File.Exists(contractsSrc))
+            {
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.WriteLine("[ERROR] generated Go contract is missing: " + contractsSrc);
+                Console.ResetColor();
+                return false;
+            }
 
             // Locate go.exe without hardcoded install paths:
             //   1. PATH (via where-like scan)
@@ -281,14 +290,11 @@ namespace DofusBuild
             }
             {
                 string proxyOut = Path.Combine(RepoRoot, "dofus-net-proxy.exe");
-                // The telemetry document is generated into contracts_gen.go.
-                // Compiling only dofus-net-proxy.go leaves those symbols
-                // undefined; the release build must include both.
-                string contractsSrc = Path.Combine(RepoRoot, @"scripts\contracts_gen.go");
-                string inputs = File.Exists(contractsSrc)
-                    ? string.Format("\"{0}\" \"{1}\"", proxySrc, contractsSrc)
-                    : string.Format("\"{0}\"", proxySrc);
-                int code = Run(goExe, string.Format("build -ldflags=\"-s -w\" -o \"{0}\" {1}", proxyOut, inputs), RepoRoot);
+                // scripts/ is now a module and the relay is one package under cmd/.
+                // Building the package compiles the generated contract together
+                // with the relay; naming loose files was the old flat-layout way.
+                string moduleDir = Path.Combine(RepoRoot, "scripts");
+                int code = Run(goExe, string.Format("build -ldflags=\"-s -w\" -o \"{0}\" ./cmd/dofus-net-proxy", proxyOut), moduleDir);
                 if (code != 0)
                 {
                     Console.ForegroundColor = ConsoleColor.Red;

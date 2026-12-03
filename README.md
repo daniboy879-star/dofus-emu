@@ -134,7 +134,7 @@ topology and entry points: `dofus-network/docs/CURRENT.md` §1.)
 ```
 /
 ├─ DofusFarm.exe              host (built)
-├─ dofus-net-proxy.exe        relay (built from scripts/dofus-net-proxy.go)
+├─ dofus-net-proxy.exe        relay (built from scripts/cmd/dofus-net-proxy)
 ├─ setup.exe                  installer (65,911,808<!--f:setup_bytes--> B, measured 2026-11-18)
 ├─ uninstall.exe
 ├─ compile.bat                one-click build

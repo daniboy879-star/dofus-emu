@@ -27,8 +27,11 @@ The same projection yields the orthogonal residual
 which is exactly the part of a board the subspace cannot explain. A corrupted
 observation (a cell list that lost its walls, a fighter with impossible HP) and
 an unseen boss mechanic both land far outside the fitted board manifold before
-the solver reads them, so the cost is one width x 32 product: measured at
-0.05-0.10 ms, under the 0.2 ms budget.
+the solver reads them. The live path uses the energy identity
+``||x||² - ||Uᵀx||²`` with a direct einsum instead of two BLAS gemv calls: the
+basis is re-orthonormalised on every update, and a test compares the shortcut
+with the explicit orthogonal distance. Measured at 0.06-0.09 ms here, under
+the 0.2 ms budget.
 
 Fitted on `fight_boards.jsonl` with `tools/pca_probe.py`. Centring only: the
 inputs are booleans and ratios in [0, 1], and dividing by a per-column std would
@@ -221,12 +224,12 @@ class StreamingPCA:
         # float32 copies for inference. `astype` on a 32 x 8160 basis is a 1 MB
         # allocation, and doing it per board made the residual 0.7 ms instead of
         # 0.06 ms. Refreshed at the end of every update, never inside score().
-        self._mean32 = self.mean.astype(np.float32)
-        self._basis32 = self.basis.astype(np.float32)
+        self._mean32 = np.ascontiguousarray(self.mean, dtype=np.float32)
+        self._basis32 = np.ascontiguousarray(self.basis, dtype=np.float32)
 
     def _refresh_inference(self) -> None:
-        self._mean32 = self.mean.astype(np.float32)
-        self._basis32 = self.basis.astype(np.float32)
+        self._mean32 = np.ascontiguousarray(self.mean, dtype=np.float32)
+        self._basis32 = np.ascontiguousarray(self.basis, dtype=np.float32)
 
     # -- construction -------------------------------------------------------
 
@@ -341,16 +344,26 @@ class StreamingPCA:
     # -- inference ----------------------------------------------------------
 
     def residual(self, matrix: Any) -> float:
-        """Orthogonal distance from the subspace: ||x - mean - U U^T (x - mean)||."""
+        """Orthogonal distance from the subspace: ||x - mean - U U^T (x - mean)||.
+
+        The basis is orthonormal (re-orthonormalised after every update), so the
+        distance can be read from the energy left after projection instead of
+        rebuilding the vector: ``||c||² - ||Uᵀc||²``. A direct einsum is used
+        for ``Uᵀc`` because BLAS gemv on a 32 x 8160 matrix costs about 0.5 ms
+        on this host, while the plain loop is under 0.15 ms. The explicit
+        distance is checked against this shortcut in the suite.
+        """
         vector = np.asarray(matrix, dtype=np.float32).reshape(-1)
         if vector.shape[0] != self.width:
             raise ValueError("residual expects %d features, got %d"
                              % (self.width, vector.shape[0]))
         centred = vector - self._mean32
-        basis = self._basis32
-        projection = basis @ centred
-        rebuilt = projection @ basis
-        value = float(np.linalg.norm(centred - rebuilt))
+        projection = np.einsum("ij,j->i", self._basis32, centred,
+                               optimize=False)
+        energy = float(centred @ centred) - float(projection @ projection)
+        # Round-off can make this a few 1e-6 negative for an almost-explained
+        # board; a negative distance is not meaningful.
+        value = math.sqrt(max(0.0, energy))
         self.last_residual = value
         return value
 

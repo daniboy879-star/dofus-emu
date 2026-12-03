@@ -34,9 +34,9 @@ where go >nul 2>nul
 if errorlevel 1 (
     echo [WARN] go is not on PATH; keeping the existing dofus-net-proxy.exe unchanged.
 ) else (
-    echo [1/3] Building dofus-net-proxy.exe from scripts\dofus-net-proxy.go...
+    echo [1/3] Building dofus-net-proxy.exe from scripts\cmd\dofus-net-proxy...
     pushd scripts
-    go build -ldflags "-s -w" -o ..\dofus-net-proxy.exe dofus-net-proxy.go contracts_gen.go
+    go build -ldflags "-s -w" -o ..\dofus-net-proxy.exe ./cmd/dofus-net-proxy
     REM `if errorlevel` is evaluated at run time; `%ERRORLEVEL%` inside a block is expanded when
     REM the block is parsed, so it would test the value from before go ran.
     if errorlevel 1 (

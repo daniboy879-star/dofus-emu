@@ -25,7 +25,7 @@ from generated.contracts import (  # noqa: E402
 REPO = ROOT.parent
 TARGETS = {
     "csharp": REPO / "desktop" / "generated" / "contracts.cs",
-    "go": REPO / "scripts" / "contracts_gen.go",
+    "go": REPO / "scripts" / "cmd" / "dofus-net-proxy" / "contracts_gen.go",
     "js": REPO / "scripts" / "contracts.generated.js",
     "python": ROOT / "generated" / "contracts.py",
 }

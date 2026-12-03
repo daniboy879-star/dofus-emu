@@ -299,7 +299,7 @@ def check_fail_closed() -> None:
     else:
         fail("network.ini missing")
 
-    proxy = REPO / "scripts" / "dofus-net-proxy.go"
+    proxy = REPO / "scripts" / "cmd" / "dofus-net-proxy" / "dofus-net-proxy.go"
     if proxy.exists():
         ptext = proxy.read_text(encoding="utf-8", errors="replace")
         m = re.search(r'defBool\("allow_direct"\s*,\s*(true|false)\)', ptext)

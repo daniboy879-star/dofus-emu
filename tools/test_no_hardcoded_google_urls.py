@@ -1,7 +1,7 @@
 """Guard against hardcoded Google/Play Store URLs in C# and Go source.
 
 `DynamicVersionResolver.cs` hardcodes the Google Play Store URL for version
-checks. `dofus-net-proxy.go` hardcodes Google domain allowlists. These should
+checks. The Go relay hardcodes Google domain allowlists. These should
 be configurable or derived from config.
 
 No client, no network, no torch.
@@ -37,7 +37,7 @@ else:
     ok("Google Play Store URL not hardcoded")
 
 # dofus-net-proxy.go domain allowlist
-proxy = REPO / "scripts" / "dofus-net-proxy.go"
+proxy = REPO / "scripts" / "cmd" / "dofus-net-proxy" / "dofus-net-proxy.go"
 ptext = proxy.read_text(encoding="utf-8", errors="replace")
 for domain in (".google.com", ".gstatic.com", ".googleusercontent.com"):
     if domain in ptext:

@@ -83,6 +83,21 @@ class TestBoardPCAStream(unittest.TestCase):
         self.assertFalse(state.score(corpus[0])["ood"])
         self.assertTrue(state.score(corrupt)["ood"])
 
+    def test_residual_matches_the_explicit_orthogonal_distance(self) -> None:
+        # The live path uses ||c||² - ||Uᵀc||² to avoid a second gemv. That is
+        # only the same number when U is orthonormal, so check the shortcut
+        # against the definition the docstring promises.
+        corpus = _corpus(48)
+        state = board_pca.StreamingPCA(WIDTH, components=16)
+        state.update(corpus)
+        corrupt = np.zeros(WIDTH, dtype=np.float32)
+        corrupt[:560 * 14] = 1.0
+        for row in (corpus[0], corpus[7], corrupt):
+            centred = row.astype(np.float64) - state.mean
+            exact = float(np.linalg.norm(
+                centred - state.basis.T @ (state.basis @ centred)))
+            self.assertAlmostEqual(state.residual(row), exact, delta=1e-3)
+
     def test_score_is_under_the_latency_budget(self) -> None:
         corpus = _corpus(64)
         state = board_pca.StreamingPCA(WIDTH, components=32)
