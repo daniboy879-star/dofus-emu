@@ -10,6 +10,7 @@ using System.IO;
 using System.Threading;
 
 using System.Windows.Forms;
+using DofusFarm.Hardware;
 
 namespace DofusStandaloneSetup
 {
@@ -813,11 +814,5 @@ namespace DofusStandaloneSetup
         }
 
     }
-
-}
-
-
-
-
 
 }
