@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
+    <DefineConstants>$(DefineConstants);DOTNET_CORE;WINDOWS</DefineConstants>
+    <AssemblyName>setup</AssemblyName>
+    <StartupObject>DofusStandaloneSetup.Program</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="GlobalUsings.cs" />
+    <Compile Include="AppConfig.cs" />
+    <Compile Include="Platform.cs" />
+    <Compile Include="PlatformPaths.cs" />
+    <Compile Include="win32.cs" />
+    <Compile Include="hardware.cs" />
+    <Compile Include="DynamicVersionResolver.cs" />
+    <Compile Include="clientbundle.cs" />
+    <Compile Include="BootState.cs" />
+    <Compile Include="IClientBackend.cs" />
+    <Compile Include="localsecret.cs" />
+    <Compile Include="runtimesettings.cs" />
+    <Compile Include="prioritygovernor.cs" />
+    <Compile Include="FarmEngine.cs" />
+    <Compile Include="DeviceProfile.cs" />
+    <Compile Include="InstanceModel.cs" />
+    <Compile Include="proxysupervisor.cs" />
+    <Compile Include="netsettings.cs" />
+    <Compile Include="Ini.cs" />
+    <Compile Include="PythonLocator.cs" />
+    <Compile Include="ProgressBar.cs" />
+    <Compile Include="InstallerProgram.cs" />
+    <Compile Include="InstallerEngine.cs" />
+    <Compile Include="InstallerForm.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.0" />
+    <PackageReference Include="System.Management" Version="10.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(DofusPayloadPath)" LogicalName="DofusPayload.zip" Condition="'$(DofusPayloadPath)' != ''" />
+    <EmbeddedResource Include="$(LegacyTemplatePath)" LogicalName="template.zip" Condition="'$(LegacyTemplatePath)' != ''" />
+    <EmbeddedResource Include="$(LegacySdkPath)" LogicalName="sdk.7z" Condition="'$(LegacySdkPath)' != ''" />
+  </ItemGroup>
+</Project>

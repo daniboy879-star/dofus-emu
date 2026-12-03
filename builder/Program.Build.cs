@@ -685,7 +685,7 @@ namespace DofusBuild
                             // runtimes/python_embed.zip is the same interpreter this loop copies
                             // unpacked: 10.7 MB of already-compressed archive stored inside the
                             // payload archive -- 9.4% of setup.exe for a repair branch that could only
-                            // fire if the unpacked copy failed. desktop/installer.cs now verifies the
+                            // fire if the unpacked copy failed. desktop/InstallerEngine.cs now verifies the
                             // unpacked runtime and falls back to a zip placed beside setup.exe, so the
                             // repair capability survives without shipping it to every machine.
                             if (string.Equals(Path.GetFileName(file), "python_embed.zip",
@@ -872,9 +872,9 @@ namespace DofusBuild
                 }
                 ZipFile.CreateFromDirectory(stageDir, payloadZip, CompressionLevel.Optimal, false);
 
-                // Embed DofusPayload.zip
-                StringBuilder resourceArgs = new StringBuilder();
-                resourceArgs.AppendFormat("\"/resource:{0},DofusPayload.zip\" ", payloadZip);
+                // Preserve the existing manifest resource names in the SDK installer.
+                var properties = new Dictionary<string, string>();
+                properties["DofusPayloadPath"] = payloadZip;
 
                 long totalBytes = new FileInfo(payloadZip).Length;
 
@@ -883,14 +883,14 @@ namespace DofusBuild
                     string tplZip = Path.Combine(RepoRoot, "template.zip");
                     if (File.Exists(tplZip))
                     {
-                        resourceArgs.AppendFormat("\"/resource:{0},template.zip\" ", tplZip);
+                        properties["LegacyTemplatePath"] = tplZip;
                         totalBytes += new FileInfo(tplZip).Length;
                     }
 
                     string sdk7z = Path.Combine(RepoRoot, "sdk.7z");
                     if (File.Exists(sdk7z))
                     {
-                        resourceArgs.AppendFormat("\"/resource:{0},sdk.7z\" ", sdk7z);
+                        properties["LegacySdkPath"] = sdk7z;
                         totalBytes += new FileInfo(sdk7z).Length;
                     }
                 }
@@ -923,49 +923,21 @@ namespace DofusBuild
                     "</assembly>";
                 File.WriteAllText(manifestFile, manifestSource, new UTF8Encoding(false));
 
-                string[] setupSources = new[]
-                {
-                    Path.Combine(desktopDir, "win32.cs"),
-                    Path.Combine(desktopDir, "hardware.cs"),
-                    Path.Combine(desktopDir, "DynamicVersionResolver.cs"),
-                    // The version resolver prefers the build the served bundle reports
-                    // (ClientBundle.ServedBuildVersion) over the compiled fallback, so
-                    // setup.exe needs the updater's type as well.
-                    Path.Combine(desktopDir, "clientbundle.cs"),
-                    // ClientBundle asks BootState whether a downloaded build may be
-                    // adopted at all, so the decision type travels with it.
-                    Path.Combine(desktopDir, "BootState.cs"),
-                    Path.Combine(desktopDir, "IClientBackend.cs"),
-                    // Shared with the farm set: the governor now reads its throttle
-                    // preference from RuntimeSettings, and the engine has used
-                    // LocalSecret since the loopback token was introduced. Omitting
-                    // them here failed setup.exe with CS0103, not the app build.
-                    Path.Combine(desktopDir, "localsecret.cs"),
-                    Path.Combine(desktopDir, "runtimesettings.cs"),
-                    Path.Combine(desktopDir, "prioritygovernor.cs"),
-                    Path.Combine(desktopDir, "farmengine.cs"),
-                    Path.Combine(desktopDir, "proxysupervisor.cs"),
-                    Path.Combine(desktopDir, "netsettings.cs"),
-                    Path.Combine(desktopDir, "Ini.cs"),
-                    Path.Combine(desktopDir, "PythonLocator.cs"),
-                    Path.Combine(desktopDir, "ProgressBar.cs"),
-                    Path.Combine(desktopDir, "installer.cs")
-                };
-                string setupIconArg = File.Exists(setupIco) ? string.Format("\"/win32icon:{0}\" ", setupIco) : "";
-                string setupArgs = string.Format(
-                    "/nologo /target:winexe /platform:anycpu /optimize+ {0}\"/win32manifest:{1}\" {2}" +
-                    "{3}\"/out:{4}\" \"{5}\"",
-                    setupIconArg, manifestFile, resourceArgs.ToString(), RefArgs(true), outSetup, string.Join("\" \"", setupSources));
-
-                List<string> setupInputs = new List<string>(setupSources);
-                setupInputs.Add(Path.Combine(RepoRoot, "runtimes"));
-                setupInputs.Add(Path.Combine(RepoRoot, "desktop", "client", "www"));
-                string setupSignature = SourceSignature(setupInputs, new string[] { setupIco });
-                bool setupBuilt = NeedsBuild("setup.exe", setupInputs, new string[] { setupIco });
+                string setupProject = Path.Combine(desktopDir, "DofusFarm.Installer.csproj");
+                properties["ApplicationManifest"] = manifestFile;
+                if (File.Exists(setupIco)) properties["ApplicationIcon"] = setupIco;
+                List<string> setupInputs = ProjectInputs(setupProject);
+                string setupSignature = SourceSignature(setupInputs, new string[] { setupIco })
+                    + ":payload:" + PayloadContentSignature(stageDir);
+                if (properties.ContainsKey("LegacyTemplatePath"))
+                    setupSignature += ":template:" + Sha256Of(properties["LegacyTemplatePath"]);
+                if (properties.ContainsKey("LegacySdkPath"))
+                    setupSignature += ":sdk:" + Sha256Of(properties["LegacySdkPath"]);
+                bool setupBuilt = NeedsBuild("setup.exe", setupSignature);
                 int sec = 0;
                 if (setupBuilt)
                 {
-                    sec = RunCsc(setupArgs);
+                    sec = PublishProject(setupProject, outSetup, properties) ? 0 : 1;
                     if (sec == 0) MarkBuilt("setup.exe", setupSignature);
                 }
                 else

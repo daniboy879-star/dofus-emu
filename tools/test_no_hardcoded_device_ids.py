@@ -1,4 +1,4 @@
-"""Guard against hardcoded device IDs in `desktop/farmengine.cs`.
+"""Guard against hardcoded device IDs in `desktop/FarmEngine.cs`.
 
 `ca8ea76b0fe32f85` (UUID), `R58M45F41EFD` (serial), `SM-A515F` (model),
 `samsung` (manufacturer), `ARM` (GL vendor), `Mali-G72 MP3` (GL renderer),
@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-FARMENGINE = REPO / "desktop" / "farmengine.cs"
+FARMENGINE = REPO / "desktop" / "FarmEngine.cs"
 
 FAILURES = 0
 
@@ -45,7 +45,7 @@ checks = [
 ]
 for literal, name in checks:
     if literal in text:
-        fail(f"farmengine.cs hardcodes {name} ({literal}) — use DeviceCatalog profiles or randomize")
+        fail(f"FarmEngine.cs hardcodes {name} ({literal}) — use DeviceCatalog profiles or randomize")
     else:
         ok(f"{name} not hardcoded")
 

@@ -94,13 +94,9 @@ POLICY_UNEMITTABLE = sorted(["hdv.buy", "hdv.prices", "inv.equip", "shop.buy",
 # summary still read "N checks, 0 failed, exit 0" while 40 JS page suites, the relay
 # tests and the host compile were all absent (read at the four call sites on 2026-10-31).
 # A local rebind here would shadow that list and make the audit read an empty one.
-# The host is WinForms + WebView2 + Win32 P/Invoke. There is no Linux build of it
-# to compile, so a Linux checkout has no compiler that could produce one, and
-# `_find_csharp_compiler` correctly returns None there. That is not the silent
-# vanish the delegation audit exists to catch -- so on a non-Windows host these
-# two are expected skips rather than missing evidence. Without this the Linux CI
-# job reports "no C# compiler found" as a regression on every single push, which
-# is how a gate teaches people to ignore it.
+# The Windows host can be cross-compiled by the .NET SDK, but the executable
+# probes below require Windows/.NET Framework. Non-Windows environments may
+# report those probes as explicit skips; dedicated CI validates SDK publishing.
 _WINDOWS_TOOLCHAIN = frozenset({"C# host compile", "recorder regex probe",
                                 "bundle restore probe", "net pill probe", "boot state probe"})
 # Wall time per test, recorded by `_run_test` as the gate runs: the only honest timing is
@@ -121,7 +117,6 @@ CHECK_COUNTS: Dict[str, int] = {}
 
 from agent.regression_utils import (
     code_only,
-    _builder_host_sources,
     _empty_catch_count,
     _find_csharp_compiler,
     _new_verifier,
@@ -791,7 +786,7 @@ def test_brain_reports_stale_code() -> None:
           '"code_stale": [row["module"] for row in stale]' in daemon_src
           and "stale = stale_modules()" in daemon_src,
           (daemon_src.count('"code_stale"'), daemon_src.count("stale_modules()")))
-    host_src = (ROOT / "desktop" / "aipanel.cs").read_text(encoding="utf-8", errors="replace")
+    host_src = (ROOT / "desktop" / "AiPanel.cs").read_text(encoding="utf-8", errors="replace")
     boot_src = (ROOT / "desktop" / "BootState.cs").read_text(encoding="utf-8", errors="replace")
     check("the host asks the daemon before attaching",
           "BootState.DecideBrainAttach(health)" in host_src
@@ -1181,7 +1176,7 @@ def test_cli_launch_forwarding() -> None:
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent.parent
     program = (root / "desktop" / "program.cs").read_text(encoding="utf-8-sig")
-    form = (root / "desktop" / "mainform.cs").read_text(encoding="utf-8-sig")
+    form = (root / "desktop" / "MainForm.cs").read_text(encoding="utf-8-sig")
     check("one parser owns the flag",
           "private static string LaunchNameFromArgs(string[] args)" in program
           and program.count("Array.IndexOf(args, \"--launch\")") == 1)
@@ -1886,76 +1881,30 @@ def test_csharp_error_swallowing_is_bounded() -> None:
           "worst: " + ", ".join("%s %d" % row for row in per_file[:5]))
     # The review named the files where this debt was allowed to live. Cleaning one up is
     # fine; moving the debt into a file nobody reviewed is the silent case this catches.
-    reviewed = {"farmengine.cs", "WebView2ClientForm.cs", "mainform.cs",
-                "installer.cs", "aipanel.cs", "uninstaller.cs"}
+    reviewed = {"FarmEngine.cs", "WebView2ClientForm.cs", "MainForm.cs",
+                "InstallerEngine.cs", "InstallerForm.cs", "InstallerProgram.cs", "AiPanel.cs", "uninstaller.cs"}
     strays = [name for name, count in per_file if count and name not in reviewed]
     check("the empty catches stay in the files the review named", not strays, strays[:8])
 
 def test_csharp_compile() -> None:
-    """Compile the host the way its own builder does.
-
-    The C# sources are not otherwise under the gate, so a change that no longer
-    builds was invisible until the next release. This runs the same source list
-    with the same references into a temp directory (never the shipped exe, which
-    may be running and locked).
-    """
-    section("C# host compiles (same compiler and sources as builder/build.cs)")
-    compiler = _find_csharp_compiler()
-    if compiler is None:
-        logger.debug("   SKIP: no C# compiler found")
-        _delegation("C# host compile", False, ROOT / "desktop", "no C# compiler found")
+    """Build the same SDK project used by the Windows release packager."""
+    section("C# host compiles from its authoritative SDK project")
+    project = ROOT / "desktop" / "DofusFarm.Desktop.csproj"
+    check("the desktop SDK project exists", project.is_file(), str(project))
+    dotnet = shutil.which("dotnet")
+    if dotnet is None:
+        logger.debug("   SKIP: no .NET SDK found")
+        _delegation("C# host compile", False, ROOT / "desktop", "no .NET SDK found")
         return
-    desktop = ROOT / "desktop"
-    # The list comes from the builder, not from a copy kept here. It used to be a
-    # copy, and it fell behind: `LocalSecret.cs` was added to builder/build.cs and
-    # this gate kept compiling without it, so the gate failed on a tree that
-    # builds. Reading the builder's own list makes that drift impossible.
-    names = _builder_host_sources(ROOT / "builder" / "build.cs")
-    check("the builder's C# source list is readable", len(names) >= 20,
-          "%d source(s) parsed from builder/build.cs" % len(names))
-    if len(names) < 20:
-        return
-    sources = [desktop / name for name in names]
-    missing = [str(path) for path in sources if not path.exists()]
-    check("every builder source file exists", not missing, missing)
-    if missing:
-        return
-    legacy = compiler[0].lower().endswith("csc.exe")
-    refs = ["mscorlib.dll", "System.dll", "System.Core.dll", "System.Drawing.dll",
-            "System.Windows.Forms.dll", "System.Management.dll",
-            "System.IO.Compression.dll", "System.IO.Compression.FileSystem.dll",
-            "System.Net.Http.dll"]
-    args = ["/nologo", "/target:winexe", "/optimize+"]
-    if not legacy:
-        windir = Path(os.environ.get("windir", os.environ.get("SystemRoot", "C:\\" + "Windows")))
-        framework = None
-        for flavour in ("Framework64", "Framework"):
-            candidate = windir / "Microsoft.NET" / flavour / os.environ.get("DOFUS_NET_FX_VERSION", "v4." + "0.30319")
-            if all((candidate / name).exists() for name in refs):
-                framework = candidate
-                break
-        if framework is not None:
-            args.append("/nostdlib+")
-            args.extend("/r:%s" % (framework / name) for name in refs)
-        else:
-            args.extend("/r:%s" % name for name in refs)
-    else:
-        args.extend("/r:%s" % name for name in refs)
-    for dll in ("Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll"):
-        path = desktop / "lib" / "webview2" / dll
-        if path.exists():
-            args.append("/r:%s" % path)
-    out_dir = tempfile.mkdtemp(prefix="dofusfarm-cscheck-")
-    args.append("/out:%s" % (Path(out_dir) / "DofusFarm.check.exe"))
-    args.extend(str(path) for path in sources)
-    try:
-        proc = subprocess.run([compiler[0], *compiler[1:], *args],
-                              cwd=str(ROOT), capture_output=True, text=True, timeout=240)
+    with tempfile.TemporaryDirectory(prefix="dofusfarm-cscheck-") as out_dir:
+        proc = subprocess.run(
+            [dotnet, "build", str(project), "-f", "net10.0-windows", "-c", "Release",
+             "--artifacts-path", out_dir],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=300)
         check("the C# host compiles from source", proc.returncode == 0,
-              (proc.stderr or proc.stdout).strip()[-400:])
-        _delegation("C# host compile", True, desktop)
-    finally:
-        shutil.rmtree(out_dir, ignore_errors=True)
+              (proc.stderr + proc.stdout).strip()[-800:])
+        _delegation("C# host compile", True, ROOT / "desktop")
+
 
 def test_cs_secret_redaction() -> None:
     section("The manager recorder's ticket regex, executed (not grepped)")
@@ -2045,45 +1994,43 @@ def _cs_logic_probe(sources, program, label) -> None:
     the app ships, and fixtures that can fail. The arm count is asserted too, because a probe
     whose fixtures silently disappeared passes.
     """
-    compiler = _find_csharp_compiler()
-    if compiler is None:
-        logger.debug("   SKIP: no C# compiler found")
-        _delegation(label, False, ROOT / "desktop", "no C# compiler found")
+    dotnet = shutil.which("dotnet")
+    if sys.platform != "win32" or dotnet is None:
+        logger.debug("   SKIP: Windows and the .NET SDK are required for this probe")
+        _delegation(label, False, ROOT / "desktop", "Windows/.NET SDK unavailable")
         return
     _delegation(label, True, ROOT / "desktop")
     missing = [str(p) for p in sources if not p.exists()]
     check("%s: the source under probe exists" % label, not missing, missing)
     if missing:
         return
-    out_dir = Path(tempfile.mkdtemp(prefix="dofusfarm-probe-"))
-    src = out_dir / "probe.cs"
-    src.write_text(program, encoding="utf-8")
-    exe = out_dir / "probe.exe"
-    args = ["/nologo", "/target:exe", "/out:%s" % exe]
-    refs = ("mscorlib.dll", "System.dll")
-    if compiler[0].lower().endswith("csc.exe"):
-        args.extend("/r:%s" % name for name in refs)
-    else:
-        framework = None
-        windir = Path(os.environ.get("windir", os.environ.get("SystemRoot", "C:\\" + "Windows")))
-        for flavour in ("Framework64", "Framework"):
-            candidate = windir / "Microsoft.NET" / flavour / os.environ.get("DOFUS_NET_FX_VERSION", "v4." + "0.30319")
-            if (candidate / "mscorlib.dll").exists():
-                framework = candidate
-                break
-        if framework is not None:
-            args.append("/nostdlib+")
-            args.extend("/r:%s" % (framework / name) for name in refs)
-        else:
-            args.extend("/r:%s" % name for name in refs)
-    try:
-        proc = subprocess.run([*compiler, *args] + [str(p) for p in sources] + [str(src)],
+    import xml.etree.ElementTree as ET
+
+    with tempfile.TemporaryDirectory(prefix="dofusfarm-probe-") as temp:
+        out_dir = Path(temp)
+        src = out_dir / "probe.cs"
+        src.write_text(program, encoding="utf-8")
+        project = ET.Element("Project", Sdk="Microsoft.NET.Sdk")
+        properties = ET.SubElement(project, "PropertyGroup")
+        for key, value in {"OutputType": "Exe", "TargetFramework": "net10.0",
+                           "EnableDefaultCompileItems": "false", "ImplicitUsings": "disable",
+                           "Nullable": "disable", "DefineConstants": "DOTNET_CORE;WINDOWS"}.items():
+            ET.SubElement(properties, key).text = value
+        items = ET.SubElement(project, "ItemGroup")
+        for path in [*sources, src]:
+            ET.SubElement(items, "Compile", Include=str(path))
+        project_path = out_dir / "probe.csproj"
+        ET.ElementTree(project).write(project_path, encoding="utf-8", xml_declaration=True)
+        publish = out_dir / "bin"
+        proc = subprocess.run([dotnet, "build", str(project_path), "-c", "Release",
+                               "-o", str(publish)],
                               cwd=str(ROOT), capture_output=True, text=True, timeout=240)
         check("%s compiles against the app's own source" % label, proc.returncode == 0,
-              (proc.stderr or proc.stdout).strip()[-400:])
+              (proc.stderr + proc.stdout).strip()[-800:])
         if proc.returncode != 0:
             return
-        run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+        run = subprocess.run([dotnet, str(publish / "probe.dll")],
+                             capture_output=True, text=True, timeout=60)
         lines = (run.stdout or "").splitlines()
         rows = [line for line in lines if line.startswith("FAIL")]
         arms = sum(1 for line in lines if line.startswith("PASS"))
@@ -2091,8 +2038,6 @@ def _cs_logic_probe(sources, program, label) -> None:
               rows or (run.stdout or run.stderr).strip()[-300:])
         check("%s is not vacuous: it actually carries fixtures" % label, arms >= 5,
               "arms=%d head=%s" % (arms, (run.stdout or "")[:120]))
-    finally:
-        shutil.rmtree(out_dir, ignore_errors=True)
 
 def test_net_pill() -> None:
     section("The network pill, executed (not grepped)")
@@ -3030,7 +2975,7 @@ def test_measured_sizes_say_their_unit() -> None:
               bool(default_mode) and default_mode.group(1) == "pristine",
               default_mode.group(1) if default_mode else "no defaultMode")
 
-    builder = (ROOT / "builder" / "build.cs").read_text(encoding="utf-8", errors="replace")
+    builder = (ROOT / "builder" / "Program.Build.cs").read_text(encoding="utf-8", errors="replace")
     check("the builder's patched-size line reads the file, not the string",
           "new FileInfo(scriptPath).Length" in builder, builder.count("script.Length"))
 
@@ -4152,7 +4097,7 @@ def test_oauth_system_browser() -> None:
         encoding="utf-8", errors="replace"))
     prog = code_only((ROOT / "desktop" / "program.cs").read_text(
         encoding="utf-8", errors="replace"))
-    main = code_only((ROOT / "desktop" / "mainform.cs").read_text(
+    main = code_only((ROOT / "desktop" / "MainForm.cs").read_text(
         encoding="utf-8", errors="replace"))
     runtime = code_only((ROOT / "desktop" / "runtimesettings.cs").read_text(
         encoding="utf-8", errors="replace"))
@@ -4380,7 +4325,7 @@ def test_console_guard() -> None:
           and "from agent.console_guard import status as console_status" in daemon,
           "a daemon with a dead pipe answers exactly like a healthy one")
 
-    panel = code_only((ROOT / "desktop" / "aipanel.cs").read_text(
+    panel = code_only((ROOT / "desktop" / "AiPanel.cs").read_text(
         encoding="utf-8", errors="replace"))
 
     check("a start that the daemon could not build is reported with its reason",
@@ -5674,6 +5619,7 @@ class Probe {
 }
 '''
     bundle_sources = [
+        ROOT / "desktop" / "PlatformPaths.cs",
         ROOT / "desktop" / "clientbundle.cs",
         ROOT / "desktop" / "BootState.cs",
         ROOT / "desktop" / "netsettings.cs",
@@ -5688,7 +5634,7 @@ def test_multi_instance_targeting() -> None:
     # "whichever window the bridge happens to list first" -- so driving four open
     # clients needed four panels, and the label promised something the code did not
     # do. Requested 2026-10-27: real multi-selection plus every-instance selection.
-    panel = ROOT / "desktop" / "aipanel.cs"
+    panel = ROOT / "desktop" / "AiPanel.cs"
     bridge = ROOT / "desktop" / "agentbridge.cs"
     check("the AI panel source exists", panel.exists(), str(panel))
     check("the bridge source exists", bridge.exists(), str(bridge))
@@ -5696,11 +5642,12 @@ def test_multi_instance_targeting() -> None:
         return
     p = panel.read_text(encoding="utf-8", errors="replace")
     b = bridge.read_text(encoding="utf-8", errors="replace")
+    settings = (ROOT / "desktop" / "AiSettings.cs").read_text(encoding="utf-8", errors="replace")
 
     check("the selection is a list of slots, not one index",
-          "public List<int> TargetSlots = new List<int>();" in p, "no multi-target state")
+          "public List<int> TargetSlots = new List<int>();" in settings, "no multi-target state")
     check("the selection is persisted and re-read",
-          'case "target_slots":' in p and 'sb.AppendLine("target_slots="' in p,
+          'case "target_slots":' in settings and 'sb.AppendLine("target_slots="' in settings,
           "a restart would forget which instances were chosen")
     check("the single-instance combo is gone",
           "_cmbTarget" not in p and "_btnTargets" in p,
@@ -5746,8 +5693,8 @@ def test_per_instance_ai() -> None:
     # and the page's own keep-alive gate (`if (!enabled && !aiRunning) return`) then
     # left clients with no loop to keep them server-visible -- the seven
     # reason=INACTIVITY disconnects the triage script reads off DofusFarm.log.
-    panel = code_only((ROOT / "desktop" / "aipanel.cs").read_text(encoding="utf-8", errors="replace"))
-    form = code_only((ROOT / "desktop" / "mainform.cs").read_text(encoding="utf-8", errors="replace"))
+    panel = code_only((ROOT / "desktop" / "AiPanel.cs").read_text(encoding="utf-8", errors="replace"))
+    form = code_only((ROOT / "desktop" / "MainForm.cs").read_text(encoding="utf-8", errors="replace"))
     page = code_only((REPO_ROOT.parent / "scripts" / "mobile-disguise.js").read_text(
         encoding="utf-8", errors="replace"))
 
@@ -5912,9 +5859,9 @@ def test_instance_reset() -> None:
     # leaves the old identity (or worse, reseeds it from accounts.txt) to come
     # back under a new character. Installation sets the same bar: an empty
     # directory per slot, nothing copied in.
-    form = code_only((ROOT / "desktop" / "mainform.cs").read_text(encoding="utf-8", errors="replace"))
-    installer = code_only((ROOT / "desktop" / "installer.cs").read_text(encoding="utf-8", errors="replace"))
-    engine = code_only((ROOT / "desktop" / "farmengine.cs").read_text(encoding="utf-8", errors="replace"))
+    form = code_only((ROOT / "desktop" / "MainForm.cs").read_text(encoding="utf-8", errors="replace"))
+    installer = code_only((ROOT / "desktop" / "InstallerEngine.cs").read_text(encoding="utf-8", errors="replace"))
+    engine = code_only((ROOT / "desktop" / "FarmEngine.cs").read_text(encoding="utf-8", errors="replace"))
     client = code_only((ROOT / "desktop" / "WebView2ClientForm.cs").read_text(encoding="utf-8", errors="replace"))
 
     start = form.find("private void PromptAndResetInstance(InstanceModel inst)")
@@ -6064,8 +6011,8 @@ def test_the_row_can_turn_the_ai_on_and_off() -> None:
     control that lies.
     """
     section("The instance row can turn one instance's AI on and off")
-    form = code_only((ROOT / "desktop" / "mainform.cs").read_text(encoding="utf-8", errors="replace"))
-    panel = code_only((ROOT / "desktop" / "aipanel.cs").read_text(encoding="utf-8", errors="replace"))
+    form = code_only((ROOT / "desktop" / "MainForm.cs").read_text(encoding="utf-8", errors="replace"))
+    panel = code_only((ROOT / "desktop" / "AiPanel.cs").read_text(encoding="utf-8", errors="replace"))
     runtime = code_only((ROOT / "desktop" / "runtimesettings.cs").read_text(encoding="utf-8", errors="replace"))
 
     check("the grid carries an AI cell next to Launch and Reset",
@@ -6200,8 +6147,8 @@ def test_no_loop_without_client() -> None:
     # fallback then aimed all three at dofus-03, so four loops logged into one
     # client until the login server answered "It was not possible to connect to
     # the server". A loop for a closed slot cannot work; it can only stampede.
-    panel = code_only((ROOT / "desktop" / "aipanel.cs").read_text(encoding="utf-8", errors="replace"))
-    form = code_only((ROOT / "desktop" / "mainform.cs").read_text(encoding="utf-8", errors="replace"))
+    panel = code_only((ROOT / "desktop" / "AiPanel.cs").read_text(encoding="utf-8", errors="replace"))
+    form = code_only((ROOT / "desktop" / "MainForm.cs").read_text(encoding="utf-8", errors="replace"))
 
     check("the panel takes an open-client probe from the host",
           "public Func<string, bool> ClientIsOpen" in panel
@@ -6241,7 +6188,7 @@ def test_fight_end_witness() -> None:
     # The Kaggle toolkit is a code mirror: no client and no live logs. The
     # witness is evidence from this machine, so the mirror runs no live checks;
     # its copy of this file is held by the toolkit-sync check instead.
-    if not (ROOT / "desktop" / "mainform.cs").exists():
+    if not (ROOT / "desktop" / "MainForm.cs").exists():
         return
     # `trajectories/` is gitignored (it is runtime data). The witness row is
     # also kept verbatim in a tracked file so the gate means something on a
@@ -6561,7 +6508,7 @@ def test_window_layout() -> None:
     section("Instance window layout (equal cells, browser-only client surface)")
     desktop = REPO_ROOT.parent / "desktop"
     form = (desktop / "WebView2ClientForm.cs").read_text(encoding="utf-8", errors="replace")
-    mainform = (desktop / "mainform.cs").read_text(encoding="utf-8", errors="replace")
+    mainform = (desktop / "MainForm.cs").read_text(encoding="utf-8", errors="replace")
     backend = (desktop / "WebView2Backend.cs").read_text(encoding="utf-8", errors="replace")
     native = (desktop / "win32.cs").read_text(encoding="utf-8", errors="replace")
     for removed in ("_toolbarPanel", "_lblStatus", "_lblMemory", "_btnZoom",
@@ -7203,7 +7150,7 @@ def test_tutorial_hold() -> None:
 
 def test_verifier_head_gate() -> None:
     section("Verifier head (G6: no auto-load without a live/human contract)")
-    panel = ROOT / "desktop" / "aipanel.cs"
+    panel = ROOT / "desktop" / "AiPanel.cs"
     check("the GUI panel source exists", panel.exists(), str(panel))
     if not panel.exists():
         return
@@ -8510,7 +8457,7 @@ def test_dev_tier_staging_parity() -> None:
     check("FORBIDDEN actually enforces DEV_TIER", probes <= set(mod.FORBIDDEN),
           sorted(probes - set(mod.FORBIDDEN)))
 
-    build = (ROOT / "builder" / "build.cs").read_text(encoding="utf-8", errors="replace")
+    build = (ROOT / "builder" / "Program.Build.cs").read_text(encoding="utf-8", errors="replace")
     marker = "The offline/dev tier, mirrored by"
     at = build.find(marker)
     block = build[at:build.find(";", at)] if at >= 0 else ""
@@ -8585,7 +8532,7 @@ def test_installed_payload_and_dependencies() -> None:
     check("requirements.txt covers the import closure of the shipped entry points",
           deps.returncode == 0, (deps.stdout + deps.stderr)[-300:])
 
-    installer_src = (ROOT / "desktop" / "installer.cs").read_text(encoding="utf-8", errors="replace")
+    installer_src = (ROOT / "desktop" / "InstallerEngine.cs").read_text(encoding="utf-8", errors="replace")
     check("the installer verifies the unpacked runtime instead of repairing from a shipped zip",
           "runtimes\\python_embed.zip" in installer_src
           and "is missing after extraction" in installer_src,
@@ -8596,7 +8543,7 @@ def test_installed_payload_and_dependencies() -> None:
           [ln.strip()[:96] for ln in installer_src.splitlines()
            if "wireproxy.conf yet" in ln][:1])
 
-    source = (ROOT / "builder" / "build.cs").read_text(encoding="utf-8", errors="replace")
+    source = (ROOT / "builder" / "Program.Build.cs").read_text(encoding="utf-8", errors="replace")
     check("the builder ships the repo's requirements.txt instead of a typed list",
           'Path.Combine(RepoRoot, "requirements.txt")' in source)
 
@@ -8682,7 +8629,7 @@ def test_installed_payload_and_dependencies() -> None:
     check("and the builder stages those launchers from the repo rather than retyping them",
           "File.WriteAllText(sentinelBat" not in source
           and 'foreach (string bat in new[] { "start-sentinel.bat", "install-python-ai.bat" })'
-          in source, "builder/build.cs launcher staging")
+          in source, "builder/Program.Build.cs launcher staging")
     tiers = subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "tools" / "shipped_deps.py")],
                            capture_output=True, text=True, timeout=600, cwd=str(ROOT))
     check("the derived tiers agree with the two requirements files",
@@ -9781,7 +9728,7 @@ def test_cross_file_counts_agree() -> None:
     constant that nothing reads declares a policy that does nothing (G71).
     """
     section("Cross-file counts: one number, one source")
-    hint = REPO_ROOT.parent / "desktop" / "aipanel.cs"
+    hint = REPO_ROOT.parent / "desktop" / "AiPanel.cs"
     caps = json.loads((REPO_ROOT / "data" / "capabilities.json").read_text(encoding="utf-8"))
     registry = len(caps.get("capabilities") or caps.get("tools") or [])
     text = hint.read_text(encoding="utf-8") if hint.exists() else ""
@@ -13333,7 +13280,7 @@ def test_always_on_ai() -> None:
     check("always-on AI is a persisted runtime setting, default on",
           "public bool AutoAi = true;" in runtime and 'Same(key, "auto_ai")' in runtime
           and 'AppendLine("auto_ai=' in runtime, runtime[:80])
-    form = read("mainform.cs")
+    form = read("MainForm.cs")
     check("a launched WebView2 client is adopted automatically",
           "AutoStartAi(inst.Name)" in form)
     check("a launched emulator client is adopted automatically",
@@ -13342,7 +13289,7 @@ def test_always_on_ai() -> None:
           "_autoAiBootstrapped" in form and "AutoStartAi(im.Name)" in form)
     panel = read("pages.cs")
     check("the setting has a UI switch", "_chkAutoAi" in panel)
-    brain = read("aipanel.cs")
+    brain = read("AiPanel.cs")
     check("adoption starts one instance, never the whole farm by surprise",
           "public void StartInstance(string instanceId, bool force)" in brain)
 
@@ -13907,7 +13854,7 @@ def test_single_control_plane() -> None:
     # the embedded runtime's stdlib JSON (`"ok": true`, with a space), so every
     # daemon start and stop was logged as a refusal and fell back to duplicate
     # per-instance children that raced the daemon for the instance lock.
-    panel_path = ROOT / "desktop" / "aipanel.cs"
+    panel_path = ROOT / "desktop" / "AiPanel.cs"
     panel = code_only(panel_path.read_text(encoding="utf-8", errors="replace"))
     check("the host can see a daemon it did not spawn",
           "private bool BrainAnswers()" in panel
@@ -18359,8 +18306,14 @@ def test_live_schedule_tap() -> None:
 
     pilot = (REPO_ROOT / "agent" / "autopilot.py").read_text(encoding="utf-8",
                                                             errors="replace")
-    check("main builds the tap from the loop's own ExperienceStore",
-          "attach_schedule_tap(pilot.experience)" in pilot)
+    services = (REPO_ROOT / "agent" / "learning_services.py").read_text(
+        encoding="utf-8", errors="replace")
+    daemon = (REPO_ROOT / "agent" / "brain_daemon.py").read_text(
+        encoding="utf-8", errors="replace")
+    check("CLI and daemon attach the shared learning initializer",
+          "learning.attach(pilot)" in pilot and "self._learning.attach(pilot)" in daemon)
+    check("the initializer builds the tap from the loop's own ExperienceStore",
+          "attach_schedule_tap(pilot.experience, root=tap_root)" in services)
     check("the executed step is fed to the tap, not a simulated one",
           "self._note_schedule(call, result, latency_ms, before)" in pilot)
     at_exec = pilot.find("result = self.runtime.executor.execute(")
@@ -18371,8 +18324,10 @@ def test_live_schedule_tap() -> None:
     check("the tap is never wired as the policy's objective provider",
           "objective_provider = pilot.schedule_tap" not in pilot
           and "runtime.objective_provider = pilot.schedule_tap" not in pilot)
-    check("the tap imports lazily so a missing planner cannot break startup",
-          "from planning.live_tap import attach as attach_schedule_tap" in pilot)
+    check("the tap imports lazily inside the shared initializer",
+          "from planning.live_tap import attach as attach_schedule_tap" in services
+          and services.index("def attach(self, pilot:")
+          < services.index("from planning.live_tap import attach as attach_schedule_tap"))
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "appdata" / "DofusFarm"

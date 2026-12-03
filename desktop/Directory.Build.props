@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- Three projects share this directory; their NuGet assets must not overwrite each other. -->
+    <BaseIntermediateOutputPath>obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin/$(MSBuildProjectName)/</BaseOutputPath>
+  </PropertyGroup>
+</Project>

@@ -28,32 +28,22 @@ namespace DofusBuild
                 string sdkRoot = Path.Combine(Path.GetDirectoryName(dotnet), "sdk");
                 if (Directory.Exists(sdkRoot))
                 {
-                    string bestVer = null, bestCsc = null;
+                    Version bestVer = null;
+                    string bestCsc = null;
                     foreach (string verDir in Directory.GetDirectories(sdkRoot))
                     {
                         string cscdll = Path.Combine(verDir, "Roslyn", "bincore", "csc.dll");
                         if (!File.Exists(cscdll)) continue;
-                        if (bestVer == null || string.CompareOrdinal(Path.GetFileName(verDir), bestVer) > 0)
-                        { bestVer = Path.GetFileName(verDir); bestCsc = cscdll; }
+                        Version version;
+                        if (!Version.TryParse(Path.GetFileName(verDir).Split('-')[0], out version) || version.Major < 10) continue;
+                        if (bestVer == null || version > bestVer)
+                        { bestVer = version; bestCsc = cscdll; }
                     }
                     if (bestCsc != null) { DotNetHost = dotnet; CscDll = bestCsc; }
                 }
             }
 
-                // No legacy fallback: see the fail-fast block in Main.
-            FrameworkDir = FindFrameworkDir();
-        }
-
-        // Candidate roots for the .NET Framework install (64-bit preferred).
-        static string FrameworkCandidatesRoot()
-        {
-            string windir = Environment.GetEnvironmentVariable("windir");
-            if (string.IsNullOrEmpty(windir)) windir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            string f64 = Path.Combine(windir, "Microsoft.NET", "Framework64");
-            if (Directory.Exists(f64)) return f64;
-            string f32 = Path.Combine(windir, "Microsoft.NET", "Framework");
-            if (Directory.Exists(f32)) return f32;
-            return null;
+            // No GAC fallback: the desktop projects target .NET 10.
         }
 
         static string FindOnPath(string exe)
@@ -72,87 +62,99 @@ namespace DofusBuild
             return null;
         }
 
-        // Highest-version .NET Framework 4.x directory (holds mscorlib.dll, System.dll, ...).
-        static string FindFrameworkDir()
+        // SDK projects own source lists, framework references and NuGet dependencies.
+        static List<string> ProjectInputs(string projectPath)
         {
-            string root = FrameworkCandidatesRoot();
-            if (root == null) return null;
-            string best = null;
-            foreach (string v in Directory.GetDirectories(root))
+            var inputs = new List<string> { projectPath };
+            string desktopDir = Path.GetDirectoryName(projectPath);
+            var document = new System.Xml.XmlDocument();
+            document.Load(projectPath);
+            foreach (System.Xml.XmlNode node in document.SelectNodes("//Compile[@Include]"))
             {
-                if (!File.Exists(Path.Combine(v, "mscorlib.dll"))) continue;
-                if (best == null || string.CompareOrdinal(v, best) > 0) best = v;
+                string source = node.Attributes["Include"].Value;
+                inputs.Add(Path.Combine(desktopDir, source.Replace('/', Path.DirectorySeparatorChar)));
             }
-            return best;
+            string props = Path.Combine(desktopDir, "Directory.Build.props");
+            if (File.Exists(props)) inputs.Add(props);
+            inputs.AddRange(Directory.GetFiles(Path.Combine(RepoRoot, "builder"), "Program*.cs"));
+            return inputs;
         }
 
-        // Reference-assembly argument list shared by every compile step.
-        // Roslyn needs explicit full paths (it does not search the legacy GAC),
-        // so each name is resolved from the Framework dir or the GAC at runtime.
-        static string RefArgs(bool needMicrosoftCSharp = false)
+        // ZIP metadata contains staging-time timestamps for generated templates.
+        // Hash the sorted payload names and bytes so identical content remains cached.
+        static string PayloadContentSignature(string stageDir)
         {
-            List<string> names = new List<string>
+            var rows = new List<string>();
+            foreach (string file in Directory.GetFiles(stageDir, "*", SearchOption.AllDirectories))
             {
-                "mscorlib.dll", "System.dll", "System.Core.dll", "System.Drawing.dll",
-                "System.Windows.Forms.dll", "System.Management.dll",
-                "System.IO.Compression.dll", "System.IO.Compression.FileSystem.dll",
-                // The AI panel talks to the brain daemon through one shared HttpClient
-                // (desktop/aipanel.cs), which lives here rather than in System.dll.
-                "System.Net.Http.dll"
-            };
-            if (needMicrosoftCSharp) names.Add("Microsoft.CSharp.dll");
-
-            List<string> parts = new List<string>();
-            // Roslyn: reference the .NET Framework runtime assemblies explicitly
-            // so the produced binaries still target .NET Framework 4.x.
-            parts.Add("/nostdlib+");
-            foreach (string n in names)
-            {
-                string p = ResolveFrameworkAssembly(n);
-                if (p != null) parts.Add(string.Format("\"/r:{0}\"", p));
+                string relative = file.Substring(stageDir.Length).TrimStart('\\', '/').Replace('\\', '/');
+                rows.Add(relative + ":" + Sha256Of(file));
             }
-
-            // Reference WebView2 assemblies
-            string wvCore = Path.Combine(RepoRoot, "desktop", "lib", "webview2", "Microsoft.Web.WebView2.Core.dll");
-            if (!File.Exists(wvCore)) wvCore = Path.Combine(RepoRoot, "Microsoft.Web.WebView2.Core.dll");
-            if (File.Exists(wvCore)) parts.Add(string.Format("\"/r:{0}\"", wvCore));
-
-            string wvWinForms = Path.Combine(RepoRoot, "desktop", "lib", "webview2", "Microsoft.Web.WebView2.WinForms.dll");
-            if (!File.Exists(wvWinForms)) wvWinForms = Path.Combine(RepoRoot, "Microsoft.Web.WebView2.WinForms.dll");
-            if (File.Exists(wvWinForms)) parts.Add(string.Format("\"/r:{0}\"", wvWinForms));
-
-            return string.Join(" ", parts.ToArray()) + " ";
+            rows.Sort(StringComparer.Ordinal);
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] digest = sha.ComputeHash(Encoding.UTF8.GetBytes(string.Join("\n", rows.ToArray())));
+                return BitConverter.ToString(digest).Replace("-", "").ToLowerInvariant();
+            }
         }
 
-        static string ResolveFrameworkAssembly(string name)
+        static bool PublishCached(string projectPath, string output, string icon)
         {
-            // 1. Framework dir (...\v4.0.30319\<name>)
-            if (FrameworkDir != null)
+            var inputs = ProjectInputs(projectPath);
+            string outputName = Path.GetFileName(output);
+            if (!NeedsBuild(outputName, inputs, new string[] { icon }))
             {
-                string p = Path.Combine(FrameworkDir, name);
-                if (File.Exists(p)) return p;
+                Console.WriteLine("  [cached] " + outputName + " is unchanged");
+                return true;
             }
-            // 2. GAC_MSIL (...\assembly\GAC_MSIL\<Name>\<ver>\<Name>.dll)
-            string windir = Environment.GetEnvironmentVariable("windir");
-            if (string.IsNullOrEmpty(windir)) windir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            string gac = Path.Combine(windir, "Microsoft.NET", "assembly", "GAC_MSIL",
-                Path.GetFileNameWithoutExtension(name));
-            if (Directory.Exists(gac))
+            var properties = new Dictionary<string, string>();
+            if (File.Exists(icon)) properties["ApplicationIcon"] = icon;
+            if (!PublishProject(projectPath, output, properties)) return false;
+            MarkBuilt(outputName, SourceSignature(inputs, new string[] { icon }));
+            return true;
+        }
+
+        static bool PublishProject(string projectPath, string output, IDictionary<string, string> properties)
+        {
+            string publishDir = Path.Combine(Path.GetTempPath(), "DofusPublish_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(publishDir);
+            try
             {
-                foreach (string v in Directory.GetDirectories(gac))
+                var args = new StringBuilder();
+                args.AppendFormat("publish \"{0}\" -f net10.0-windows -c Release -r win-x64 --self-contained true -o \"{1}\" ", projectPath, publishDir);
+                args.Append("-p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ");
+                args.Append("-p:EnableCompressionInSingleFile=false -p:PublishTrimmed=false -p:DebugType=None ");
+                if (properties != null)
+                    foreach (var pair in properties)
+                        args.AppendFormat("\"-p:{0}={1}\" ", pair.Key, pair.Value);
+                int code = Run(DotNetHost, args.ToString(), RepoRoot);
+                if (code != 0)
                 {
-                    string p = Path.Combine(v, name);
-                    if (File.Exists(p)) return p;
+                    Console.Error.WriteLine("[ERROR] dotnet publish failed for " + projectPath + " (exit " + code + ")");
+                    return false;
                 }
+                string published = Path.Combine(publishDir, Path.GetFileName(output));
+                if (!File.Exists(published))
+                {
+                    Console.Error.WriteLine("[ERROR] publish did not produce " + published);
+                    return false;
+                }
+                // A release must remain executable after copying just this file. Native
+                // dependencies, including WebView2Loader, are bundled for self-extraction.
+                if (Directory.GetFiles(publishDir, "*.dll", SearchOption.AllDirectories).Length != 0
+                    || Directory.GetFiles(publishDir, "*.runtimeconfig.json").Length != 0)
+                {
+                    Console.Error.WriteLine("[ERROR] publish left runtime sidecars outside the single-file executable");
+                    return false;
+                }
+                File.Copy(published, output, true);
+                return true;
             }
-            return null;
-        }
-
-        // Route a compile through whichever compiler was resolved.
-        static int RunCsc(string args)
-        {
-            // Roslyn is the only path here; Main refused to start without it.
-            return Run(DotNetHost, string.Format("\"{0}\" {1}", CscDll, args));
+            finally
+            {
+                try { Directory.Delete(publishDir, true); }
+                catch (Exception ex) { Console.Error.WriteLine("[WARN] publish cleanup: " + ex.Message); }
+            }
         }
 
         static int Run(string exe, string args, string workingDir = null)
@@ -315,6 +317,11 @@ namespace DofusBuild
 
         static bool NeedsBuild(string output, IList<string> sources, IList<string> extras)
         {
+            return NeedsBuild(output, SourceSignature(sources, extras));
+        }
+
+        static bool NeedsBuild(string output, string signature)
+        {
             if (Force) return true;
             string path = Path.Combine(RepoRoot, output);
             if (!File.Exists(path)) return true;
@@ -322,7 +329,7 @@ namespace DofusBuild
             if (BuildCache == null || !BuildCache.TryGetValue(output, out previous)) return true;
             string[] pieces = previous.Split('|');
             if (pieces.Length != 2) return true;
-            if (!string.Equals(pieces[0], SourceSignature(sources, extras), StringComparison.Ordinal)) return true;
+            if (!string.Equals(pieces[0], signature, StringComparison.Ordinal)) return true;
             // The output must still be the file the cache recorded: a cleaned or
             // half-written binary is not a cache hit even when the sources match.
             return !string.Equals(pieces[1], OutputStamp(output), StringComparison.Ordinal);

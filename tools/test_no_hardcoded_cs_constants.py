@@ -1,6 +1,6 @@
 """Guard against hardcoded constants in remaining C# host files.
 
-Checks mainform.cs, localsecret.cs, pages.cs, prioritygovernor.cs, watchdog.cs
+Checks MainForm.cs, localsecret.cs, pages.cs, prioritygovernor.cs, watchdog.cs
 for hardcoded ports, timeouts, cache seconds, and other constants that should
 be configurable.
 
@@ -29,9 +29,9 @@ def ok(msg: str) -> None:
 
 
 checks = [
-    ("desktop/mainform.cs", 'private const int NetDaemonPort = 8895;', "NetDaemonPort 8895"),
-    ("desktop/mainform.cs", "private const long LogMaxBytes = 64L * 1024 * 1024", "LogMaxBytes 64 MiB"),
-    ("desktop/mainform.cs", "private const int WM_HOTKEY = 0x0312", "WM_HOTKEY 0x0312"),
+    ("desktop/MainForm.cs", 'private const int NetDaemonPort = 8895;', "NetDaemonPort 8895"),
+    ("desktop/MainForm.cs", "private const long LogMaxBytes = 64L * 1024 * 1024", "LogMaxBytes 64 MiB"),
+    ("desktop/MainForm.cs", "private const int WM_HOTKEY = 0x0312", "WM_HOTKEY 0x0312"),
     ("desktop/pages.cs", "const int block = 8192", "block size 8192"),
     ("desktop/prioritygovernor.cs", "private const double ParentCacheSeconds = 4.0", "parent cache seconds 4.0"),
     ("desktop/watchdog.cs", "private const int MaxRestartsPerHour = 3", "max restarts per hour 3"),

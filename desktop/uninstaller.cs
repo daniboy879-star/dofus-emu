@@ -29,7 +29,7 @@ namespace DofusUninstall
             try
             {
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
-                string exePath = Assembly.GetExecutingAssembly().Location;
+                string exePath = Environment.ProcessPath ?? Application.ExecutablePath;
                 string tempDir = Path.GetTempPath();
 
                 bool noRespawn = false;
@@ -118,7 +118,7 @@ namespace DofusUninstall
                     catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
                 }
 
-                if (!string.IsNullOrEmpty(targetDir) && (File.Exists(Path.Combine(targetDir, @"desktop\MainForm.cs")) || File.Exists(Path.Combine(targetDir, @"builder\Build.cs"))))
+                if (!string.IsNullOrEmpty(targetDir) && (File.Exists(Path.Combine(targetDir, @"desktop\MainForm.cs")) || File.Exists(Path.Combine(targetDir, @"builder\Program.cs"))))
                 {
                     targetDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "DofusFarm");
                 }

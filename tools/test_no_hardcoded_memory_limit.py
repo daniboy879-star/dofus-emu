@@ -2,7 +2,7 @@
 
 `scripts/cmd/dofus-net-proxy/dofus-net-proxy.go` calls `debug.SetMemoryLimit(384 << 20)` (384 MiB) — a
 machine-specific GC ceiling that should scale with available RAM or be configurable.
-`desktop/farmengine.cs` hardcodes `"384m"` as the Dalvik heap limit for low-RAM
+`desktop/FarmEngine.cs` hardcodes `"384m"` as the Dalvik heap limit for low-RAM
 devices and `1024m`/`512m` thresholds tied to `ramMb` brackets.
 
 A real upgrade should derive these from the instance's RAM budget (~200 MB/instance
@@ -42,11 +42,11 @@ else:
     ok("no hardcoded GC memory limit in Go relay")
 
 # --- C# host ----------------------------------------------------------------
-cs = REPO / "desktop" / "farmengine.cs"
+cs = REPO / "desktop" / "FarmEngine.cs"
 ctext = cs.read_text(encoding="utf-8", errors="replace")
 for token in ('"384m"', '"512m"', '"1024m"'):
     if token in ctext:
-        fail(f"farmengine.cs: hardcoded heap limit {token} — derive from ramMb instead")
+        fail(f"FarmEngine.cs: hardcoded heap limit {token} — derive from ramMb instead")
     else:
         ok(f"no hardcoded heap limit {token} in C# host")
 
