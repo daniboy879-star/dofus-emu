@@ -222,7 +222,10 @@ test('both shipped bundles carry the exact tested rules and runtime text rules a
       assert.equal(bundle.includes(rule.old), false, tree + ' old rule ' + rule.id);
     }
   }
-  const runtime = fs.readFileSync(path.join(root, 'tools/patch-rules.txt'), 'utf8');
+  // Git may check this text file out with CRLF on Windows. Normalize record
+  // separators only; the decoded rule bytes must still match exactly below.
+  const runtime = fs.readFileSync(path.join(root, 'tools/patch-rules.txt'), 'utf8')
+    .replace(/\r\n/g, '\n');
   for (const rule of guarded) {
     const section = runtime.split('[' + rule.id + ']\n')[1].split('\n[')[0];
     const encoded = /^new=(.+)$/m.exec(section);
