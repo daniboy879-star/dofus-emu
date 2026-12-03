@@ -3648,15 +3648,15 @@ class Autopilot:
         map). Nothing is emitted when the world is not available yet.
         """
         obs = before or {}
-        if not obs.get("in_world"):
+        if _goal_mode(goal) not in ("quest", "auto") or not obs.get("in_world"):
             return False
         call = self._ai_quest_advance(obs) or self._ai_makes_goal(obs, goal)
-        self._emit(Step(index=self._index, goal=goal, tool=call.tool,
-                        args=dict(call.args), ok=True, latency_ms=0.0,
-                        verdict="ok", session=self.session, source="rule",
-                        note="the AI made the goal"))
-        self._index += 1
-        _pause_owner(self, 1.0)
+        # A proposal is not a completed action. The next loop pass applies the
+        # same guards, executor, completion wait and verifier as every other call.
+        # Recording success here used to consume the budget without dispatching
+        # anything, and replaced an unrelated order's failure with a fake step.
+        self._forced_call = call
+        self._forced_reason = "the AI proposed an action while the policy had no call"
         return True
 
     @staticmethod
@@ -5334,6 +5334,10 @@ class Autopilot:
         and a row written from there would fail them for a reason that has nothing to
         do with what they test.
         """
+        # A recovery queued after the last step belongs to the finished run.
+        # Retaining it leaves a stale reason and a directive that was never sent.
+        self._forced_call = None
+        self._forced_reason = ""
         data = self.summary(reason)
         # The run's experience is written down before the end row, so the row can
         # report what was actually persisted. A memory that silently failed to save

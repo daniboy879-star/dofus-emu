@@ -1,0 +1,2 @@
+# Preserve the upstream blob byte-for-byte; this source file uses CRLF.
+PhotinoDllImports.cs -text

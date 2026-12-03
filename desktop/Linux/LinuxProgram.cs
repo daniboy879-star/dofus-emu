@@ -24,6 +24,23 @@ namespace DofusFarm
 
         public static int Main(string[] args)
         {
+            bool headless = HasFlag(args, "--headless") || HasFlag(args, "--no-window");
+            string requestedInstance = GetArg(args, "--launch");
+            if (HasFlag(args, "--launch")
+                && (string.IsNullOrWhiteSpace(requestedInstance) || requestedInstance.StartsWith("--", StringComparison.Ordinal)))
+            {
+                Console.Error.WriteLine("[ERROR] --launch requires an instance name.");
+                return 2;
+            }
+            if (headless && !string.IsNullOrEmpty(requestedInstance))
+            {
+                // A client requires the configured GUI launch path, including its
+                // relay and account isolation. Do not open an unconfigured Photino
+                // window while claiming to run bridge-only/headless.
+                Console.Error.WriteLine("[ERROR] --launch requires the desktop launcher. Remove --headless/--no-window to launch an instance, or omit --launch for bridge-only mode.");
+                return 2;
+            }
+
             try
             {
                 for (int i = 0; i < args.Length - 1; i++)
@@ -42,8 +59,6 @@ namespace DofusFarm
 
                 string repoRoot = FindRepoRoot();
                 Console.WriteLine("[DofusFarm.Linux] repo: " + repoRoot);
-
-                UiThread.Capture();
 
                 Platform.SetHost(new LinuxPlatformHost());
 
@@ -74,33 +89,32 @@ namespace DofusFarm
                 _watchdog.OnLog += msg => Console.WriteLine(msg);
                 _watchdog.Start();
 
-                bool headless = HasFlag(args, "--headless") || HasFlag(args, "--no-window");
-                for (int i = 0; i < args.Length - 1; i++)
-                {
-                    if (args[i] == "--launch" && !string.IsNullOrEmpty(args[i + 1]))
-                    {
-                        string launchId = args[i + 1];
-                        var launchOpts = new ClientLaunchOptions
-                        {
-                            InstanceId = launchId
-                        };
-                        ApplyPoolAccount(launchOpts);
-                        _backend.Start(launchOpts);
-                        break;
-                    }
-                }
 
                 if (!headless)
                 {
                     try
                     {
                         Console.WriteLine("[DofusFarm.Linux] Launching Majorsilence.Forms MainForm...");
+                        // Capture the framework's real UI context, after its dispatcher
+                        // exists. Headless bridge-only runs must not initialize a GUI.
+                        Majorsilence.Forms.Backends.Platform.Backend.Initialize();
+                        UiThread.Capture();
                         var mainForm = new DofusFarm.UI.MainForm();
+                        if (!string.IsNullOrEmpty(requestedInstance))
+                        {
+                            string launchId = requestedInstance;
+                            // Use the grid's configured launch path, including its relay
+                            // selection, rather than opening an unconfigured window first.
+                            UiDispatcher.Instance.Post(delegate { mainForm.LaunchInstanceFromCommandLine(launchId); });
+                        }
                         Majorsilence.Forms.Application.Run(mainForm);
                         return 0;
                     }
                     catch (Exception ex)
                     {
+                        string continuation = string.IsNullOrEmpty(requestedInstance)
+                            ? "Falling back to headless mode."
+                            : "The requested instance was not started because its configured desktop launcher failed.";
                         try
                         {
                             string logDir = Path.Combine(Environment.GetFolderPath(
@@ -108,11 +122,12 @@ namespace DofusFarm
                             Directory.CreateDirectory(logDir);
                             File.WriteAllText(Path.Combine(logDir, "startup_error.txt"),
                                 "[FATAL] Majorsilence MainForm failed: " + ex + "\n" +
-                                "Falling back to headless mode.\n", Encoding.UTF8);
+                                continuation + "\n", Encoding.UTF8);
                         }
                         catch { }
                         Console.Error.WriteLine("[FATAL] Majorsilence MainForm failed: " + ex);
-                        Console.WriteLine("[DofusFarm.Linux] Falling back to headless mode.");
+                        Console.WriteLine("[DofusFarm.Linux] " + continuation);
+                        if (!string.IsNullOrEmpty(requestedInstance)) return 1;
                     }
                 }
 
@@ -189,6 +204,7 @@ namespace DofusFarm
                 Console.WriteLine("[DofusFarm.Linux] account pool lookup failed: " + ex.Message);
             }
         }
+
 
         private static string SlotToInstance(int slot)
         {
@@ -313,14 +329,15 @@ namespace DofusFarm
                 psi.RedirectStandardOutput = true;
                 psi.RedirectStandardError = true;
                 psi.CreateNoWindow = true;
-                var p = Process.Start(psi);
-                if (p == null) return;
-                string stdout = p.StandardOutput.ReadToEnd();
-                string stderr = p.StandardError.ReadToEnd();
-                p.WaitForExit(120000);
-                if (!string.IsNullOrWhiteSpace(stdout)) Console.WriteLine("[SYNC] " + stdout.Trim());
-                if (!string.IsNullOrWhiteSpace(stderr)) Console.WriteLine("[SYNC:err] " + stderr.Trim());
-                if (p.ExitCode == 2)
+                var check = StartupProcess.RunAsync(psi, 120000).GetAwaiter().GetResult();
+                if (check.TimedOut)
+                {
+                    Console.WriteLine("[SYNC] version check timed out; using the installed client.");
+                    return;
+                }
+                if (!string.IsNullOrWhiteSpace(check.Output)) Console.WriteLine("[SYNC] " + check.Output.Trim());
+                if (!string.IsNullOrWhiteSpace(check.Error)) Console.WriteLine("[SYNC:err] " + check.Error.Trim());
+                if (check.ExitCode == 2)
                 {
                     Console.WriteLine("[SYNC] Drift detected; running sync...");
                     var psi2 = new ProcessStartInfo(python, "\"" + script + "\"")
@@ -331,15 +348,12 @@ namespace DofusFarm
                         RedirectStandardError = true,
                         CreateNoWindow = true
                     };
-                    var p2 = Process.Start(psi2);
-                    if (p2 != null)
-                    {
-                        Console.WriteLine("[SYNC] " + p2.StandardOutput.ReadToEnd().Trim());
-                        string e2 = p2.StandardError.ReadToEnd().Trim();
-                        if (!string.IsNullOrWhiteSpace(e2)) Console.WriteLine("[SYNC:err] " + e2);
-                        p2.WaitForExit(300000);
-                        Console.WriteLine("[SYNC] exit " + p2.ExitCode);
-                    }
+                    var sync = StartupProcess.RunAsync(psi2, 300000).GetAwaiter().GetResult();
+                    if (!string.IsNullOrWhiteSpace(sync.Output)) Console.WriteLine("[SYNC] " + sync.Output.Trim());
+                    if (!string.IsNullOrWhiteSpace(sync.Error)) Console.WriteLine("[SYNC:err] " + sync.Error.Trim());
+                    Console.WriteLine(sync.TimedOut
+                        ? "[SYNC] client update timed out; continuing with available files."
+                        : "[SYNC] exit " + sync.ExitCode);
                 }
             }
             catch (Exception ex)

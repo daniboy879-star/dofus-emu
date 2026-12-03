@@ -9,7 +9,7 @@ reads the file" from "this test mentions the file".
 This records what a test cannot fake:
 
 * `exec` -- a Python frame whose code came from the file ran, via `sys.monitoring`'s
-  PY_START event (3.12+, and this host is 3.13).
+  PY_START event (3.12+) or `sys.setprofile`'s Python call event (3.11).
 * `read` -- the file was opened for reading, via the `open` audit event. This is the only
   channel that can see a `.cs`, `.js` or `.json` target, because those are read as text
   and never execute.
@@ -21,12 +21,17 @@ Cost measured over the sweep's own 123-test snippet: **59.4 s plain, 60.3 s inst
 so the gate pays about 1.5% to stop guessing. The hot path is deliberately a single set
 insert of a raw `co_filename` string: the first draft normalised each path inside the
 PY_START callback and turned the same pass into more than twelve minutes before it was
-killed (2026-11-12), which is why normalisation happens once, at read time.
+killed (2026-11-12), which is why normalisation happens once, at read time. The 3.11
+fallback also records raw filenames, without line tracing. It covers the calling
+thread and threads created while recording; Python 3.11 cannot install a profile
+callback into an already running unrelated thread. Existing profilers are never
+replaced: a conflict makes the instrument unavailable and is reported by error().
 """
 from __future__ import annotations
 
 import os
 import sys
+import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 import logging
@@ -45,6 +50,8 @@ _ACTIVE: Optional[str] = None
 _CUR: Optional[Dict[str, Set[str]]] = None
 _HOOK_INSTALLED = False
 _MONITORING = False
+_PROFILING = False
+_PROFILE_OWNER: Optional[int] = None
 _ERROR: Optional[str] = None
 
 
@@ -58,6 +65,32 @@ def _on_start(code, offset) -> None:  # noqa: ARG001 - the event's signature
     if cur is not None:
         cur["exec"].add(code.co_filename)
     return None
+
+
+def _on_profile(frame, event, arg) -> None:  # noqa: ARG001 - the profile API's signature
+    """Python 3.11 call events provide real execution evidence, never source mentions."""
+    if event == "call":
+        cur = _CUR
+        if cur is not None:
+            cur["exec"].add(frame.f_code.co_filename)
+
+
+def _profile_conflict() -> Optional[str]:
+    current = sys.getprofile()
+    future = threading.getprofile()
+    if current is not None and current is not _on_profile:
+        return "the calling thread already has an external profiler"
+    if future is not None and future is not _on_profile:
+        return "new threads already have an external profiler"
+    return None
+
+
+def _release_profile() -> None:
+    # Do not remove a profiler installed by somebody else after recording began.
+    if sys.getprofile() is _on_profile:
+        sys.setprofile(None)
+    if threading.getprofile() is _on_profile:
+        threading.setprofile(None)
 
 
 def _audit(event: str, args) -> None:
@@ -92,46 +125,77 @@ def _audit(event: str, args) -> None:
 
 def install() -> bool:
     """Turn the instrument on for the rest of the process. False if the host cannot do it."""
-    global _HOOK_INSTALLED, _MONITORING, _ERROR
+    global _HOOK_INSTALLED, _MONITORING, _PROFILING, _ERROR
     if _HOOK_INSTALLED:
-        return True
+        return available()
     if not hasattr(sys, "monitoring"):
-        _ERROR = "sys.monitoring needs Python 3.12+ (this is %s)" % sys.version.split()[0]
-        return False
-    tool = sys.monitoring
-    try:
-        tool.use_tool_id(_TOOL_ID, _TOOL_NAME)
-        tool.register_callback(_TOOL_ID, tool.events.PY_START, _on_start)
-    except ValueError as exc:                      # the id is taken by a profiler
-        _ERROR = "sys.monitoring tool id %d is taken: %s" % (_TOOL_ID, exc)
-        return False
+        conflict = _profile_conflict()
+        if conflict:
+            _ERROR = "sys.setprofile unavailable: " + conflict
+            return False
+        _PROFILING = True
+    else:
+        tool = sys.monitoring
+        try:
+            tool.use_tool_id(_TOOL_ID, _TOOL_NAME)
+            tool.register_callback(_TOOL_ID, tool.events.PY_START, _on_start)
+        except ValueError as exc:                      # the id is taken by a profiler
+            _ERROR = "sys.monitoring tool id %d is taken: %s" % (_TOOL_ID, exc)
+            return False
+        _MONITORING = True
     sys.addaudithook(_audit)
     _HOOK_INSTALLED = True
-    _MONITORING = True
+    _ERROR = None
     return True
 
 
 def start(name: str) -> None:
     """Begin recording `name`. Nested calls keep the outer name, which is what `_run_test` wants."""
-    global _ACTIVE, _CUR
-    if not _MONITORING or _ACTIVE is not None:
+    global _ACTIVE, _CUR, _PROFILING, _PROFILE_OWNER, _ERROR
+    if not available() or _ACTIVE is not None:
         return
+    if _PROFILING:
+        conflict = _profile_conflict()
+        if conflict:
+            _PROFILING = False
+            _ERROR = "sys.setprofile unavailable: " + conflict
+            return
     _ACTIVE = name
     _CUR = _RECORDS.setdefault(name, {"exec": set(), "read": set(), "spawn": set()})
-    sys.monitoring.set_events(_TOOL_ID, sys.monitoring.events.PY_START)
+    if _MONITORING:
+        sys.monitoring.set_events(_TOOL_ID, sys.monitoring.events.PY_START)
+    else:
+        _PROFILE_OWNER = threading.get_ident()
+        try:
+            threading.setprofile(_on_profile)
+            sys.setprofile(_on_profile)
+        except Exception as exc:
+            _ACTIVE = _CUR = None
+            _PROFILING = False
+            _ERROR = "sys.setprofile could not start: %s" % exc
+            _release_profile()
+            _PROFILE_OWNER = None
 
 
 def stop() -> None:
-    global _ACTIVE, _CUR
+    global _ACTIVE, _CUR, _PROFILING, _PROFILE_OWNER, _ERROR
     if _ACTIVE is None:
         return
     _ACTIVE = None
     _CUR = None
-    sys.monitoring.set_events(_TOOL_ID, 0)
+    if _MONITORING:
+        sys.monitoring.set_events(_TOOL_ID, 0)
+    else:
+        if ((_PROFILE_OWNER == threading.get_ident() and sys.getprofile() is not _on_profile)
+                or threading.getprofile() is not _on_profile):
+            _PROFILING = False
+            _ERROR = "sys.setprofile witness was replaced while recording"
+        _release_profile()
+        _PROFILE_OWNER = None
 
 
 def available() -> bool:
-    return _MONITORING
+    return _MONITORING or _PROFILING
 
 
 def active() -> bool:

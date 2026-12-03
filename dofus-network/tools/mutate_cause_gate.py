@@ -149,7 +149,8 @@ SHAPES = ROOT / "tools" / "quest_advance_shapes.py"
 SCHEMA = ROOT / "agent" / "schema.py"
 CAPS = ROOT / "data" / "capabilities.json"
 INGEST = ROOT / "tools" / "ingest_observed_quests.py"
-CSPANEL = ROOT.parent / "desktop" / "aipanel.cs"
+CSPANEL = ROOT.parent / "desktop" / "AiPanel.cs"
+CSSETTINGS = ROOT.parent / "desktop" / "AiSettings.cs"
 CSBUNDLE = ROOT.parent / "desktop" / "clientbundle.cs"
 # The brain-attach verdict lives here so the gate can compile and run it; the
 # daemon's own staleness verdict lives here.
@@ -182,8 +183,10 @@ DUEL = ROOT / "combat" / "duel.py"
 LEX = ROOT / "ai" / "lexical_policy.py"
 CSPA = CSPANEL
 CSB2 = ROOT.parent / "desktop" / "agentbridge.cs"
-CMAINF = ROOT.parent / "desktop" / "mainform.cs"
-CFARM = ROOT.parent / "desktop" / "farmengine.cs"
+CMAINF = ROOT.parent / "desktop" / "MainForm.cs"
+CFARM = ROOT.parent / "desktop" / "FarmEngine.cs"
+COAUTH = ROOT.parent / "desktop" / "OAuthLoginForm.cs"
+CLEARNING = ROOT / "agent" / "learning_services.py"
 CWEB2 = ROOT.parent / "desktop" / "WebView2ClientForm.cs"
 # The entry point (argv, the single-instance mutex and the hand-off to the running app)
 # and the uninstaller (what must not outlive the app). The OAuth callback crosses both.
@@ -477,8 +480,8 @@ SNIPPET = ("import agent.regression as r\n"
 
 
 MUTATIONS = [
-    ("timing: mechanics benchmark uses development Python", GCOMBAT,
-     'command = [str(shipped_python), "-B",',
+    ("timing: mechanics benchmark bypasses interpreter selection", GCOMBAT,
+     'command = [python, "-B",',
      'command = [sys.executable, "-B",'),
     ("coverage: unexecuted module suites are silently accepted", REG,
      'defined <= called, sorted(defined - called)[:8])',
@@ -2462,10 +2465,10 @@ MUTATIONS = [
      '            return replacement.IndexOf(anchor, StringComparison.Ordinal) >= 0;',
      '            return false;'),
     # ---- multi-instance selection (panel choice, loop children, bridge fan-out)
-    ("multi: only one instance can ever be selected", CSPA,
+    ("multi: only one instance can ever be selected", CSSETTINGS,
      "        public List<int> TargetSlots = new List<int>();",
      "        public int TargetSlotsFixed = 0;"),
-    ("multi: the choice is not persisted", CSPA,
+    ("multi: the choice is not persisted", CSSETTINGS,
      '                        case "target_slots":',
      '                        case "target_slots_disabled":'),
     ("multi: an empty selection addresses nothing instead of all", CSPA,
@@ -3217,7 +3220,7 @@ MUTATIONS = [
     ("guest: registration runs even when a guest is stored", PAGE,
      '            if (stored && stored.login && stored.password) {',
      '            if (false) {'),
-    ("guest: the OAuth popup throws its browser profile away", CWEB2,
+    ("guest: the OAuth popup throws its browser profile away", COAUTH,
      'string oauthDataDir = Path.Combine(oauthProfileRoot, "oauth-profile");',
      'string oauthDataDir = Path.Combine(Path.GetTempPath(), "DofusFarm_OAuth_" + Guid.NewGuid().ToString("N"));'),
     # ---- the OAuth container Android actually uses: a real browser, and the callback
@@ -3225,7 +3228,7 @@ MUTATIONS = [
     # compiles and a sign-in that silently goes nowhere: a handler pointing at a stale
     # path, a callback dropped by the single-instance mutex, a URL read and never
     # delivered, or a code handed to whichever client happened to be open.
-    ("oauth: the handler points at the wrong exe", CWEB2,
+    ("oauth: the handler points at the wrong exe", COAUTH,
      'string command = "\\"" + exe + "\\" \\"%1\\"";',
      'string command = exe;'),
     ("oauth: the callback is dropped by the single-instance mutex", CPROG,
@@ -3249,23 +3252,23 @@ MUTATIONS = [
     # `202` with `x-amzn-waf-action: challenge` and a 2 KB white document. Every
     # mutation below leaves a popup that shows a blank window forever, which is
     # what the operator reported as "a white windows with no way to progress".
-    ("waf: the challenge document is mistaken for a loaded page", CWEB2,
+    ("waf: the challenge document is mistaken for a loaded page", COAUTH,
      " if(!window.awsWafCookieDomainList && !window.gokuProps) return '';",
      " return '';"),
-    ("waf: a challenge the probe missed is not caught from the 202", CWEB2,
+    ("waf: a challenge the probe missed is not caught from the 202", COAUTH,
      'else if (st == 202 && WafActionHeader(evR.Response.Headers) != null)',
      'else if (false)'),
-    ("waf: the blank page is left blank", CWEB2,
+    ("waf: the blank page is left blank", COAUTH,
      " (document.body||document.documentElement).appendChild(d);return 'shown';",
      " return 'not-shown';"),
-    ("waf: the grant is requested once and never retried", CWEB2,
+    ("waf: the grant is requested once and never retried", COAUTH,
      # Same logged-catch change: keep the catch intact, remove only the re-navigation.
      '            try { _webView.CoreWebView2.Navigate(_wafUrl); } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }',
      '            try { } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }'),
-    ("waf: giving up says nothing an operator can act on", CWEB2,
+    ("waf: giving up says nothing an operator can act on", COAUTH,
      '"[OAUTH-POPUP] [WAF-CHALLENGE] Ankama\'s challenge did not "',
      '"[OAUTH-POPUP] silent "'),
-    ("waf: the log line carries the guest token", CWEB2,
+    ("waf: the log line carries the guest token", COAUTH,
      "            int q = url.IndexOf('?');",
      "            int q = -1;"),
     # ---- a dead stdout pipe must not stop a loop (2026-11-13). The daemon outlives
@@ -3307,10 +3310,10 @@ MUTATIONS = [
     ("guest: a browser that cannot launch dead-ends the sign-in", CWEB2,
      "&& OAuthBrowserHandoff.Open(url, _instanceId, _logCallback))",
      "&& false)"),
-    ("guest: the guest URL is fetched with a mobile UA again", CWEB2,
+    ("guest: the guest URL is fetched with a mobile UA again", COAUTH,
      "if (guestUrl && !string.IsNullOrEmpty(cleanUa))",
      "if (false)"),
-    ("guest: Google's UA is changed while fixing the guest one", CWEB2,
+    ("guest: Google's UA is changed while fixing the guest one", COAUTH,
      "                        s.UserAgent = mobileUa;",
      "                        s.UserAgent = cleanUa;"),
     # -- the structure cache: three invalidation rules, each silent when broken --
@@ -3340,9 +3343,9 @@ MUTATIONS = [
     ("G126: the executed step is no longer fed to the planning stack", AUTO,
      "                self._note_schedule(call, result, latency_ms, before)",
      "                pass  # mutated: the only production caller is gone"),
-    ("G126: the tap is built without the loop's store, forking learning state", AUTO,
-     "        pilot.schedule_tap = attach_schedule_tap(pilot.experience)",
-     "        pilot.schedule_tap = attach_schedule_tap(None)"),
+    ("G126: the tap is built without the loop's store, forking learning state", CLEARNING,
+     "            pilot.schedule_tap = attach_schedule_tap(pilot.experience, root=tap_root)",
+     "            pilot.schedule_tap = attach_schedule_tap(None, root=tap_root)"),
     ("G126: discovered entity ids are dropped, so result payloads learn nothing", SCHED,
      "            updates = self._learn(action, outcome, outcome.entities, source, level,",
      "            updates = self._learn(action, outcome, entity, source, level,"),

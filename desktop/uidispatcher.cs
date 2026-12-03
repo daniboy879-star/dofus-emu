@@ -27,7 +27,8 @@
 //                    throws reports the exception and returns, instead of taking the
 //                    process down through an unobserved `async void`.
 //
-// The pump is a WinForms timer on Windows, or a System.Threading.Timer on Linux.
+// The pump belongs to the host GUI: WinForms on Windows, Majorsilence/Avalonia
+// on Linux. A pool timer must never drain actions that touch controls.
 // When no message loop exists yet (early startup, a unit probe) `Drain()` can be
 // called directly.
 
@@ -80,6 +81,8 @@ namespace DofusFarm.UI
 
 #if WINDOWS
         private System.Windows.Forms.Timer _pump;
+#elif MAJORSILENCE_FORMS
+        private Majorsilence.Forms.Timer _pump;
 #else
         private System.Threading.Timer _pump;
 #endif
@@ -111,11 +114,18 @@ namespace DofusFarm.UI
                 _pump = new System.Windows.Forms.Timer();
                 _pump.Interval = FrameMilliseconds;
                 _pump.Tick += delegate { Drain(); };
+#elif MAJORSILENCE_FORMS
+                // Capture/Start is called after the platform backend initializes.
+                // Its Timer is an Avalonia DispatcherTimer, so ticks run on the
+                // thread that owns the controls rather than on the thread pool.
+                _pump = new Majorsilence.Forms.Timer();
+                _pump.Interval = FrameMilliseconds;
+                _pump.Tick += delegate { Drain(); };
 #else
                 _pump = new System.Threading.Timer(delegate { Drain(); }, null, FrameMilliseconds, FrameMilliseconds);
 #endif
             }
-#if WINDOWS
+#if WINDOWS || MAJORSILENCE_FORMS
             if (!_pump.Enabled) _pump.Start();
 #endif
         }
@@ -123,11 +133,18 @@ namespace DofusFarm.UI
         /// <summary>Stops the pump and drains what is already queued. Safe to call twice.</summary>
         public void Stop()
         {
+#if MAJORSILENCE_FORMS
+            if (_uiThreadId != 0 && !OnUiThread)
+            {
+                Majorsilence.Forms.Backends.Platform.Backend.Post(Stop);
+                return;
+            }
+#endif
             try
             {
                 if (_pump != null)
                 {
-#if WINDOWS
+#if WINDOWS || MAJORSILENCE_FORMS
                     _pump.Stop();
 #else
                     _pump.Change(Timeout.Infinite, Timeout.Infinite);
@@ -285,6 +302,13 @@ namespace DofusFarm.UI
         /// <summary>Runs whatever is queued now. Called by the pump once per frame.</summary>
         public void Drain()
         {
+#if MAJORSILENCE_FORMS
+            if (_uiThreadId != 0 && !OnUiThread)
+            {
+                Majorsilence.Forms.Backends.Platform.Backend.Post(Drain);
+                return;
+            }
+#endif
             try
             {
                 DrainWork();

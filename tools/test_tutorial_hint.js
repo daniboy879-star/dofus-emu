@@ -6,6 +6,7 @@
 // that hint plus the step's numeric behaviour list so the planner can act on it.
 const fs = require('fs');
 const path = require('path');
+const { dataExport } = require('./bundle-test-utils');
 
 let fail = 0;
 function check(name, ok, detail) {
@@ -207,22 +208,19 @@ check('a map-element step is not turned into a client-target hint',
 const bundlePath = path.join(__dirname, '..', 'desktop', 'client', 'www', 'build', 'script.js');
 if (fs.existsSync(bundlePath)) {
     const bundle = fs.readFileSync(bundlePath, 'utf8');
-    const enums = new Proxy({}, { get: () => 0 });
-    const hints = new Proxy({}, { get: () => function () {} });
-    function bundleStep(marker) {
-        const at = bundle.indexOf(marker);
-        check('the live bundle still contains the "' + marker + '" step', at > 0, at);
-        if (at <= 0) return null;
-        const begin = bundle.lastIndexOf('{behaviours:[', at);
-        let d = 0, stop = -1;
-        for (let i = begin; i < bundle.length; i++) {
-            if (bundle[i] === '{') d++;
-            else if (bundle[i] === '}') { d--; if (d === 0) { stop = i; break; } }
-        }
-        return new Function('n', 'o', 'a', 'return (' + bundle.slice(begin, stop + 1) + ');')(
-            enums, hints, { getWindow: () => ({ changePosition: function () {} }) });
+    const tutorials = dataExport(bundle, 'TUTORIALS');
+    const steps = Object.values(tutorials).flatMap(tutorial => {
+        if (!Array.isArray(tutorial.steps)) throw new Error('Tutorial export has no step array');
+        return tutorial.steps;
+    });
+    function bundleStep(marker, predicate) {
+        const step = steps.find(predicate || (candidate => Object.values(candidate)
+            .some(value => String(value).includes(marker))));
+        check('the live tutorial export still contains the "' + marker + '" step',
+            !!step, marker);
+        return step || null;
     }
-    const real = bundleStep('o.pointToChallenge()');
+    const real = bundleStep('pointToChallenge()');
     if (real) {
         const t3 = run(real);
         check('the real bundle step is detected from its executeStart source',
@@ -245,7 +243,7 @@ if (fs.existsSync(bundlePath)) {
     }
     // The shop chain's post-load step (dialog 26689): waits for TAP_ANYWHERE and
     // rewinds if the market window closes. It must be a world tap, not a shop press.
-    const realShopTap = bundleStep('id:26689');
+    const realShopTap = bundleStep('dialog 26689', step => step.dialog && step.dialog.id === 26689);
     if (realShopTap) {
         const t5 = run(realShopTap);
         check('the real shop post-load step is published as a world tap',
@@ -267,7 +265,7 @@ if (fs.existsSync(bundlePath)) {
     }
     // The step after it (dialog 25463) waits for the stat window, opened by the
     // "+" cell of a characteristic row.
-    const realStatWindow = bundleStep('id:25463');
+    const realStatWindow = bundleStep('dialog 25463', step => step.dialog && step.dialog.id === 25463);
     if (realStatWindow) {
         const t7 = run(realStatWindow);
         check('the real stat-window step publishes the window it waits for',
@@ -292,7 +290,7 @@ if (fs.existsSync(bundlePath)) {
             t9.interactive_hint === 514876 && t9.hint_target === null,
             JSON.stringify([t9.interactive_hint, t9.hint_target]));
     }
-    const realCtx = bundleStep('o.pointToInteractiveContextualMenuAction(0)');
+    const realCtx = bundleStep('pointToInteractiveContextualMenuAction(0)');
     if (realCtx) {
         const t10 = run(realCtx);
         check('the real contextual-menu step publishes its action index',
@@ -336,13 +334,13 @@ if (fs.existsSync(bundlePath)) {
             t16.hint_target === 'trade_validate', t16.hint_target);
     }
     // The bestiary tutorial: monster, then its drop row.
-    const realMonster = bundleStep('pointToFirstNormalBestiaryMonsterWithSpecificDrop(C)');
+    const realMonster = bundleStep('pointToFirstNormalBestiaryMonsterWithSpecificDrop(');
     if (realMonster) {
         const t17 = run(realMonster);
         check('the real bestiary monster step publishes the monster target',
             t17.hint_target === 'bestiary_monster', t17.hint_target);
     }
-    const realDrop = bundleStep('pointToFirstDropBestiaryMonsterWithSpecificDrop(C)');
+    const realDrop = bundleStep('pointToFirstDropBestiaryMonsterWithSpecificDrop(');
     if (realDrop) {
         const t18 = run(realDrop);
         check('the real bestiary drop step publishes the drop target',

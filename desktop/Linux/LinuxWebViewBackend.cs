@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace DofusFarm.Engine
@@ -115,17 +116,17 @@ namespace DofusFarm.Engine
             if (options == null || string.IsNullOrEmpty(options.InstanceId)) return;
             string id = options.InstanceId;
 
-            if (_windows.TryGetValue(id, out var existing) && existing.IsReady)
+            if (_windows.TryGetValue(id, out var existing))
             {
-                Log("[" + id + "] already running");
+                Log("[" + id + "] already running or starting");
                 return;
             }
 
-            SetState(id, ClientInstanceState.Starting);
             try
             {
                 EnsureEntryUrl(options);
                 var win = new LinuxClientWindow(options, Log);
+                win.OnReady += instanceId => SetState(instanceId, ClientInstanceState.Running);
                 win.OnAiRequest += HandleAiRequest;
                 win.OnClosed += (instanceId) =>
                 {
@@ -134,11 +135,10 @@ namespace DofusFarm.Engine
                     SetState(instanceId, ClientInstanceState.Stopped);
                     StopAutopilot(instanceId, "window closed");
                 };
-                _windows[id] = win;
-                // Announce Running before the window thread starts: the thread can
-                // fail and report Stopped before this method returns, and a later
-                // SetState(Running) would overwrite that with a phantom instance.
-                SetState(id, ClientInstanceState.Running);
+                if (!_windows.TryAdd(id, win)) return;
+                SetState(id, ClientInstanceState.Starting);
+                // Native creation owns the Running transition. Queued startup or
+                // a failed window must not be reported as a running client.
                 win.Start();
                 Log("[" + id + "] started");
             }
@@ -171,7 +171,11 @@ namespace DofusFarm.Engine
             SetState(instanceId, ClientInstanceState.Stopped);
         }
 
-        public void Focus(string instanceId) { /* Photino focus not critical; no-op */ }
+        public void Focus(string instanceId)
+        {
+            if (string.IsNullOrEmpty(instanceId)) return;
+            if (_windows.TryGetValue(instanceId, out var window)) window.Focus();
+        }
 
         public ClientInstanceState GetState(string instanceId)
         {
@@ -436,9 +440,45 @@ namespace DofusFarm.Engine
             try { OnLog?.Invoke(msg); } catch { }
         }
 
-        // Stubs for MainForm compatibility (WebView2Backend API surface)
-        public void ExecuteScriptOnInstance(string instanceId, string js) { }
-        public void ExecuteScriptOnAllInstances(string js) { }
+        public void ExecuteScriptOnInstance(string instanceId, string js)
+        {
+            if (string.IsNullOrEmpty(instanceId) || string.IsNullOrWhiteSpace(js)) return;
+            if (_windows.TryGetValue(instanceId, out var window)) _ = ExecuteHostScript(window, js);
+        }
+
+        public void ExecuteScriptOnAllInstances(string js)
+        {
+            if (string.IsNullOrWhiteSpace(js)) return;
+            foreach (var window in _windows.Values.ToArray()) _ = ExecuteHostScript(window, js);
+        }
+
+        private async Task ExecuteHostScript(LinuxClientWindow window, string js)
+        {
+            try
+            {
+                // ExecuteScriptAsync queues native work without blocking. Start
+                // calls in caller order; a Task.Run per script could reorder them.
+                string result = await window.ExecuteScriptAsync(js, 5000).ConfigureAwait(false);
+                if (result == null) Log("[" + window.InstanceId + "] host script was not acknowledged (window unavailable or timed out)");
+                else
+                {
+                    using (var reply = JsonDocument.Parse(result))
+                    {
+                        if (reply.RootElement.ValueKind == JsonValueKind.Object)
+                        {
+                            bool hasError = reply.RootElement.TryGetProperty("__err", out var error);
+                            if (!hasError && reply.RootElement.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False)
+                                hasError = reply.RootElement.TryGetProperty("error", out error);
+                            if (hasError) Log("[" + window.InstanceId + "] host script failed: " + error.ToString());
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) { Log("[" + window.InstanceId + "] host script failed: " + ex.Message); }
+        }
+
+        // Photino windows are not Majorsilence/WinForms forms. Focus callers use
+        // the backend activation operation instead of this compatibility API.
 #if MAJORSILENCE_FORMS
         public Majorsilence.Forms.Form GetForm(string instanceId) { return null; }
 #else
@@ -448,6 +488,9 @@ namespace DofusFarm.Engine
         public void Dispose()
         {
             foreach (var id in _windows.Keys.ToArray()) Stop(id);
+#if LINUX
+            if (!PhotinoUiLoop.Shutdown()) Log("[LINUX-BACKEND] GTK loop did not stop within 5 s");
+#endif
         }
     }
 }

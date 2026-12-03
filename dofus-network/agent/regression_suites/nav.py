@@ -247,7 +247,9 @@ def test_return_bound() -> None:
                 "ready_objectives": [fight], "step_objectives": [fight],
                 "quests_active": {"9264": 0},
                 "map": {"map_id": here, "cell": 330, "groups": [], "npcs": [],
-                        "exits": [{"map_id": other, "cell": 100}], "interactives": []},
+                        "exits": [{"direction": "right" if here == A else "left",
+                                   "map_id": other, "cells": [100]}],
+                        "interactives": []},
                 "quests_catalog": {"quests": [], "steps": [], "objectives": []}}
 
     planner = QuestPlanner()

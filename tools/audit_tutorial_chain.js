@@ -2,42 +2,21 @@
 // endingCondition waits for and the action its executeStart points at. The point
 // is to find a step whose only path is an event no tool produces.
 //
-// H (Albuera) is the onboarding every fresh guest walks, so an unresolved H step
+// Albuera (quest 3841) is the onboarding every fresh guest walks, so an unresolved step
 // fails the run (and the gate). The later tutorials (Astrub, job, ...) are
 // reported but do not fail yet: they are not reachable until a live character is
 // sent there.
 const fs = require('fs');
 const path = require('path');
+const { dataExport } = require('./bundle-test-utils');
 
 const bundle = fs.readFileSync(
     path.join(__dirname, '..', 'desktop', 'client', 'www', 'build', 'script.js'), 'utf8');
-const tutorialsBlock = bundle.indexOf('U[h]={startingCondition');
-const ARRAYS = ['H', 'F', 'k', 'B', 'P', 'W'];
-
-const enums = new Proxy({}, { get: () => 0 });
-const hints = new Proxy({}, { get: () => function () {} });
-const wm = { getWindow: () => ({ changePosition: function () {}, openState: false }) };
-
-function arrayFor(name) {
-    const needle = name + '=[{behaviours:';
-    const at = bundle.lastIndexOf(needle, tutorialsBlock);
-    if (at < 0) return null;
-    const begin = at + name.length + 1;
-    let depth = 0, end = -1, inStr = null;
-    for (let i = begin; i < bundle.length; i++) {
-        const ch = bundle[i];
-        if (inStr) { if (ch === '\\') i++; else if (ch === inStr) inStr = null; continue; }
-        if (ch === '"' || ch === "'") { inStr = ch; continue; }
-        if (ch === '[') depth++;
-        else if (ch === ']') { depth--; if (depth === 0) { end = i; break; } }
-    }
-    if (end < 0) return null;
-    try {
-        return new Function('n', 'o', 'a', 'h', 'D',
-            'return (' + bundle.slice(begin, end + 1) + ');')(enums, hints, wm, 0, []);
-    } catch (e) {
-        return { error: String(e) };
-    }
+const tutorials = dataExport(bundle, 'TUTORIALS');
+const ALBUERA = '3841';
+if (!tutorials || !Array.isArray((tutorials[ALBUERA] || {}).steps)
+    || tutorials[ALBUERA].steps.length === 0) {
+    throw new Error('The shipped Albuera tutorial must contain steps to audit');
 }
 
 // Events the FarmBot/planner already produces (or that are pure game progression:
@@ -148,10 +127,10 @@ function classify(steps) {
     return unresolved;
 }
 
-// argv: bare numbers dump those H steps; `k:10` dumps one step of any array.
+// argv: bare numbers dump Albuera steps; `4598:1` dumps a step by tutorial quest id.
 const args = process.argv.slice(2);
 const showH = args.filter((a) => /^\d+$/.test(a)).map(Number);
-const showAny = args.filter((a) => /^[A-Za-z]+:\d+$/.test(a))
+const showAny = args.filter((a) => /^\d+:\d+$/.test(a))
     .map((a) => a.split(':')).map(([n, i]) => [n, Number(i)]);
 function dump(name, steps, idx) {
     const step = steps[idx] || {};
@@ -160,21 +139,20 @@ function dump(name, steps, idx) {
     console.log('  end  : ' + String(step.endingCondition || '').replace(/\s+/g, ' ').slice(0, 480));
 }
 let failed = false;
-for (const name of ARRAYS) {
-    const steps = arrayFor(name);
-    if (!steps) { console.log(name + ': array not found'); if (name === 'H') failed = true; continue; }
-    if (steps.error) { console.log(name + ': evaluation failed: ' + steps.error); if (name === 'H') failed = true; continue; }
+for (const name of Object.keys(tutorials)) {
+    const steps = tutorials[name].steps;
+    if (!Array.isArray(steps)) { console.log(name + ': steps are not an array'); failed = true; continue; }
     const unresolved = classify(steps);
-    const tag = name === 'H' ? 'Albuera' : name;
+    const tag = name === ALBUERA ? 'Albuera' : name;
     console.log(tag + ': ' + steps.length + ' steps, ' + unresolved.length + ' without a known path');
     for (const row of unresolved) {
         console.log('  step ' + row.index + ' cp ' + row.cp
             + ' waits [' + row.waited.join(',') + ']'
             + ' forward [' + row.forward.join(',') + ']'
             + ' controls [' + row.controls.join(',') + ']');
-        if (name === 'H') failed = true;
+        if (name === ALBUERA) failed = true;
     }
-    if (name === 'H') for (const idx of showH) dump(name, steps, idx);
+    if (name === ALBUERA) for (const idx of showH) dump(name, steps, idx);
     for (const [n, idx] of showAny) if (n === name) dump(name, steps, idx);
 }
 process.exit(failed ? 1 : 0);
