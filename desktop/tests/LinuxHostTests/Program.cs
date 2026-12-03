@@ -287,7 +287,9 @@ internal static class Program
         var info = new ProcessStartInfo("xdotool") { UseShellExecute = false };
         foreach (string argument in new[] {
             "getactivewindow", "mousemove", "--sync", "--window", "%1", "320", "240",
-            "mousedown", "1", "mousemove", "--sync", "--window", "%1", "400", "300", "mouseup", "1"
+            // Window 0 forces XTest instead of xdotool's stack-targeted XSendEvent.
+            "mousedown", "--window", "0", "1", "sleep", "0.05",
+            "mousemove", "--sync", "--window", "%1", "400", "300", "sleep", "0.05", "mouseup", "--window", "0", "1"
         }) info.ArgumentList.Add(argument);
         using var input = Process.Start(info) ?? throw new InvalidOperationException("xdotool did not start");
         if (!input.WaitForExit(5000))

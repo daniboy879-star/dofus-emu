@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: linux-client-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   linux-host:
     name: Linux desktop build and startup checks
@@ -31,7 +35,7 @@ jobs:
       - name: Exercise startup process deadlines
         run: dotnet run --project desktop/tests/StartupProcessTests/StartupProcessTests.csproj --configuration Release
       - name: Exercise Linux page bootstrap and native input
-        run: node --test tools/test_linux_client_boot.js tools/test_linux_input.js
+        run: node --test tools/test_linux_client_boot.js tools/test_linux_input.js tools/test_map_loading_resilience.js
       - name: Exercise Linux host routing and UI dispatch
         run: dotnet run --project desktop/tests/LinuxHostTests/LinuxHostTests.csproj --configuration Release
       - name: Install native window test dependencies
