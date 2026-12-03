@@ -52,6 +52,7 @@ from agent.console_guard import status as console_status
 from agent.recorder import TrajectoryRecorder
 from agent.executor import ToolExecutor
 from agent.runtime import AgentRuntime
+from agent.learning_services import LearningServices, save_learning
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_LOG_DIR = state_dir()
@@ -250,6 +251,9 @@ class BrainDaemon:
         self._ingest_lock = threading.Lock()
         self._ingest_last = 0.0
         self._ingest_thread: Optional[threading.Thread] = None
+        # One synchronized posterior store for all pilot threads. Each pilot
+        # keeps its own objective ledger and schedule state.
+        self._learning = LearningServices(self.log_dir, isolate_schedule=True)
         # Self-reload: this process runs the code it imported at start, and a
         # stale daemon silently keeps serving old behaviour through every app
         # restart (measured repeatedly: /brain/health `code_stale` non-empty
@@ -451,7 +455,7 @@ class BrainDaemon:
         # request). The run-wide ceiling still applies, so giving one goal the whole
         # budget cannot overspend a multi-goal start.
         steps_total = int(config.get("steps") or 0)
-        return _DaemonAutopilot(
+        pilot = _DaemonAutopilot(
             runtime=runtime,
             goals=list(goals),
             log_path=log_path,
@@ -479,6 +483,8 @@ class BrainDaemon:
                 "memory_replay",
                 os.environ.get("AUTOPILOT_MEMORY_REPLAY", "").lower() != "off")),
         )
+        self._learning.attach(pilot)
+        return pilot
 
     def start(self, config: Dict[str, Any]) -> Dict[str, Any]:
         instances = config.get("instances") or []
@@ -592,6 +598,7 @@ class BrainDaemon:
                 item.pilot.stop_client()
             except Exception as exc:
                 logger.debug("ignored %s", exc, exc_info=True)
+            save_learning(item.pilot)
             with self._lock:
                 if item.state == "running":
                     item.state = "finished" if completed else "exited"

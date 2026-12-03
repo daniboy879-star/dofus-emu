@@ -185,6 +185,11 @@ class BrainLifecycleTests(unittest.TestCase):
         self.assertAlmostEqual(float(pilot.controller.explore), 0.25)
         second = daemon._make_pilot("dofus-real-2", {"steps": 0, "dry_run": True})
         self.assertIsInstance(second, Autopilot)
+        self.assertIsNotNone(pilot.ledger)
+        self.assertIsNotNone(pilot.experience)
+        self.assertIs(pilot.experience, second.experience,
+                      "daemon pilots must not overwrite separate posterior snapshots")
+        self.assertNotEqual(pilot.ledger.path, second.ledger.path)
 
     def test_the_step_budget_the_host_asks_for_is_the_budget_a_goal_gets(self):
         """`/brain/start {"steps": 40}` used to run 8.
