@@ -30,6 +30,8 @@ concurrency:
 env:
   PYTHONDONTWRITEBYTECODE: "1"
   PYTHONIOENCODING: utf-8
+  ORT_DISABLE_TELEMETRY: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
 jobs:
   suites:
@@ -62,6 +64,9 @@ jobs:
       - name: Casing audit (git index vs source literals)
         run: python tools/check_case.py
 
+      - name: Artifact preparation integrity checks
+        run: python -m unittest tools.test_prepare_gate_fixtures -v
+
       - name: Kaggle toolkit drift check
         run: test ! -d dofus-network/kaggle/toolkit || python dofus-network/tools/sync_kaggle_toolkit.py --check
 
@@ -84,10 +89,12 @@ jobs:
 
       - name: Gate (test suites only)
         run: |
+          python tools/prepare_gate_fixtures.py --artifacts --fetch
           python dofus-network/tools/gate.py \
             --strict \
             --skip-regression \
             --timeout 180 \
+            --log-dir gate-logs/suites \
             --json gate-suites.json
 
       - name: Upload report
@@ -95,7 +102,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gate-suites
-          path: gate-suites.json
+          path: |
+            gate-suites.json
+            gate-logs/suites
           if-no-files-found: ignore
 
   regression:
@@ -122,14 +131,16 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-gate.txt
 
-      # agent.regression is its own budget in the gate because it drives a real
-      # client and runs minutes. --only regression runs just that step.
+      # The offline agent regression harness gets its own budget because it runs
+      # for several minutes. --only regression runs just that step.
       - name: Gate (agent.regression)
         run: |
+          python tools/prepare_gate_fixtures.py --artifacts --fetch
           python dofus-network/tools/gate.py \
             --strict \
             --only regression \
             --regression-timeout 1800 \
+            --log-dir gate-logs/regression \
             --json gate-regression.json
 
       - name: Upload report
@@ -137,10 +148,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gate-regression
-          path: gate-regression.json
+          path: |
+            gate-regression.json
+            gate-logs/regression
           if-no-files-found: ignore
 
-      - name: Upload last run counts
+      - name: Upload last run counts and failures
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -301,10 +314,12 @@ jobs:
       # regression job for the wider Windows-only runtime probes as well.
       - name: Gate (agent.regression, Windows)
         run: |
+          python tools/prepare_gate_fixtures.py --artifacts --fetch
           python dofus-network/tools/gate.py `
             --strict `
             --only regression `
             --regression-timeout 1800 `
+            --log-dir gate-logs/windows `
             --json gate-windows.json
 
       - name: Upload report
@@ -312,5 +327,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gate-windows
-          path: gate-windows.json
+          path: |
+            gate-windows.json
+            gate-logs/windows
+            dofus-network/data/last_gate_run.json
           if-no-files-found: ignore

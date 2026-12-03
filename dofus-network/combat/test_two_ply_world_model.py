@@ -304,15 +304,16 @@ class SearchDeadlineTests(unittest.TestCase):
 
 
 class InterpreterGateTests(unittest.TestCase):
-    def test_timing_suite_uses_the_shipped_interpreter_and_direct_entrypoint(self):
+    def test_timing_suite_uses_the_available_interpreter_and_direct_entrypoint(self):
         from types import SimpleNamespace
         from agent.regression_suites import combat as gate
 
         expected_file = str(gate.REPO_ROOT / "combat" / "test_two_ply_world_model.py")
-        expected_python = str(gate.REPO_ROOT.parent / "runtimes" / "python" / "python.exe")
+        expected_python = "selected-timing-python"
         completed = SimpleNamespace(returncode=0, stdout="Ran 1 test in 0.001s\nOK\n", stderr="")
         with mock.patch.object(gate.subprocess, "run", return_value=completed) as launch, \
                 mock.patch.object(gate.sys, "executable", "development-python"), \
+                mock.patch.object(gate, "timing_interpreter", return_value=(expected_python, "test selection")), \
                 mock.patch.object(gate, "check"):
             gate.test_combat_suites()
         commands = [call.args[0] for call in launch.call_args_list
@@ -321,6 +322,25 @@ class InterpreterGateTests(unittest.TestCase):
         self.assertEqual(len(commands), 1)
         self.assertEqual(commands[0][0], expected_python)
         self.assertIn(expected_file, commands[0])
+
+    def test_windows_prefers_the_packaged_runtime_when_present(self):
+        from agent.regression_suites import combat as gate
+        with mock.patch.object(gate.sys, "platform", "win32"), \
+                mock.patch.object(Path, "is_file", return_value=True):
+            executable, description = gate.timing_interpreter()
+        self.assertEqual(executable, str(gate.REPO_ROOT.parent / "runtimes/python/python.exe"))
+        self.assertEqual(description, "packaged Windows interpreter")
+
+    def test_clean_windows_and_linux_checkouts_still_run_the_timing_assertions(self):
+        from agent.regression_suites import combat as gate
+        for platform, present in (("win32", False), ("linux", False), ("linux", True)):
+            with self.subTest(platform=platform, packaged_file_present=present), \
+                    mock.patch.object(gate.sys, "platform", platform), \
+                    mock.patch.object(gate.sys, "executable", "native-python"), \
+                    mock.patch.object(Path, "is_file", return_value=present):
+                executable, description = gate.timing_interpreter()
+            self.assertEqual(executable, "native-python")
+            self.assertIn("packaged Windows runtime not exercised", description)
 
 
 class PlanProjectionTests(unittest.TestCase):

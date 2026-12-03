@@ -1,0 +1,283 @@
+{
+  "version": 1,
+  "repository": "https://github.com/saoxdxd2/dofus-emu.git",
+  "note": "Real historical artifacts only. The validation corpus restores original CRLF bytes so its existing provenance hash remains valid; model metrics are checked by the unchanged suites.",
+  "artifacts": [
+    {
+      "path": "dofus-network/data/auto_live/20261027T125147/transitions/test.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "3a0aa654535219109c6cb89ae3638aedccc38cbcd020db122b25371e68249440",
+      "size": 445708
+    },
+    {
+      "path": "dofus-network/data/auto_live/20261027T125147/transitions/train.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "6d9a7cb2336f021a12aef8bc5a9fd068a3332304889b8139d130e838560f2281",
+      "size": 3072483
+    },
+    {
+      "path": "dofus-network/data/auto_live/20261027T125147/transitions/val.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "52080689751e6166188a3a76aa478cff41e9a42ca880800e0a705e8a419276a0",
+      "size": 282728
+    },
+    {
+      "path": "dofus-network/data/auto_live/20261027T152249/auto_0_20261027T152249.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "64a2914640f4c616bdab0968eb1cac5ec51138a6a0d91b701856cf443a093bb5",
+      "size": 83679
+    },
+    {
+      "path": "dofus-network/data/cache/monster_spells_touch.npz",
+      "source": "git",
+      "commit": "f6210a6281bdbc0abf5a76db501fe242e0dd3752",
+      "sha256": "c925f5f1555c756b482f17f780f2de0840eb063a4536f3ec44d326bcb46bad14",
+      "size": 72392
+    },
+    {
+      "path": "dofus-network/data/commands/test.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "87800a1d6476bfa923107559e6ea802e95214c9895411d59da6815517cca63b8",
+      "size": 3716
+    },
+    {
+      "path": "dofus-network/data/commands/train.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "67a2ee57d9cfc5e4319faf31e059e6bb181612a7eb34ca00b33f194a1d4cca89",
+      "size": 275789
+    },
+    {
+      "path": "dofus-network/data/commands/val.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "50f164aaeb917282b6a82ca7ce62f0e86637e6d329e954b5f7aa611d7279ed66",
+      "size": 3166
+    },
+    {
+      "path": "dofus-network/data/core_sft_v4/gold.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "b51eb13acf884f9ea02aec1bb2fe764d68c690910875bd4a28562348aeb0ca4d",
+      "size": 7053
+    },
+    {
+      "path": "dofus-network/data/core_sft_v4/train.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "9f75fcbebde6a98fce6fe1a89322593babfb074f49b8025ae384fbb745b6785c",
+      "size": 3207528
+    },
+    {
+      "path": "dofus-network/data/core_sft_v4/val.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "734ef0db78a92fedc867c41c41c8b008753822c3b614882fb35cd48ad67301ba",
+      "size": 438307
+    },
+    {
+      "path": "dofus-network/data/core_sft_v4/val_indist.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "2ad588b793c2c36a7d8d59cafeac52ea92baac64d73cd3ebc121e9e3a44ab6cf",
+      "size": 117106
+    },
+    {
+      "path": "dofus-network/data/evidence/live_sessions.jsonl",
+      "source": "lfs",
+      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
+      "sha256": "bb9a3ad9266bf40ad7c7d5b02a1e21e90fe6b0c54e06c36dc08192f59cf44795",
+      "size": 112236
+    },
+    {
+      "path": "dofus-network/data/live_evidence/decisions_fixture.jsonl",
+      "source": "git",
+      "commit": "f6210a6281bdbc0abf5a76db501fe242e0dd3752",
+      "sha256": "c07b297a3bb6cd92b963234f5c2e799caf0443c8cae7fbe3b84c236d8bbde075",
+      "size": 55970
+    },
+    {
+      "path": "dofus-network/data/live_evidence/fight_outcomes.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "596801b7a43b570440613fe74d1d336c432fb485f792aea3ba099536a3e4b1f4",
+      "size": 984
+    },
+    {
+      "path": "dofus-network/data/live_evidence/fight_outcomes_fixture.jsonl",
+      "source": "git",
+      "commit": "f6210a6281bdbc0abf5a76db501fe242e0dd3752",
+      "sha256": "0116322c45b168f7b9ab84a0c657d3afd093b51a970185f6c1bbd31aa5251d5b",
+      "size": 87083
+    },
+    {
+      "path": "dofus-network/data/live_evidence/quest_state.dofus-03.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "e8336657a50c9d87dc9f4d906d133e850fd58351df382cb6cd09d6ef57cc1709",
+      "size": 6767
+    },
+    {
+      "path": "dofus-network/data/replay/planner_obs.jsonl",
+      "source": "lfs",
+      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
+      "sha256": "38af1aaea10e488381668f1146af936ea2e0a7252e5983395104b206a3fdbc56",
+      "size": 7635581
+    },
+    {
+      "path": "dofus-network/data/session_closes.jsonl",
+      "source": "lfs",
+      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
+      "sha256": "9e0e0bdd4b79abedec75a0d6938afe535723271bfaa5aff591618aa2ad14f973",
+      "size": 314734
+    },
+    {
+      "path": "dofus-network/data/tool_sft_v3/train.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "305598927537e7e23cd696f176da96119d04d33d0bd1138a8cf341473b40ff48",
+      "size": 11207373
+    },
+    {
+      "path": "dofus-network/data/tool_sft_v3/val.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "3db1ce3f4eac0884463dfcddc88de856c22530e04c4192e9d68be7d2bb5fa970",
+      "size": 2577792,
+      "transform": "lf-to-crlf",
+      "installed_sha256": "f1f76b0d86e8f2624c7f94471d2ebe29729c02eed81fc85bfbc0969afc65065f",
+      "installed_size": 2581511
+    },
+    {
+      "path": "dofus-network/data/transitions_v2/test.jsonl",
+      "source": "lfs",
+      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
+      "sha256": "9f29c071d57ee262b9a4126478c95fd72922a9080847ddd1f8e61ff571673da0",
+      "size": 2420318
+    },
+    {
+      "path": "dofus-network/data/transitions_v2/train.jsonl",
+      "source": "lfs",
+      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
+      "sha256": "99f1454ddec22852f22d89ad198d9b2e71d9b1f23555877c6afb828b4411a0ce",
+      "size": 16462361
+    },
+    {
+      "path": "dofus-network/data/transitions_v2/val.jsonl",
+      "source": "lfs",
+      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
+      "sha256": "4c77a9b875f2fd3ba61c97b798899af18e4209858e1a82d234bce8e58237fd85",
+      "size": 2381369
+    },
+    {
+      "path": "dofus-network/data/utterances/labelled.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "ef85e3ea32cf09cf0726c79c077ccc1d66b5e660376f796bd664cc4291f95148",
+      "size": 16910
+    },
+    {
+      "path": "dofus-network/data/utterances/novel_frames.jsonl",
+      "source": "git",
+      "commit": "d5eb424b22776905783d1a49380e1d778edee824",
+      "sha256": "19be189147d7c713782eaefdb593094b8660969d6e1a48c972232b175b0427e1",
+      "size": 10640
+    },
+    {
+      "path": "dofus-network/kaggle/tpu_selfplay/dataset/encounters.npz",
+      "source": "git",
+      "commit": "f6210a6281bdbc0abf5a76db501fe242e0dd3752",
+      "sha256": "d2119378cec847afb692817552c8e0adde00d4e47a4637277f80df1fc6481543",
+      "size": 654353
+    },
+    {
+      "path": "trajectories/live_policy_decisions.jsonl",
+      "source": "lfs",
+      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
+      "sha256": "aa434de37285dd56817ed99884ef7ae1e992c61160cf33dfe7d2eefe833b7f6f",
+      "size": 40439428
+    },
+    {
+      "path": "dofus-network/data/maps/_index.json",
+      "source": "git",
+      "commit": "6a830c6a7c29624bb8b9a4deb9780a02fb1057e8",
+      "sha256": "8d83d5ac2fbf0936fa0aca83b2d094962b7f2762affa44ae190d0fde4656e04b",
+      "size": 2176741
+    },
+    {
+      "path": "dofus-network/models/consult_gate.json",
+      "source": "git",
+      "commit": "6a830c6a7c29624bb8b9a4deb9780a02fb1057e8",
+      "sha256": "55b9ad9e5a7d324bbc413ce236a12d5ebf1834477b47f3981ad6568646da1183",
+      "size": 1289
+    },
+    {
+      "path": "dofus-network/models/tool_stack.json",
+      "source": "git",
+      "commit": "6a830c6a7c29624bb8b9a4deb9780a02fb1057e8",
+      "sha256": "2026fdd927254294d58e4d4a1b7dc4c1d46b017ecd8a03f46beac37ef992a493",
+      "size": 893
+    },
+    {
+      "path": "dofus-network/models/tool_policy.onnx",
+      "source": "git",
+      "commit": "f6210a6281bdbc0abf5a76db501fe242e0dd3752",
+      "sha256": "c456f76e23f5d22e94e638f5bbfd1f9c210e76dc1d93f3ddabae77acc5d73b60",
+      "size": 368608
+    },
+    {
+      "path": "dofus-network/models/tool_policy.json",
+      "source": "git",
+      "commit": "6a830c6a7c29624bb8b9a4deb9780a02fb1057e8",
+      "sha256": "dfd3d7f3a48f2f4d47d0bd9cd27f3c654139c25921473d489f72592c9353c4a0",
+      "size": 823
+    },
+    {
+      "path": "dofus-network/models/tool_policy_report.json",
+      "source": "git",
+      "commit": "6a830c6a7c29624bb8b9a4deb9780a02fb1057e8",
+      "sha256": "c60128d9aec7963a1f5e3e45802352a906d379e025c08e6e1543f1648c8f9722",
+      "size": 4899
+    },
+    {
+      "path": "dofus-network/models/tool_policy_provenance.json",
+      "source": "git",
+      "commit": "6a830c6a7c29624bb8b9a4deb9780a02fb1057e8",
+      "sha256": "6e5a30f183ea2d9c439cb24979930a3c97b3031fc9fcb8581d43e039f730c71f",
+      "size": 5301
+    },
+    {
+      "path": "dofus-network/models/encounter_selfplay.pkl",
+      "source": "git",
+      "commit": "f6210a6281bdbc0abf5a76db501fe242e0dd3752",
+      "sha256": "3c15154dfb30a3f9cf4b21eaf5de756e3bf9b7b632e519c7dd0150995cd3ced6",
+      "size": 1025321
+    },
+    {
+      "path": "dofus-network/models/tool_policy_probe.json",
+      "source": "git",
+      "commit": "6a830c6a7c29624bb8b9a4deb9780a02fb1057e8",
+      "sha256": "6391fc4e54836286370bf04179a5615157e45eb5b44eadca9a5d952d8238eb31",
+      "size": 13682
+    },
+    {
+      "path": "dofus-network/models/tool_policy_sae.json",
+      "source": "git",
+      "commit": "6a830c6a7c29624bb8b9a4deb9780a02fb1057e8",
+      "sha256": "11257447a9babdaa4b956cb1ac21c7cc234b9892bed9fb3b9b9d6ecd4c7ebca9",
+      "size": 71178
+    },
+    {
+      "path": "dofus-network/models/tool_policy_hidden.onnx",
+      "source": "lfs",
+      "commit": "6a830c6a7c29624bb8b9a4deb9780a02fb1057e8",
+      "sha256": "de484d104ee38380258f21574fb906ed64c74fdde8465379d4b5f55977759f8a",
+      "size": 368642
+    }
+  ]
+}

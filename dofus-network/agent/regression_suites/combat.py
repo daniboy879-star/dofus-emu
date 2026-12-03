@@ -195,6 +195,13 @@ def test_damage_calibration_live_evidence() -> None:
           == [15.0, 18.0, 21.0, 32.0, 32.0, 40.0], result["pairs"])
 
 
+def timing_interpreter() -> tuple[str, str]:
+    shipped = REPO_ROOT.parent / "runtimes" / "python" / "python.exe"
+    if sys.platform == "win32" and shipped.is_file():
+        return str(shipped), "packaged Windows interpreter"
+    return sys.executable, "native checkout interpreter; packaged Windows runtime not exercised"
+
+
 def test_combat_suites() -> None:
     section("Combat suites (delegated, so '892 checks' includes them)")
     for module in ("combat.test_battle_solver", "combat.test_two_ply_world_model",
@@ -293,25 +300,18 @@ def test_combat_suites() -> None:
                    "ai.test_glicko2"):
         command = [sys.executable, "-m", module]
         if module == "combat.test_two_ply_world_model":
-            shipped_python = REPO_ROOT.parent / "runtimes" / "python" / "python.exe"
-            check("the mechanics timing suite has the shipped interpreter",
-                  shipped_python.is_file(), str(shipped_python))
-            if not shipped_python.is_file():
-                continue
-            # Build the command under the shipped interpreter so the harness's own
-            # InterpreterGateTests can verify it, then run it. On a host that cannot
-            # exec a Windows .exe (Linux) subprocess.run raises OSError: catch it and
-            # skip rather than crash the whole gate (which would leave
-            # last_gate_run.json unwritten -- the silent-vanish the delegation audit
-            # exists to catch).
-            command = [str(shipped_python), "-B",
+            python, description = timing_interpreter()
+            # A clean Linux checkout cannot execute the embedded Windows runtime.
+            # Run the same mechanics and timing assertions natively; report the
+            # interpreter so this is never mistaken for a packaged-runtime result.
+            print("[combat] timing interpreter: %s (%s)" % (python, description))
+            command = [python, "-B",
                        str(REPO_ROOT / "combat" / "test_two_ply_world_model.py")]
         try:
             proc = subprocess.run(command, cwd=str(REPO_ROOT),
                                   capture_output=True, text=True, timeout=300)
         except OSError as exc:
-            # Interpreter present but not runnable on this host: skip, don't crash.
-            check("%s is skipped on this host (%s)" % (module, exc), True, str(exc))
+            check("%s can execute on this host" % module, False, str(exc))
             continue
         text = (proc.stderr or "") + (proc.stdout or "")
         absent = next((m for m in OPTIONAL_IMPORTS
