@@ -20,8 +20,8 @@ public partial class PhotinoWindow
         // static singleton-loop flag and Photino_WaitForExit call. The host owns
         // one persistent GTK loop for every client, including later restarts.
         int index = 0;
-        foreach (string name in CustomSchemes.Take(16))
-            _startupParameters.CustomSchemeNames[index++] = name;
+        foreach (var scheme in CustomSchemes.Take(16))
+            _startupParameters.CustomSchemeNames[index++] = scheme.Key;
         _startupParameters.NativeParent = _dotNetParent == null ? IntPtr.Zero : _dotNetParent._nativeInstance;
 
         var errors = _startupParameters.GetParamErrors();

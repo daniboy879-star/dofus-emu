@@ -16,7 +16,7 @@ namespace DofusFarm.UI
 #if WINDOWS
         private static Form _main;
 #endif
-        private static bool _captured;
+        private static volatile bool _captured;
 
         /// <summary>Call on the UI thread after its backend initializes, before creating the main form.</summary>
         public static void Capture()
@@ -89,7 +89,14 @@ namespace DofusFarm.UI
                 try { _main.BeginInvoke(action); return; } catch (Exception ex) { Debug.WriteLine("[WARN] UiThread.Post: " + ex.Message); }
             }
 #endif
+#if MAJORSILENCE_FORMS
+            // Early bridge callbacks may arrive before the GUI initializes.
+            // Keep them queued; a producer must not become the UI owner or run
+            // a future control update on its own thread.
+            UiDispatcher.Instance.Post(action);
+#else
             action();
+#endif
         }
 
         /// <summary>Run on the UI thread and wait. Only for short, non-nested work.</summary>
@@ -108,7 +115,11 @@ namespace DofusFarm.UI
                 try { _main.Invoke(action); return; } catch (Exception ex) { Debug.WriteLine("[WARN] UiThread.Send: " + ex.Message); }
             }
 #endif
+#if MAJORSILENCE_FORMS
+            throw new InvalidOperationException("Capture the initialized UI before sending synchronous UI work.");
+#else
             Post(action);
+#endif
         }
 
         /// <summary>Run on the UI thread. Inline if already there. Synchronous for callers that need the result before continuing.</summary>
@@ -123,7 +134,11 @@ namespace DofusFarm.UI
                 try { _main.Invoke(action); return; } catch (Exception ex) { Debug.WriteLine("[WARN] UiThread.SafeInvoke: " + ex.Message); }
             }
 #endif
+#if MAJORSILENCE_FORMS
+            throw new InvalidOperationException("Capture the initialized UI before invoking synchronous UI work.");
+#else
             action();
+#endif
         }
 
         /// <summary>Run on the UI thread and return a value. Inline if already there.</summary>

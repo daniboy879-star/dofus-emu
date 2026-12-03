@@ -11,6 +11,7 @@ namespace DofusFarm.Engine
     {
         private readonly ClientLaunchOptions _options;
         private readonly Action<string> _log;
+        private readonly object _lifecycleGate = new object();
         private PhotinoWindow _window;
 #if !LINUX
         private Thread _thread;
@@ -70,10 +71,15 @@ namespace DofusFarm.Engine
                 _window.RegisterWindowCreatedHandler((sender, args) =>
                 {
                     _nativeCreated = true;
-                    if (_closed) { CloseNativeWindow(); return; }
-                    _ready = true;
-                    try { OnReady?.Invoke(_options.InstanceId); }
-                    catch (Exception ex) { Log("Ready handler error: " + ex.Message); }
+                    lock (_lifecycleGate)
+                    {
+                        if (_closed) { CloseNativeWindow(); return; }
+                        _ready = true;
+                        // Serialize readiness with close notifications so a close
+                        // racing creation cannot leave the backend at Running.
+                        try { OnReady?.Invoke(_options.InstanceId); }
+                        catch (Exception ex) { Log("Ready handler error: " + ex.Message); }
+                    }
                 });
                 _window.RegisterFocusInHandler((sender, args) =>
                 {
@@ -116,11 +122,14 @@ namespace DofusFarm.Engine
 
         private void MarkClosed()
         {
-            _closed = true;
-            _ready = false;
-            foreach (var item in _pendingEvals) item.Value.TrySetResult(null);
-            _pendingEvals.Clear();
-            NotifyClosed();
+            lock (_lifecycleGate)
+            {
+                _closed = true;
+                _ready = false;
+                foreach (var item in _pendingEvals) item.Value.TrySetResult(null);
+                _pendingEvals.Clear();
+                NotifyClosed();
+            }
         }
 
         /// <summary>Fire OnClosed at most once, from whichever path closed the window.</summary>

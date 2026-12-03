@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace DofusFarm.Engine
@@ -442,26 +443,38 @@ namespace DofusFarm.Engine
         public void ExecuteScriptOnInstance(string instanceId, string js)
         {
             if (string.IsNullOrEmpty(instanceId) || string.IsNullOrWhiteSpace(js)) return;
-            if (_windows.TryGetValue(instanceId, out var window)) ExecuteHostScript(window, js);
+            if (_windows.TryGetValue(instanceId, out var window)) _ = ExecuteHostScript(window, js);
         }
 
         public void ExecuteScriptOnAllInstances(string js)
         {
             if (string.IsNullOrWhiteSpace(js)) return;
-            foreach (var window in _windows.Values.ToArray()) ExecuteHostScript(window, js);
+            foreach (var window in _windows.Values.ToArray()) _ = ExecuteHostScript(window, js);
         }
 
-        private void ExecuteHostScript(LinuxClientWindow window, string js)
+        private async Task ExecuteHostScript(LinuxClientWindow window, string js)
         {
-            Task.Run(async () =>
+            try
             {
-                try
+                // ExecuteScriptAsync queues native work without blocking. Start
+                // calls in caller order; a Task.Run per script could reorder them.
+                string result = await window.ExecuteScriptAsync(js, 5000).ConfigureAwait(false);
+                if (result == null) Log("[" + window.InstanceId + "] host script was not acknowledged (window unavailable or timed out)");
+                else
                 {
-                    string result = await window.ExecuteScriptAsync(js, 5000).ConfigureAwait(false);
-                    if (result == null) Log("[" + window.InstanceId + "] host script was not acknowledged (window unavailable or timed out)");
+                    using (var reply = JsonDocument.Parse(result))
+                    {
+                        if (reply.RootElement.ValueKind == JsonValueKind.Object)
+                        {
+                            bool hasError = reply.RootElement.TryGetProperty("__err", out var error);
+                            if (!hasError && reply.RootElement.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False)
+                                hasError = reply.RootElement.TryGetProperty("error", out error);
+                            if (hasError) Log("[" + window.InstanceId + "] host script failed: " + error.ToString());
+                        }
+                    }
                 }
-                catch (Exception ex) { Log("[" + window.InstanceId + "] host script failed: " + ex.Message); }
-            });
+            }
+            catch (Exception ex) { Log("[" + window.InstanceId + "] host script failed: " + ex.Message); }
         }
 
         // Photino windows are not Majorsilence/WinForms forms. Focus callers use
