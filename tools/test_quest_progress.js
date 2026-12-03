@@ -114,21 +114,32 @@ if (fs.existsSync(bundlePath)) {
         'createFinishedQuestsMap'].forEach(function (name) {
         check('the client has ' + name, bundle.indexOf(name) >= 0);
     });
-    // Positive proof of the premise. `setFinishedCountById` has exactly one definition and one
-    // caller, and that caller is the QuestValidatedMessage handler, which writes 1 *after*
-    // `removeActiveQuestById` -- so the property exists only on the finished list, is a
-    // whole-quest flag rather than a step count, and is undefined on every active quest.
+    // Both hidden and standard quests now complete through this setter. Check
+    // every call's meaning rather than a historical count of one caller: each
+    // must write 1 after the same collection moves the quest to its finished list.
     const setDefs = bundle.split('setFinishedCountById=function').length - 1;
     const setAll = bundle.split('setFinishedCountById').length - 1;
-    check('the dead field has one definition and exactly one caller',
-        setDefs === 1 && setAll === 2, setDefs + ' definitions, ' + setAll + ' occurrences');
-    const validate = bundle.indexOf('QuestValidatedMessage');
-    const writeSite = bundle.indexOf('setFinishedCountById(t.questId,1)');
-    check('that caller runs when a quest is completed, not while it is active',
-        writeSite > 0 && validate > 0
-        && bundle.lastIndexOf('removeActiveQuestById', writeSite) > writeSite - 400
-        && bundle.slice(writeSite - 60, writeSite + 200).indexOf('addFinishedQuest') >= 0,
-        'writeSite=' + writeSite + ' validate=' + validate);
+    const calls = [...bundle.matchAll(/([\w$]+(?:\.[\w$]+)*)\.setFinishedCountById\(([\w$]+)\.questId,1\)/g)];
+    check('every setter occurrence is its definition or a completed-quest write',
+        setDefs === 1 && calls.length > 0 && setAll === setDefs + calls.length,
+        setDefs + ' definitions, ' + calls.length + ' completion calls, ' + setAll + ' occurrences');
+    const validate = bundle.indexOf('"QuestValidatedMessage",function(');
+    let handlerEnd = -1, depth = 0, quoted = null;
+    for (let i = bundle.indexOf('{', validate); validate >= 0 && i < bundle.length; i++) {
+        const ch = bundle[i];
+        if (quoted) { if (ch === '\\') i++; else if (ch === quoted) quoted = null; continue; }
+        if (ch === '"' || ch === "'") { quoted = ch; continue; }
+        if (ch === '{') depth++;
+        else if (ch === '}' && --depth === 0) { handlerEnd = i; break; }
+    }
+    check('every completion write follows removal from active and addition to finished',
+        validate >= 0 && handlerEnd > validate && calls.every(call => {
+            if (call.index < validate || call.index >= handlerEnd) return false;
+            const collection = call[1], message = call[2];
+            const remove = bundle.lastIndexOf(collection + '.removeActiveQuestById(' + message + '.questId)', call.index);
+            const finish = bundle.lastIndexOf(collection + '.addFinishedQuest(', call.index);
+            return remove >= validate && finish > remove && call.index - remove < 400;
+        }), calls.map(call => call[1] + ' at ' + call.index).join(', '));
     check('the finished list is what the completion counter is read from',
         bundle.indexOf('getListOfFinishedQuestsId=function') > 0);
 } else {

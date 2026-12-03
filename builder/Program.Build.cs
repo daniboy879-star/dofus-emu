@@ -131,7 +131,10 @@ namespace DofusBuild
             // Emitted only by the resilience rules -- in patch-engine.js and in
             // apply-map-resilience.js, which keep the same strings on purpose. Present means the
             // served bundle is ours; absent means it is the vendor's.
-            const string Witness = "var _seriesDone=!1";
+            const string Witness = "var _seriesDone = false, themeTimer = null;";
+            // A prior patched bundle can survive when Node is unavailable or the
+            // patch step is skipped. Quarantine must still reject that artifact.
+            const string LegacyWitness = "var _seriesDone=!1";
             string js;
             long size;
             try
@@ -147,7 +150,8 @@ namespace DofusBuild
                 Console.WriteLine("  [WARN] cannot read the served bundle: " + ex.Message);
                 return;
             }
-            bool patched = js.IndexOf(Witness, StringComparison.Ordinal) >= 0;
+            bool patched = js.IndexOf(Witness, StringComparison.Ordinal) >= 0
+                || js.IndexOf(LegacyWitness, StringComparison.Ordinal) >= 0;
 
             if (quarantined && patched)
             {

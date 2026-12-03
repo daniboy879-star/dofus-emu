@@ -98,7 +98,7 @@ class LearningServicesTests(unittest.TestCase):
                                    snapshot_path=self.root / "posteriors.json")
         self.assertEqual(restored.events_seen, 80)
         self.assertEqual(restored.get("repair:incomplete:retry").observed(), (40, 40))
-        rows = [json.loads(line) for line in restored.log_path.read_text().splitlines()]
+        rows = [json.loads(line) for line in restored.log_path.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len(rows), 80)
         self.assertEqual(len({(r["meta"]["instance"], r["meta"]["index"]) for r in rows}), 80)
 
@@ -150,9 +150,9 @@ class LearningServicesTests(unittest.TestCase):
             daemon._run_instance(item)
         self.assertEqual(item.state, "error")
         self.assertIsNone(item.pilot)
-        saved = json.loads((self.root / "posteriors.json").read_text())
+        saved = json.loads((self.root / "posteriors.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["events_seen"], 1)
-        self.assertEqual(len((self.root / "experience.jsonl").read_text().splitlines()), 1)
+        self.assertEqual(len((self.root / "experience.jsonl").read_text(encoding="utf-8").splitlines()), 1)
 
     def test_cli_entrypoint_attaches_and_saves_without_running_the_game(self):
         from agent import autopilot
@@ -174,7 +174,7 @@ class LearningServicesTests(unittest.TestCase):
                 patch("agent.jsonio.utf8_console"):
             with self.assertRaisesRegex(RuntimeError, "test failure"):
                 autopilot.main(["--goal", "test", "--instance", "cli", "--dry-run", "--no-memory"])
-        saved = json.loads((self.root / "posteriors.json").read_text())
+        saved = json.loads((self.root / "posteriors.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["events_seen"], 1)
         self.assertTrue((self.root / "objectives.cli.json").exists())
 

@@ -100,23 +100,15 @@ def _empty_catch_count(sources: List[Path]) -> Tuple[int, List[Tuple[str, int]]]
     A block is empty when, after removing comments, nothing remains between the braces --
     which is what makes an exception unobservable rather than handled.
     """
+    # Use the same tested C# lexer as the dedicated hygiene gate. The old raw
+    # text scan counted JavaScript catch blocks embedded in C# string literals.
+    from agent.test_desktop_host_hygiene import _silent_catches, _strip_strings_and_comments
+
     total = 0
     per_file: List[Tuple[str, int]] = []
     for path in sources:
-        text = path.read_text(encoding="utf-8", errors="replace")
-        n = 0
-        for m in re.finditer(r"catch\s*(?:\([^)]*\))?\s*\{", text):
-            i = m.end()
-            depth, j = 1, i
-            while j < len(text) and depth:
-                if text[j] == "{":
-                    depth += 1
-                elif text[j] == "}":
-                    depth -= 1
-                j += 1
-            body = re.sub(r"//[^\n]*|/\*.*?\*/", "", text[i:j - 1], flags=re.S).strip()
-            if not body:
-                n += 1
+        text = _strip_strings_and_comments(path.read_text(encoding="utf-8", errors="replace"))
+        n = len(_silent_catches(text))
         if n:
             per_file.append((path.name, n))
         total += n

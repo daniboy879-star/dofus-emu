@@ -5,6 +5,10 @@ packet through a local proxy that never leaks your address, and drives the game
 with a small language model plus a deterministic planner — including an
 autonomous loop that chooses its own actions and labels the outcome.
 
+**Validation note (2026-12-03):** dated measurements below describe their
+recorded runs. Use the CI run for the commit under review for current checks,
+failures and skips.
+
 ---
 
 ## Table of contents
@@ -417,19 +421,19 @@ Proof, not trust:
 DofusFarm.exe --bundle-selftest
 :: rules: 23
 :: matched: 0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 20 … 31
-:: patched 5,365,614 chars, live 5,365,678<!--f:bundle_chars--> chars
+:: patched 5,365,614 chars, live 5,365,678 chars
 :: RESULT: DIFFERENT
 ```
 
-That is the current file (`bundle-selftest.txt`, re-run 2026-11-11): **all 23 rules
-match and nothing is skipped**. The `rules: 13 / skipped: 4…` sample this section used to
+That is the recorded 2026-11-11 self-test output: **all 23 rules matched and nothing
+was skipped**. It is not a self-test of the current checkout. The `rules: 13 / skipped: 4…` sample this section used to
 show was the 1.74.9 bundle; a "16 matched, 7 skipped" figure also circulated and is
 equally out of date.
 
-`DIFFERENT` is the quarantined state, not a drift. `client-patches.quarantine` keeps the
+`DIFFERENT` described that quarantined state. `client-patches.quarantine` kept the
 **vendor's** bundle on the wire because on 2026-11-04 the 23 rules matched build 3.3.11
 byte-for-byte and still black-screened it (a double-fired series callback). So the two
-counts are meant to disagree until the rules are re-derived and proven in-game.
+counts were meant to disagree until the rules were re-derived and proven in-game.
 
 `IDENTICAL` would mean: applying the shipped rules to the unpatched backup reproduces
 the live patched bundle character for character. If a future client build moves
@@ -815,7 +819,7 @@ rule/model/human disagreement is a training sample.
 
 ```bash
 cd dofus-network
-python -m agent.regression                         # 2,468<!--f:gate_checks--> checks / 0 failed, offline (loop + verifier + tools + dialog + prompt/mob + recovery + waits + dialog labels + label reader + brain autostart + readiness + board replay + calibration/worker gates incl. the enforced promotion bar + the gate-shadow wiring + the priced alternative; delegates node JS suites, `go test` for the relay, the C# host compile and the Kaggle-mirror drift check)
+python -m agent.regression                         # prints this run's checks, failures and skips; exit 0 = green, offline (loop + verifier + tools + dialog + prompt/mob + recovery + waits + dialog labels + label reader + brain autostart + readiness + board replay + calibration/worker gates incl. the enforced promotion bar + the gate-shadow wiring + the priced alternative; delegates node JS suites, `go test` for the relay, the C# host compile and the Kaggle-mirror drift check)
 python -m advisor selftest                         # 91 check sites, offline (knowledge repo only)
 python -m agent.verifier --stats
 python -m agent.verifier --label 98106503 4 failed "the listing never appeared"

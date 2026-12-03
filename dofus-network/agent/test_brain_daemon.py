@@ -6,9 +6,39 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from agent.brain_daemon import BrainDaemon, BrainInstance
+from agent.brain_daemon import BrainDaemon, BrainInstance, stale_modules
 from agent.bridge import local_headers
 from agent.serve import AgentHTTPServer
+
+
+class ModuleCurrencyTests(unittest.TestCase):
+    def test_root_aliases_preserve_stale_detection_and_external_exclusion(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory(prefix="module-currency-") as directory:
+            parent = Path(directory)
+            root = parent / "repo"
+            nested = root / "nested"
+            nested.mkdir(parents=True)
+            edited = root / "edited.py"
+            unchanged = root / "unchanged.py"
+            foreign = parent / "foreign.py"
+            started = 1_700_000_000.0
+            for path in (edited, unchanged, foreign):
+                path.write_text("value = 1\n", encoding="utf-8")
+                modified = started - 60 if path == unchanged else started + 60
+                os.utime(path, (modified, modified))
+            modules = {name: SimpleNamespace(__file__=str(path))
+                       for name, path in (("edited", edited),
+                                          ("unchanged", unchanged),
+                                          ("foreign", foreign))}
+            # A noncanonical lexical root stands for the same directory, just
+            # like a Windows short path expanded by Path.resolve().
+            for alias in (root, nested / ".."):
+                with self.subTest(root=alias):
+                    rows = stale_modules(start=started, modules=modules, root=alias)
+                    self.assertEqual([row["module"] for row in rows], ["edited"])
+                    self.assertEqual(rows[0]["edited_after_start_s"], 60.0)
 
 
 class Pilot:
