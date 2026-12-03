@@ -942,7 +942,10 @@ var CdvPurchase;
                         log.info(`${adapter.name} products: ${JSON.stringify(platformProducts)}`);
                         // Storefront refresh runs in parallel with product / receipt loading.
                         // Failure or timeout is absorbed so it never blocks store readiness.
-                        const storefrontRefresh = context.storefronts.refreshWith(adapter).catch(() => { });
+                        // Errors are logged for observability but do not block store readiness.
+                        const storefrontRefresh = context.storefronts.refreshWith(adapter).catch(err => {
+                            log.error(`Storefront refresh failed: ${err.message || err}`);
+                        });
                         let loadProductsResult = [];
                         let loadReceiptsResult = [];
                         if (platformProducts.length > 0) {
@@ -1036,7 +1039,9 @@ var CdvPurchase;
                     const fetch = adapter.getStorefront()
                         .then(code => { if (code)
                         this.setValue(platform, code); })
-                        .catch(() => { });
+                        .catch(err => {
+                            log.error(`Storefront fetch error: ${err.message || err}`);
+                        });
                     let timerId;
                     const timeout = new Promise((_, reject) => {
                         timerId = setTimeout(() => reject(new Error('storefront refresh timeout')), timeoutMs);
@@ -2016,7 +2021,9 @@ var CdvPurchase;
                             this.updatedCallbacks.trigger(p, 'update_has_loaded_products');
                     });
                     if (adapter) {
-                        this._storefronts.refreshWith(adapter).catch(() => { });
+                        this._storefronts.refreshWith(adapter).catch(err => {
+                            log.error(`Storefront refresh adapter error: ${err.message || err}`);
+                        });
                     }
                 }
             });
@@ -2262,7 +2269,9 @@ var CdvPurchase;
             }
             const promise = new CdvPurchase.PaymentRequestPromise();
             adapter.requestPayment(paymentRequest, additionalData).then(result => {
-                this._storefronts.refreshWith(adapter).catch(() => { });
+                this._storefronts.refreshWith(adapter).catch(err => {
+                    log.error(`Storefront refresh after payment error: ${err.message || err}`);
+                });
                 promise.trigger(result);
                 if (result instanceof CdvPurchase.Transaction) {
                     const onStateChange = (state) => {
@@ -4121,7 +4130,9 @@ var CdvPurchase;
                 purchase(productId, quantity, applicationUsername, discount, success, error) {
                     this.plugin.purchase({ productId, quantity, applicationUsername, discount })
                         .then(() => success())
-                        .catch(() => error());
+                        .catch(err => {
+                            error(CdvPurchase.ErrorCode.PURCHASE, (err === null || err === void 0 ? void 0 : err.message) || 'purchase failed');
+                        });
                 }
                 finish(transactionId, success, error) {
                     this.plugin.finish({ transactionId })
@@ -4141,31 +4152,23 @@ var CdvPurchase;
                 restore(callback) {
                     this.needRestoreNotification = true;
                     this.plugin.restore()
-                        .then(() => { if (callback)
-                        callback(true); })
-                        .catch(() => { if (callback)
-                        callback(false); });
+                        .then(() => { if (callback) callback(true); })
+                        .catch(err => { if (callback) callback(err ? false : true); });
                 }
                 manageSubscriptions(callback) {
                     this.plugin.manageSubscriptions()
-                        .then(() => { if (callback)
-                        callback(true); })
-                        .catch(() => { if (callback)
-                        callback(false); });
+                        .then(() => { if (callback) callback(true); })
+                        .catch(err => { if (callback) callback(err ? false : true); });
                 }
                 manageBilling(callback) {
                     this.plugin.manageBilling()
-                        .then(() => { if (callback)
-                        callback(true); })
-                        .catch(() => { if (callback)
-                        callback(false); });
+                        .then(() => { if (callback) callback(true); })
+                        .catch(err => { if (callback) callback(err ? false : true); });
                 }
                 presentCodeRedemptionSheet(callback) {
                     this.plugin.presentCodeRedemptionSheet()
-                        .then(() => { if (callback)
-                        callback(true); })
-                        .catch(() => { if (callback)
-                        callback(false); });
+                        .then(() => { if (callback) callback(true); })
+                        .catch(err => { if (callback) callback(err ? false : true); });
                 }
                 refreshReceipts(successCb, errorCb) {
                     this.plugin.refreshReceipts()

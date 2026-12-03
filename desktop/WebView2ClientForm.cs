@@ -205,6 +205,7 @@ namespace DofusFarm.Engine
         private static readonly ConcurrentQueue<byte[]> CdnCopyBufferPool = new ConcurrentQueue<byte[]>();
 
         private WebView2 _webView;
+        private Icon _formIcon;
 
         // Every window reports the host process's memory, so reading it once
         // per window every 2 s created N Process objects for the same values.
@@ -695,7 +696,7 @@ namespace DofusFarm.Engine
             try
             {
                 string icoPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app_icon.ico");
-                if (File.Exists(icoPath)) Icon = new Icon(icoPath);
+                if (File.Exists(icoPath)) { _formIcon = new Icon(icoPath); Icon = _formIcon; }
             }
             catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
 
@@ -2151,11 +2152,11 @@ namespace DofusFarm.Engine
                 string webhookUrl = Environment.GetEnvironmentVariable("DOFUS_MOD_WEBHOOK");
                 if (!string.IsNullOrEmpty(webhookUrl))
                 {
-                    Task.Run(() => DispatchDiscordAlert(webhookUrl, _instanceId, _displayName, sender, text, isMod));
+                    Task.Run(() => { try { DispatchDiscordAlert(webhookUrl, _instanceId, _displayName, sender, text, isMod); } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: Discord alert failed: " + ex.Message); } });
                 }
 
                 // Query central Sentinel for threat triage
-                Task.Run(() => QueryCentralSentinel(sender, text, isMod));
+                Task.Run(() => { try { QueryCentralSentinel(sender, text, isMod); } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: Sentinel query failed: " + ex.Message); } });
             }
             catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
         }
@@ -3052,6 +3053,11 @@ namespace DofusFarm.Engine
                     _webView.Dispose();
                     _webView = null;
                 }
+                if (_formIcon != null)
+                {
+                    try { _formIcon.Dispose(); } catch { }
+                    _formIcon = null;
+                }
             }
             base.Dispose(disposing);
         }
@@ -3168,6 +3174,7 @@ namespace DofusFarm.Engine
 
             Controls.Add(_topBar);
 
+            if (_webView != null) { try { _webView.Dispose(); } catch { } _webView = null; }
             _webView = new WebView2
             {
                 Dock = DockStyle.Fill,

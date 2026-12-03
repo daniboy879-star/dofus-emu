@@ -2594,6 +2594,7 @@ namespace DofusFarm.Engine {
                         using (var connectCts = new CancellationTokenSource(TimeSpan.FromSeconds(8))) {
                             ws.ConnectAsync(new Uri(targetWsUrl), connectCts.Token).Wait();
                             if (ws.State != WebSocketState.Open) continue;
+                            try {
                             SendWsJson(ws, "{\"id\":1,\"method\":\"Page.enable\"}");
                             SendWsJson(ws, "{\"id\":2,\"method\":\"Runtime.enable\"}");
                             int msgId = 10;
@@ -2625,6 +2626,10 @@ namespace DofusFarm.Engine {
                                         }
                                     }
                                 }
+                            }
+                            }
+                            finally {
+                                _wsSendLocks.TryRemove(ws, out _);
                             }
                         }
                     } catch (OperationCanceledException) { break; } catch { token.WaitHandle.WaitOne(1500); }

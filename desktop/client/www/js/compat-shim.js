@@ -44,6 +44,7 @@
   function report(text) {
     try {
       console.warn("[compat] " + text);
+      if (typeof window !== 'undefined' && window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
       if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
         window.chrome.webview.postMessage('{"type":"COMPAT_DIAG","text":"'
           + String(text).replace(/["\\]/g, "'") + '"}');

@@ -31,16 +31,13 @@
                 return s || fallback;
             };
             var hostVersion = window.__DF_HOST_VERSION || {};
-            var v = clean(params.get('appVersion'), hostVersion.appVersion || null);
-            var b = clean(params.get('buildVersion'), hostVersion.buildVersion || null);
-            var c = clean(params.get('versionCode'), hostVersion.versionCode || null);
-            // `server` is what the game resolves its socket against. Without it
-            // the client falls back to the page origin (https://dofus.local),
-            // which is a WebView2 virtual host that exists only for HTTP: the
-            // socket then dials a name nothing can route, and the only symptom
-            // is a bare LOGIN_ERROR.
-            window.appInfo = { version: v, identifier: 'com.ankama.dofustouch', build: v, versionCode: c,
-                               server: 'https://dt-proxy-production-login.ankama-games.com' };
+            var v = clean(params.get('appVersion'), hostVersion.appVersion
+                || (window.appInfo && window.appInfo.version) || null);
+            var b = clean(params.get('buildVersion'), hostVersion.buildVersion
+                || window.buildVersion || null);
+            var c = clean(params.get('versionCode'), hostVersion.versionCode
+                || (window.appInfo && window.appInfo.versionCode) || null);
+            window.appInfo = { version: v, identifier: 'com.ankama.dofustouch', build: v, versionCode: c };
             window.buildVersion = b;
         })();
     </script>
@@ -49,34 +46,19 @@
          copy for the Android path. Do not add a <script src> for it here again —
          loading it twice ran the whole agent twice (two FarmBot.init(), two
          connection bindings, one HUD). -->
-    <script type="text/javascript" src="js/cordova-standalone-shim.js?v=2e3ce312e7"></script>
-    <script type="text/javascript" src="js/cdn-relay-shim.js?v=15987b8d29"></script>
-    <script type="text/javascript" src="js/wizassets-shim.js?v=65faafc48f"></script>
-    <script type="text/javascript" src="js/debug-overlay.js?v=fe541ef5f5"></script>
-    <!-- App-compat layer for Ankama's builds: binds by name at the facade and the XHR seam, and
-         runs pristine when it cannot resolve. Must precede build/script.js so the window.dofus
-         trap is installed before the bundle creates it. See js/compat-shim.js. -->
-    <script type="text/javascript" src="js/compat-shim.js?v=cee15f7f57"></script>
+    <script type="text/javascript" src="js/cordova-standalone-shim.js?v=8cc6e7305a"></script>
+    <script type="text/javascript" src="js/cdn-relay-shim.js?v=880a7cd31c"></script>
+    <script type="text/javascript" src="js/compat-shim.js"></script>
 </head>
 <body class="dofusBody">
-    <script type="text/javascript" src="build/script.js?v=6d190ed4cb"></script>
+    <script type="text/javascript" src="build/script.js?v=993874754d"></script>
     <script type="text/javascript">
         (function() {
-            // The game creates the map widgets (mapBorder1/2, screenLeftover, sidebarBackground)
-            // only while the world UI is being built. _resizeUi touches all of them without a
-            // guard, so calling it on the login screen throws on the first setStyles and can
-            // leave a transition half-applied — the black screen after the loading screen.
-            function guiReadyForResize() {
-                var g = window.gui;
-                return !!(window.isoEngine && g && typeof g._resizeUi === 'function' &&
-                          g.playerData && g.mapBorder1 && g.mapBorder2 &&
-                          g.screenLeftover && g.sidebarBackground);
-            }
-
             function syncDimensions() {
-                if (!guiReadyForResize()) return;
                 try {
-                    window.gui._resizeUi();
+                    if (window.gui && typeof window.gui._resizeUi === 'function') {
+                        window.gui._resizeUi();
+                    }
                     if (window.isoEngine && window.isoEngine.mapScene && typeof window.isoEngine.mapScene.requireCompleteRefresh === 'function') {
                         window.isoEngine.mapScene.requireCompleteRefresh();
                     }
@@ -88,15 +70,13 @@
             window.addEventListener('resize', syncDimensions);
             window.addEventListener('orientationchange', syncDimensions);
 
-            // Keep polling until the world UI exists, not merely until `gui` and `isoEngine`
-            // are defined: those appear long before the widgets above.
             var attempts = 0;
             var bootInterval = setInterval(function() {
                 attempts++;
-                if (guiReadyForResize()) {
+                if (window.gui && window.isoEngine) {
                     clearInterval(bootInterval);
                     syncDimensions();
-                } else if (attempts >= 300) {
+                } else if (attempts >= 50) {
                     clearInterval(bootInterval);
                 }
             }, 200);

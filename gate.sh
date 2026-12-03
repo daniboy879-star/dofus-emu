@@ -7,7 +7,8 @@
 # scripts/install-python-ai.sh puts the AI tier when the distro Python is
 # externally managed), and finally PATH.
 #
-#   ./gate.sh                 # full gate
+#   ./gate.sh                 # local gate; JAX/Kaggle training suites are skipped
+#   ./gate.sh --training      # include those training suites (Kaggle/CI runs)
 #   ./gate.sh --list          # what would run
 #   ./gate.sh --only combat   # suites whose path matches
 #   ./gate.sh --strict        # warnings are failures

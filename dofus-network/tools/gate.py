@@ -8,7 +8,8 @@ one exception is ``ADVISORY_SUITES``: those are upgrade-readiness inventories,
 not pass/fail statements about this tree, so their failures are printed and
 counted but do not set the status unless ``--advisory-fails`` is given.
 
-    python tools/gate.py                  # full gate
+    python tools/gate.py                  # local gate (training suites skipped)
+    python tools/gate.py --training       # include the JAX/Kaggle training suites
     python tools/gate.py --list           # what would run
     python tools/gate.py --only combat    # suites whose path matches
     python tools/gate.py --timeout 300    # per-suite ceiling (default 120 s)
@@ -22,6 +23,14 @@ in isolation before it is reported as a failure; the retry is printed and goes
 into --json, so a concurrency artefact is never silently relabelled a pass.
 ``agent.regression`` drives a real client and always runs alone. --jobs 1
 restores the original sequential behaviour exactly.
+
+Training suites are opt-in. The seven suites that import JAX are the local
+witnesses for work we will do on Kaggle GPUs, not statements about the runtime
+this machine can ship today. Excluding them from the default gate keeps a
+missing training wheel from being reported as a fake pass or a fake failure;
+``--training`` puts them back, and naming one suite with ``--only`` also runs
+it. The skipped names are printed and written to ``--json``, so the omission is
+never silent.
 
 The cap of four is measured, not conservative by default: on an 8-CPU / 7.5 GiB
 laptop, eight workers finished in 52 s but tripped a timing-sensitive
@@ -86,6 +95,21 @@ NOT_SUITES = {
 ADVISORY_SUITES = {
     "combat/test_combat_integrity.py",
     "combat/test_effect_id_hardcodes.py",
+}
+
+# Local witnesses for the training/export work that belongs on the Kaggle GPU
+# boxes. They import JAX (directly or through a trainer) and are blocked on a
+# machine with no training stack. Skipping them is a statement about *where*
+# that work runs, not that the suites are bad: `--training` restores them and
+# `--strict --training` makes a missing wheel fail a release run.
+TRAINING_SUITES = {
+    "combat/test_duel_value.py",
+    "combat/test_env_mechanics.py",
+    "combat/test_grid_model.py",
+    "combat/test_grid_train.py",
+    "combat/test_mech_net.py",
+    "combat/test_strike_economy.py",
+    "tools/test_distill_beam.py",
 }
 
 
@@ -172,6 +196,18 @@ def suites(pattern=None):
     return found
 
 
+def explicitly_requested(path, only):
+    """Whether `--only` names this suite rather than merely a directory it lives in."""
+    if not only:
+        return False
+    return only == path.relative_to(ROOT).as_posix() or only in path.name
+
+
+def training_suite(path):
+    """Whether this path is one of the deferred Kaggle/JAX training suites."""
+    return path.relative_to(ROOT).as_posix() in TRAINING_SUITES
+
+
 def run(command, cwd, timeout, env):
     started = time.time()
     try:
@@ -256,6 +292,8 @@ def main(argv=None):
     parser.add_argument("--list", action="store_true", help="print the suites and stop")
     parser.add_argument("--skip-regression", action="store_true",
                         help="run only the test_*.py suites")
+    parser.add_argument("--training", action="store_true",
+                        help="include the JAX/Kaggle training suites skipped by default")
     parser.add_argument("--verbose", action="store_true", help="show passing output too")
     parser.add_argument("--strict", action="store_true",
                         help="treat suites blocked by a missing optional dependency as failures")
@@ -272,19 +310,33 @@ def main(argv=None):
 
     only = args.only or ""
     steps = []                                     # (label, command, seconds or None)
+    skipped_training = []
     if (not only or "kaggle" in only) and (ROOT / "kaggle" / "toolkit").is_dir():
         steps.append(("toolkit mirror", drift_check(), None))
     for path in suites(args.only):
-        steps.append((path.relative_to(ROOT).as_posix(), command_for(path), None))
+        label = path.relative_to(ROOT).as_posix()
+        if (training_suite(path) and not args.training
+                and not explicitly_requested(path, only)):
+            skipped_training.append(label)
+            continue
+        steps.append((label, command_for(path), None))
     if not args.skip_regression and (not only or "regression" in only):
         steps.append(("agent.regression", command_for(ROOT / "agent" / "regression.py"),
                       args.regression_timeout))
 
     if args.list:
         for label, _command, budget in steps:
-            tag = "  [advisory]" if label in ADVISORY_SUITES else ""
+            tags = []
+            if label in ADVISORY_SUITES:
+                tags.append("advisory")
+            if label in TRAINING_SUITES:
+                tags.append("training")
+            tag = "  [%s]" % ", ".join(tags) if tags else ""
             print("%s%s%s" % (label, "" if budget is None else "  [%ss]" % budget, tag))
-        print("\n%d step(s)" % len(steps))
+        for label in skipped_training:
+            print("%s  [training, skipped]" % label)
+        print("\n%d step(s), %d training suite(s) skipped" % (
+            len(steps), len(skipped_training)))
         return 0
 
     results, failures, blocked, advisory_failed = [], [], [], []
@@ -394,6 +446,11 @@ def main(argv=None):
               % (len(blocked), ", ".join(names)))
         for label, _name in blocked:
             print("  " + label)
+    if skipped_training:
+        print("%d training suite(s) skipped (--training includes them for Kaggle/CI):"
+              % len(skipped_training))
+        for label in skipped_training:
+            print("  " + label)
     if advisory_failed:
         print("\n%d advisory (upgrade-readiness inventory -- not gating; "
               "--advisory-fails changes that):" % len(advisory_failed))
@@ -408,7 +465,8 @@ def main(argv=None):
         target.write_text(json.dumps({"results": results, "seconds": round(elapsed, 2),
                                       "failed": len(failures),
                                       "blocked": len(blocked),
-                                      "advisory": len(advisory_failed)}, indent=2),
+                                      "advisory": len(advisory_failed),
+                                      "skipped_training": skipped_training}, indent=2),
                           encoding="utf-8")
         print("report: %s" % target)
 
