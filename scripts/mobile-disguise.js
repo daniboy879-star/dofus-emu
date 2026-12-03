@@ -2307,6 +2307,11 @@
                                 let a = arguments[1];
                                 if (a && typeof a === 'object') {
                                     row.keys = Object.keys(a).slice(0, 8);
+                                    // Protocol message name for message-shaped payloads
+                                    // (emit name is often 'data'). Bounded scalars only.
+                                    if (typeof a._messageType === 'string') {
+                                        row.messageType = a._messageType;
+                                    }
                                 }
                                 cmIn.push(row);
                                 if (cmIn.length > 80) cmIn.splice(0, cmIn.length - 60);
@@ -11138,6 +11143,51 @@
             },
             'debug.version': function() {
                 return _agentResult(true, { build: window.__agentBuild || AGENT_BUILD });
+            },
+            // --- test harness send path (gated; emulator/private server only) ---
+            // Raw protocol send is the one directive that can mutate a live world,
+            // so it is off by default and needs THREE independent opt-ins:
+            //   1. window.__agentAllowRawSend === true  (set via debug.allow_raw_send)
+            //   2. args.confirm strictly equals args.name (no accidental sends)
+            //   3. the caller passed a real message name
+            // harness.js refuses to set the flag while the peer looks like Ankama
+            // production (see connection_info / ankama-games.com host check).
+            'debug.raw_send': function(args) {
+                if (window.__agentAllowRawSend !== true) {
+                    return _agentResult(false, null, 'raw send disabled: __agentAllowRawSend !== true');
+                }
+                const name = args && args.name ? String(args.name) : '';
+                if (!name) return _agentResult(false, null, 'missing name');
+                if (args.confirm !== name) {
+                    return _agentResult(false, null, 'confirm must exactly equal name');
+                }
+                const payload = (args.payload && typeof args.payload === 'object') ? args.payload : {};
+                try {
+                    const sent = _cmSend(name, payload);
+                    return _agentResult(true, { name: name, sent: sent });
+                } catch (e) {
+                    return _agentResult(false, null, 'send failed: ' + e);
+                }
+            },
+            'debug.allow_raw_send': function(args) {
+                const allow = !!(args && args.allow);
+                window.__agentAllowRawSend = allow;
+                return _agentResult(true, { allow_raw_send: allow });
+            },
+            'debug.connection_info': function() {
+                const out = {};
+                try {
+                    const cm = window.dofus && window.dofus.connectionManager;
+                    out.cm_keys = cm ? Object.keys(cm).slice(0, 60) : null;
+                    const c = cm && (cm.connection || cm._connection || cm.socket || cm.transport);
+                    if (c) {
+                        out.conn_keys = Object.keys(c).slice(0, 60);
+                        out.url = c.url || c.href || null;
+                        out.host = c.host || (c.socket && c.socket.host) || null;
+                    }
+                } catch (e) { out.error = String(e); }
+                try { out.href = location.href; } catch (e2) {}
+                return _agentResult(true, out);
             },
             'debug.probe': function() {
                 const out = {};

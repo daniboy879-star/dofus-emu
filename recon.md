@@ -1,5 +1,24 @@
 # STEP 1 — RECON: Dofus Touch client build 1.75.0
 
+## STEP 0 addendum — current run (measured 2026-12-03)
+
+Host type for the currently running client is **neither (A) nor (B) as defined**: it is a
+real JS client rendered by **WebKitGTK 4.1 via Photino**, not Chromium. There is **no CDP
+endpoint on 9222** (`curl http://127.0.0.1:9222/json/version` → connection refused) and no
+Chromium process. `Network.webSocket*` is therefore unavailable.
+
+Observable surfaces on this host:
+- In-page JS via the app's own agent bridge: `POST http://127.0.0.1:8893/directive`
+  (Bearer secret in `~/.local/share/DofusFarm/local_secret`), which runs
+  `window.__agentDirective(...)` inside the page.
+- `window.dofus.connectionManager.sendMessage` / the client's `_messageType` bus.
+- Local relay `dofus-net-proxy` on `127.0.0.1:8880` (HTTP/TLS proxy, not a frame logger).
+- Process-level sockets: `WebKitNetworkProcess` holds the game TLS connection
+  (observed ESTAB 192.168.1.22:42852 → 54.81.172.35:443).
+
+The "CDP on Chromium 158" paragraph below describes an earlier standalone run and does not
+match the current process tree.
+
 ## Host type: (A) REAL WEB CLIENT
 
 Confirmed via CDP on Chromium 158.0.8127.107. The Dofus Touch Cordova bundle is served
