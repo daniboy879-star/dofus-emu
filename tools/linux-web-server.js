@@ -211,6 +211,30 @@ const server = http.createServer(async (req, res) => {
         inject += `<script src="${src}"></script>`;
       }
       if (wantsAgent) {
+        inject += '<script>(function(){'
+          + 'var TRIES_KEY="dfAutoLoginTries",LAST_KEY="dfAutoLoginLast";'
+          + 'function getGuest(){try{var r=localStorage.getItem("dofus.1");var p=r?JSON.parse(r):null;var g=p&&p["all#guestAccount"];return (g&&g.login&&g.password)?g:null;}catch(e){return null;}}'
+          + 'function inWorld(){try{var pd=window.gui&&window.gui.playerData;var id=(pd&&pd.characterBaseInformations&&pd.characterBaseInformations.id)||(pd&&pd.id);return id!=null&&id!==0;}catch(e){return false;}}'
+          + 'function loginVisible(){try{var ls=window.gui&&window.gui.loginScreen;var sp=window.gui&&window.gui.splashScreen;return !!(ls&&ls.isVisible&&ls.isVisible()&&(!sp||!sp.isVisible||!sp.isVisible()));}catch(e){return false;}}'
+          + 'function closeFailPopups(){try{var els=document.querySelectorAll(".ConfirmPopup .Button,.ConfirmPopup button,.PopupAbstract .Button");for(var i=0;i<els.length;i++){var t=(els[i].innerText||"").trim().toLowerCase();if(t==="ok"||t==="close"||t==="no"||t==="cancel"){var pop=els[i].closest(".ConfirmPopup,.PopupAbstract,.simplePopup");if(pop){var txt=(pop.innerText||"").toLowerCase();if(txt.indexOf("connection failed")>=0||txt.indexOf("unable to log in")>=0||txt.indexOf("new version")>=0){els[i].click();return true;}}}}}catch(e){}return false;}'
+          + 'function doLogin(){var g=getGuest();if(!g)return "no-guest";var ls=window.gui&&window.gui.loginScreen;if(!ls)return "no-ls";if(typeof ls._login==="function"){try{ls._login({account:g.login,password:g.password});return "login";}catch(e){}}if(typeof ls.playWithGuest==="function"){try{ls.playWithGuest();return "play";}catch(e){}}return "no-method";}'
+          + 'var tries=0;try{tries=parseInt(sessionStorage.getItem(TRIES_KEY)||"0",10)||0;}catch(e){}'
+          + 'var timer=setInterval(function(){'
+          + '  try{'
+          + '    if(inWorld()){clearInterval(timer);return;}'
+          + '    closeFailPopups();'
+          + '    if(!loginVisible())return;'
+          + '    var g=getGuest(); if(!g)return;'
+          + '    var now=Date.now(); var last=0; try{last=parseFloat(sessionStorage.getItem(LAST_KEY)||"0")||0;}catch(e){}'
+          + '    if(now-last<20000)return;'
+          + '    if(tries>=8){clearInterval(timer);console.log("[AutoLogin] gave up after 8 tries");return;}'
+          + '    tries++; try{sessionStorage.setItem(TRIES_KEY,String(tries));sessionStorage.setItem(LAST_KEY,String(now));}catch(e){}'
+          + '    console.log("[AutoLogin] attempt "+tries+"/8 for "+g.login);'
+          + '    doLogin();'
+          + '  }catch(e){}'
+          + '},3000);'
+          + 'console.log("[AutoLogin] watcher installed");'
+          + '})();</script>';
         inject += '<script src="/__agent/contracts.generated.js"></script><script src="/__agent/mobile-disguise.js"></script>';
       }
       if (inject) {

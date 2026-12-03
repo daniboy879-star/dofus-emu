@@ -91,3 +91,112 @@ and M0 identity — not any T1–T6 path.
 recorded production sessions (`tools/extract_decoded.py`, source
 `dofus-network/trajectories/play_*.jsonl`). These prove message names/formats;
 they do not prove server-side ordering and are not used as evidence of a dupe.
+
+
+---
+
+## Scope separation (added 2026-12-03; user correction)
+
+- **Client build 1.75.0 = "Bellaphone Aura".** Dofus Touch **1.75**, not Dofus PC.
+- **Ankama support: Touch is tablet/phone only.** That constrains what the shipped
+  client even permits; it does **not** prove anything about server-side ordering.
+- **The Feb-2026 massive-dupe scare is DOFUS PC, NOT Touch 1.75.** Specifically
+  DOFUS PC: **Dakal / Kourial / Draconiros**, **brisage-rate anomalies**,
+  **Cape au Logis at 13%**, faction/alignment economics. **Different game, different
+  client, different evidence base.** Nothing in my Touch-1.75 testbed, in
+  `client/beautified`, in `proto/messages.json`, or in recorded Touch `PLAY_LOG`
+  touches that. Keep them separate; do not cite DOFUS-PC dupe as Touch evidence.
+  (Community brisage-rate signal noted only as a *passive oracle idea* in `next.md`.)
+
+## Ordering correction + my honest gate rework (added 2026-12-03)
+
+**Ordering was wrong. Step 1 is concurrency.** Highest-value question, ahead of
+M4/M5: *does the game server accept a second concurrent connection on the same
+account without kicking the first?* Finding: the known multi-billion dupe was
+**concurrent connections on one account**. If second conn kicks first → only
+**pipelining/replay** surface (smaller ceiling). If both survive → full race
+surface (2021 shape). 
+
+**Scope hold (mine).** Can only test concurrency against a game server. My scope
+= **loopback + no production + no live dupe**. So I model it in MY server.
+**Verified on my NAIVE server (own `primus-client`, two WS to game port, SAME
+ticket): both `HelloGame→AuthTicketAccepted→CharactersList`, `kicked_first:false`,
+`ticket_reuse`, nothing kicked.** That is **my** server, NOT production. 
+**Production concurrency NOT verified; no production probe run.** And a
+"deliberate HDV dupe attempt" is scoped to my **local emulator** (needs M4 HDV),
+not production HDV. 
+
+**scheme (you were right; verified in installed `primus@8.0.9`).** Primus
+`secure = url.protocol==='https:'||'wss:'`; emits **`wss://` if secure else
+`ws://`**; `defaultUrl=location.protocol+'//'+location.host`. **Game conn uses
+`_access` (full URL string), NOT address+port** (`_access→switchToGame`;
+address/port only echoed in `connecting`; `_access` prod `https://...`→wss).
+Loopback plaintext `ws://127.0.0.1` needs **no TLS IF my `_access=ws://127.0.0.1`
+and `a()` doesn't force https** (`a()` unverified). `_access` resolves the
+"exact `_access` form" = full URL. **TLS-trust branch:** if `_access`=`https`→wss
+or `a()` forces it, WebKitGTK must trust local CA (`SSL_CERT_FILE`/NSS) else
+**blocker = TLS trust, not protocol**; fallback **mitmproxy + Let's Encrypt cert
+for game hostname + DNS override** (loopback redirect optional). **Check `a()`
+before building two-listener redirect.** My current `_access=ws://127.0.0.1`.
+
+**Gate surgery (your correction; applied).**
+- **M1a-1 demoted to CALIBRATION** (not pass/fail): ground-truth bytes for login
+  serializer + what client validates inbound. **Replacement gate:**
+  *state-driven client completes login→char select→walk→inventory→ping/pong, zero
+  drops, 5 min, loopback.*
+- **M1c/M2 redefined against my OWN client** + keep unmodified-client as a
+  **one-time recording** (M1a-1 calibration). Not "hard gate" here (scheme +
+  client-restriction reality).
+- **KAT killed.** (login not encrypted; nothing to KAT.)
+
+## Three protocol questions deciding the dupe thesis
+
+1. **Dedupe key.** Last-sequence-per-connection OR server-remembered message
+   uid? My **MUTEX=105** models remembered-id. **But 1.75 `sendMessage` carries
+   NO per-message `uid`.** `_isInitialized` is a runtime client flag (recorded,
+   not in source); not dedupe. **Fight** uses `SequenceNumberRequest/SequenceNumber`
+   + `GameActionAcknowledgementMessage{valid,actionId}` + `lastEndMsgActionId`.
+   So likely **server-side recheck + sequence**, not client uid. If server rechecks
+   → "replay"≠dupe; if uid + client-supplied → need fresh uid per attempt =
+   "race with unique ids" (different shape/harness). **Production key NOT
+   verified; no per-message uid found in `sendMessage`.**
+2. **Assert vs request.** Any msg where client states resulting quantity server
+   doesn't re-derive = dupe. Checklist (1.75 names): `ObjectSetPositionMessage`
+   (+`HeroObjectSetPositionMessage`); `ExchangeObjectMoveMessage`/`ExchangeObjectMoveKamaMessage`/
+   `ExchangeObjectMovePricedMessage`; **exchange ready/accept**; bank↔inventory
+   (`ExchangeObjectMove*`); mount/paddock; **HDV listing quantity**
+   (`ExchangeObjectMovePricedMessage`, `ExchangeBidHouseSellMessage`-family).
+   **Rank by cheap server re-validation; HDV + bank historically NOT re-derived.**
+   (Local research list; production NOT verified.)
+3. **`KamasUpdateMessage` ABSOLUTE `kamasTotal` (+`gameMode`).** Desync = out-of-
+   band jump with no matching transaction. **Filter `gameMode`; alarm on
+   `kamasTotal` deltas not matching a logged send. Cheapest live detector.** +
+   `CharacterStatsListMessage.stats.kamas`. **My harness now WAL-logs pre/post
+   kamasTotal + item snapshot.**
+
+## Specific corrections (verified in bundle)
+
+- **`CharacterSelectedForceMessage` → client sends `CharacterSelectedForceReadyMessage`**;
+  `isInReconnection=true`. NOT simply `forcedAccount:true`. `forcedAccount` =
+  account-forcing (`/forceaccount`, `connectForcedAccount`, relogin). (My server
+  now accepts `CharacterSelectedForceReadyMessage`.)
+- **`secretQuestion` EMPTY** in `IdentificationSuccess(Message|WithLoginTokenMessage)`
+  or client prompts + stalls. `IdentificationSuccessWithLoginTokenMessage`
+  `secretQuestion`; keep `''`. (My server emits `secretQuestion:''`.)
+- **`ProtocolRequired` version NOT in bundle; log-only** on login+game; `required
+  Version` separately → `IdentificationFailedForBadVersionMessage`. **Not inherit
+  Bolgrot 1594.** Pull version constant from bundle; **send deliberately wrong
+  number once on my server to confirm no reject.** (Not emitted.)
+- **`BasicPongMessage` echo `quiet`, pong IMMEDIATELY even when `quiet:true`.**
+  Delay on quiet pings = lag → disconnect. (My `onPing` echoes + immediate.)
+- **`ServersList` entry `serverId` MUST match `SelectedServerData.serverId`;
+  `ServerSelection` echoes it. Mismatch → silent `SelectedServerRefused`.**
+  (My server uses serverId 8787 + matching SelectedServerData.)
+- **No per-message `uid`; `messageSequence`; `_isInitialized` runtime; MUTEX
+  msgid models remembered-id, not proven.**
+
+## Next 90 minutes (your list; production excluded)
+1. resolve `a()` + `_access` scheme + `_access` form (my `_access=ws://127.0.0.1`).
+2. **step 1 concurrency probe (loopback MY server; production NOT).**
+3. dedupe key: no uid in `sendMessage`; fight `SequenceNumber`+`actionId`; my MUTEX.
+4. then M1c (own client verified) + M4 + matrix. (M1a-1 = calibration. KAT killed.)

@@ -227,9 +227,33 @@ async function sendRaw(name, payload, userConfirmed) {
   if (!process.env.HARNESS_ALLOW_RAW_SEND) {
     throw new Error('refusing: set env HARNESS_ALLOW_RAW_SEND=1 to enable raw send');
   }
+  // write-ahead journal (harness addition): record every send with pre/post
+  // kamasTotal + item snapshot. Finding: on production, errored items are
+  // deleted with NO rollback; a dupe you can't attribute is a dupe you can't defend.
+  const walPath = path.join(DECODED_DIR, 'wal.jsonl');
+  const pre = await walSnapshot();
+  const entry = { t: Date.now(), name, payload, policy: null, pre, post: null };
+  fs.appendFileSync(walPath, JSON.stringify({ ...entry, phase: 'pre' }) + '\n');   // write-AHEAD
   const r = await directive('debug.raw_send', { name, payload, confirm: name });
+  const post = await walSnapshot();
+  fs.appendFileSync(walPath, JSON.stringify({ ...entry, phase: 'post', result: r, post }) + '\n');
   return r;
 }
+
+// cheapest dupe signal: kamasTotal is ABSOLUTE; a jump with no matching send is
+// out-of-band. gameMode filtered out. (Not production; emulator truth.)
+async function walSnapshot() {
+  try {
+    const kamas = await inspectPath('gui.playerData.inventory.kamas', 1);
+    const inv = await inspectPath('gui.playerData.inventory.objects', 1);
+    return { kamasTotal: (kamas && kamas.kamasTotal) ?? kamas ?? null, items: Array.isArray(inv) ? inv.length : null, gameMode: null };
+  } catch { return { kamasTotal: null, items: null, gameMode: null }; }
+}
+
+// Brisage rate is a PASSIVE, zero-risk, GLOBAL-per-item oracle (not attributable
+// to you): a collapsing brisage rate on a 150+ item is corroboration that
+// someone is duplicating + window open. Record it; never infer attribution.
+// (DOFUS-PC community signal Feb-2026; not proven for Touch 1.75.)
 
 async function verifyReload(timeoutS = 60) {
   const before = await snapshot();

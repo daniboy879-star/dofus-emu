@@ -146,10 +146,10 @@ NOT the minified `build/script.js` + sparse PLAY_LOG I'd searched) proves:
 **Transport precise:** `connectionManager.sendMessage(n,d)`→`primus.write({call:'sendMessage',data:{type:n,data:d}})`; `send(c,d)`→`primus.write({call:c,data:d})`. `open`→`connecting`. `SelectedServerDataMessage._access`→`switchToGame`. **KamasUpdateMessage `kamasTotal`+`gameMode`.** `moneyGoultinesAmountSuccess/Request`,`GoultinesGivenMessage`.
 **KamasUpdate + ordering + source locations** in `proto/contract.md`,`proto/framing.md`.
 
-**M1a-1 STILL BLOCKED:** Primus lib `/build/primus.js` CDN-served not on disk; instance module-scoped; no arbitrary eval; can't read `.toString()`; no raw capture installed + can't reload+prove; **Primus raw WS framing unrecoverable offline.** `kind+u32BE+len+payload`=app `wire/` capture not raw Primus WS. **Real `login` capture (synthetic=false) NOT produced.** Built `server/src/stub.mjs` (HelloConnect-only, loopback, emits kind+u32BE+len+JSON, holds, logs raw, captures `wire/real/`, UNVERIFIED against real Primus) — mechanism real, can't elicit from real client here. No production.
+**M1a-1 demoted to CALIBRATION (not pass/fail); still no unmodified client + real `login`:** Primus lib `/build/primus.js` CDN-served not on disk; instance module-scoped; no arbitrary eval; can't read `.toString()`; no raw capture installed + can't reload+prove; **Primus raw WS framing unrecoverable offline.** `kind+u32BE+len+payload`=app `wire/` capture not raw Primus WS. **Real `login` capture (synthetic=false) NOT produced.** Built `server/src/stub.mjs` (HelloConnect-only, loopback, emits kind+u32BE+len+JSON, holds, logs raw, captures `wire/real/`, UNVERIFIED against real Primus) — mechanism real, can't elicit from real client here. No production.
 **M1a-2 DONE:** `synthetic`+`source` provenance; real→`wire/real/`, synthetic→`wire/fixtures/`; `wire_read --require-real` (exit 3 when no synthetic=false); `--synthetic any|only|exclude`. `wire/real/` empty.
 **M1a-3 DONE (offline disk extraction):** cipher chain, inbound handling, `KamasUpdate`, `login`, source locations; `proto/framing.md`,`proto/contract.md`.
-**M1a-4 (crypto KAT) reduces to:** login not encrypted; nothing to KAT; replay-real-`login` impossible (no real capture). Not faked.
+**M1a-4 (KAT) KILLED:** login not encrypted; no protocol crypto; nothing to KAT; replay-real-`login` impossible (no real capture). Not faked.
 **M1c/M2 NOT implemented.** T1–T6 UNSUPPORTED. No production.
 
 ---
