@@ -71,6 +71,16 @@ namespace DofusFarm.Engine
                 try { _window.SetMaximized(true); } catch { }
 
                 _ready = true;
+
+                // accounts.txt is the guest pool. The Windows host consumes it in
+                // WebView2ClientForm (pref `all#guestAccount` + playWithGuest), but
+                // the Linux window never did, so the profile had no stored guest and
+                // __dfRegisterGuest fell through to _createGuest -> the broken
+                // /ankama-guest/authorize popup. Seed the same pref and play it: the
+                // client then authenticates login/password over HAAPI
+                // (POST /Ankama/v5/Api/CreateApiKey) and never touches the browser flow.
+                StartGuestSeedAndLogin();
+
                 _window.WaitForClose();
             }
             catch (Exception ex)
@@ -117,6 +127,15 @@ namespace DofusFarm.Engine
                 baseUrl += "&hostshim=1";
             if (baseUrl.IndexOf("instance=", StringComparison.OrdinalIgnoreCase) < 0 && !string.IsNullOrEmpty(_options.InstanceId))
                 baseUrl += "&instance=" + Uri.EscapeDataString(_options.InstanceId);
+            // The Linux launcher has no APK metadata resolver, and the shipped
+            // build reports 1.75.0, which the live servers reject with
+            // INCOMPATIBLE_APP_VERSION. standalone.html feeds this param into
+            // window.appInfo.version, the value the login handshake advertises.
+            if (baseUrl.IndexOf("appVersion=", StringComparison.OrdinalIgnoreCase) < 0)
+                baseUrl += "&appVersion=" + Uri.EscapeDataString(
+                    string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DOFUS_APP_VERSION"))
+                        ? "4.0.0"
+                        : Environment.GetEnvironmentVariable("DOFUS_APP_VERSION"));
             return baseUrl;
         }
 
@@ -165,6 +184,21 @@ namespace DofusFarm.Engine
                     return;
                 }
 
+                // The guest token exchange asks the host to perform POST /token:
+                // the in-page fetch cannot carry the popup's SameSite=Lax
+                // aws-waf-token cookie. OAuthLoginForm.cs does the same, reading
+                // CODE_VERIFIER from the game page (script.js stores it in
+                // localStorage next to WEBAUTH_TYPE).
+                if (message.Contains("\"type\":\"webauth_exchange\"") || message.Contains("\"type\": \"webauth_exchange\""))
+                {
+                    string code = ExtractJsonStringValue(message, "code");
+                    if (!string.IsNullOrEmpty(code))
+                    {
+                        StartGuestExchange(code);
+                    }
+                    return;
+                }
+
                 if (message.Contains("\"type\":\"CONSOLE_LOG\"")) return; // noisy
 
                 // Forward other messages as log for visibility
@@ -179,54 +213,248 @@ namespace DofusFarm.Engine
             }
         }
 
+        /// <summary>
+        /// Seed the pool's visitor identity into the page exactly where the bundle
+        /// reads it (`dofus.1` -> `all#guestAccount`) and press the client's own
+        /// playWithGuest(). playWithGuest() calls _login({account,password}) ->
+        /// startLoginProcess -> Haapi.login(), which creates the HAAPI key with
+        /// POST /Ankama/v5/Api/CreateApiKey and joins the game. No web auth, no
+        /// /authorize, no code/verifier handshake.
+        /// </summary>
+        private void StartGuestSeedAndLogin()
+        {
+            string login = _options != null ? _options.AccountLogin : null;
+            string password = _options != null ? _options.AccountPassword : null;
+            if (string.IsNullOrEmpty(login) || string.IsNullOrEmpty(password)) return;
+
+            Task.Run(async () =>
+            {
+                string loginJs = JsonQuote(login);
+                string passJs = JsonQuote(password);
+
+                // Keep an identity this profile already registered; otherwise take
+                // the pool entry. Account isolation depends on the profile keeping
+                // its own guest across reloads.
+                string seedScript =
+                    "(function(){try{" +
+                    " var raw=localStorage.getItem('dofus.1');var p={};" +
+                    " if(raw){try{p=JSON.parse(raw)||{};}catch(e){p={};}}" +
+                    " var ex=p['all#guestAccount'];" +
+                    " if(ex&&ex.login&&ex.password) return 'exists:'+ex.login;" +
+                    " p['all#guestAccount']={login:" + loginJs + ",password:" + passJs + "};" +
+                    " localStorage.setItem('dofus.1',JSON.stringify(p));" +
+                    " return 'seeded:'+" + loginJs + ";" +
+                    "}catch(e){return 'err:'+e;}})()";
+
+                bool seeded = false;
+                for (int i = 0; i < 120 && !_closed; i++)
+                {
+                    string r = UnquoteJs(await ExecuteScriptAsync(seedScript, 2500));
+                    if (!string.IsNullOrEmpty(r))
+                    {
+                        if (r.StartsWith("seeded:", StringComparison.Ordinal) ||
+                            r.StartsWith("exists:", StringComparison.Ordinal))
+                        {
+                            Log("guest seed: " + r);
+                            seeded = true;
+                            break;
+                        }
+                    }
+                    await Task.Delay(500);
+                }
+                if (!seeded)
+                {
+                    Log("guest seed: page never accepted the visitor identity");
+                    return;
+                }
+
+                // The bundle re-writes dofus.1 (changelog prefs) right after the
+                // seed, and the pref manager caches guestAccount=null, so a later
+                // playWithGuest() still throws. Call the same entry point it does,
+                // _login({account,password}), with the pool credentials. Also
+                // re-write the pref so the client's own UI agrees on the identity.
+                string playScript =
+                    "(function(){try{" +
+                    " var gui=window.gui;var ls=gui&&gui.loginScreen;" +
+                    " if(!ls) return 'no-login-screen';" +
+                    " if(typeof ls.isVisible==='function'&&!ls.isVisible()) return 'hidden';" +
+                    " var splash=gui&&gui.splashScreen;" +
+                    " if(splash&&typeof splash.isVisible==='function'&&splash.isVisible()) return 'splash';" +
+                    " var pd=gui&&gui.playerData;" +
+                    " var chId=(pd&&pd.characterBaseInformations&&pd.characterBaseInformations.id)||(pd&&pd.id);" +
+                    " if(chId!=null&&chId!==0) return 'in-world';" +
+                    " if(sessionStorage.getItem('dfSeedPlayed')==='1') return 'already';" +
+                    " try{var raw=localStorage.getItem('dofus.1');var p={};" +
+                    "   if(raw){try{p=JSON.parse(raw)||{};}catch(e){p={};}}" +
+                    "   p['all#guestAccount']={login:" + loginJs + ",password:" + passJs + "};" +
+                    "   localStorage.setItem('dofus.1',JSON.stringify(p));}catch(e){}" +
+                    " var res;" +
+                    " if(typeof ls._login==='function'){res=ls._login({account:" + loginJs + ",password:" + passJs + "});}" +
+                    " else if(typeof ls.playWithGuest==='function'){res=ls.playWithGuest();}" +
+                    " else return 'no-login-method';" +
+                    " sessionStorage.setItem('dfSeedPlayed','1');" +
+                    " return 'played:'+" + loginJs + ";" +
+                    "}catch(e){return 'err:'+e;}})()";
+
+                for (int i = 0; i < 240 && !_closed; i++)
+                {
+                    string r = UnquoteJs(await ExecuteScriptAsync(playScript, 2500));
+                    if (!string.IsNullOrEmpty(r))
+                    {
+                        if (r.StartsWith("played:", StringComparison.Ordinal))
+                        {
+                            Log("guest login: " + r);
+                            WatchGuestLogin(login);
+                            return;
+                        }
+                        if (r == "already" || r == "in-world")
+                        {
+                            Log("guest login: " + r);
+                            return;
+                        }
+                        if (r.StartsWith("err:", StringComparison.Ordinal))
+                        {
+                            Log("guest login: " + r);
+                        }
+                    }
+                    await Task.Delay(500);
+                }
+                Log("guest login: login screen never became ready");
+            });
+        }
+
+        /// <summary>Report whether the press actually reached the world.</summary>
+        private void WatchGuestLogin(string login)
+        {
+            Task.Run(async () =>
+            {
+                string script =
+                    "(function(){try{" +
+                    " var pd=window.gui&&window.gui.playerData;" +
+                    " if(!pd) return 'no-data';" +
+                    " var id=(pd.characterBaseInformations&&pd.characterBaseInformations.id)||pd.id;" +
+                    " if(id!=null&&id!==0) return 'id:'+id;" +
+                    " return 'waiting';" +
+                    "}catch(e){return 'err:'+e;}})()";
+                for (int i = 0; i < 180 && !_closed; i++)
+                {
+                    string r = UnquoteJs(await ExecuteScriptAsync(script, 2500));
+                    if (!string.IsNullOrEmpty(r) && r.StartsWith("id:", StringComparison.Ordinal))
+                    {
+                        Log("guest login: " + login + " reached the world (" + r + ")");
+                        return;
+                    }
+                    await Task.Delay(1000);
+                }
+                Log("guest login: " + login + " never reached the world");
+            });
+        }
+
+        /// <summary>
+        /// Open the Ankama guest-login page in a real browser, mirroring
+        /// desktop/OAuthLoginForm.cs: a persistent per-instance profile (a fresh
+        /// profile is a brand-new device to the WAF), the engine's own consistent
+        /// UA (the guest popup deliberately does NOT force a mobile UA -- a mobile
+        /// identity on a desktop engine is exactly what the bot challenge looks
+        /// for; OAuthLoginForm.cs forces the clean desktop UA for guest URLs), and
+        /// the instance proxy when one is wired. The code is captured three ways so
+        /// the "Continue" step stops doing nothing:
+        ///   1. the OS dofustouch:// handler writes /tmp/dofustouch_oauth_callback.txt
+        ///      (LinuxProgram.cs --oauth-callback);
+        ///   2. a curl-style handler deposits it at the local /__oauth_poll;
+        ///   3. the page reaches login-authorized?...code= and the DevTools tab
+        ///      URL carries the code -- the Linux equivalent of the Windows
+        ///      "CONTINUE produced no deep link; dispatching directly" fallback.
+        /// The URL is then handed to the client's own __onDeepLinkCallback, so the
+        /// game performs the PKCE exchange exactly as it does on Android.
+        /// </summary>
         private void OpenOAuthWindow(string oauthUrl)
         {
             var t = new Thread(() =>
             {
+                string cbFile = "/tmp/dofustouch_oauth_callback.txt";
+                try { if (System.IO.File.Exists(cbFile)) System.IO.File.Delete(cbFile); } catch { }
+
+                System.Diagnostics.Process chromeProc = null;
+                int debugPort = 0;
+
                 try
                 {
-                    const string cbFile = "/tmp/dofustouch_oauth_callback.txt";
-                    try { if (System.IO.File.Exists(cbFile)) System.IO.File.Delete(cbFile); } catch { }
+                    string chrome = ResolveOAuthBrowser();
+                    if (chrome != null)
+                    {
+                        string profileDir = OAuthProfileDir();
+                        try { System.IO.Directory.CreateDirectory(profileDir); } catch { }
+                        debugPort = FindFreePort();
 
-                    string chrome = System.IO.File.Exists("/usr/bin/chromium") ? "/usr/bin/chromium"
-                                  : System.IO.File.Exists("/usr/bin/google-chrome") ? "/usr/bin/google-chrome"
-                                  : "xdg-open";
-                    var psi = new System.Diagnostics.ProcessStartInfo
-                    {
-                        FileName = chrome,
-                        UseShellExecute = false
-                    };
-                    if (chrome != "xdg-open")
-                    {
-                        psi.ArgumentList.Add("--user-data-dir=/tmp/dofus-oauth-profile");
-                        psi.ArgumentList.Add("--window-size=520,720");
+                        var psi = new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = chrome,
+                            UseShellExecute = false
+                        };
+                        psi.ArgumentList.Add("--user-data-dir=" + profileDir);
+                        psi.ArgumentList.Add("--remote-debugging-port=" + debugPort);
+                        psi.ArgumentList.Add("--no-first-run");
+                        psi.ArgumentList.Add("--no-default-browser-check");
+                        psi.ArgumentList.Add("--window-size=520,760");
+                        int oauthProxyPort = _options != null ? _options.ProxyPort : 0;
+                        if (oauthProxyPort > 0)
+                        {
+                            psi.ArgumentList.Add("--proxy-server=http://127.0.0.1:" + oauthProxyPort);
+                        }
+                        else if (_options != null && !string.IsNullOrEmpty(_options.Proxy) &&
+                                 _options.Proxy.IndexOf("DIRECT", StringComparison.OrdinalIgnoreCase) < 0)
+                        {
+                            psi.ArgumentList.Add("--proxy-server=" + _options.Proxy);
+                        }
                         psi.ArgumentList.Add("--app=" + oauthUrl);
+                        chromeProc = System.Diagnostics.Process.Start(psi);
                     }
                     else
                     {
+                        var psi = new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = "xdg-open",
+                            UseShellExecute = false
+                        };
                         psi.ArgumentList.Add(oauthUrl);
+                        System.Diagnostics.Process.Start(psi);
                     }
-                    System.Diagnostics.Process.Start(psi);
+                }
+                catch (Exception ex)
+                {
+                    Log("OpenOAuthWindow launch error: " + ex.Message);
+                }
 
-                    for (int i = 0; i < 240; i++)
+                try
+                {
+                    for (int i = 0; i < 360; i++) // up to 3 minutes for a human to pass the check
                     {
                         Thread.Sleep(500);
-                        if (System.IO.File.Exists(cbFile))
+
+                        string url = null;
+
+                        // 1) OS protocol handler -> file
+                        try
                         {
-                            string cbUrl = System.IO.File.ReadAllText(cbFile).Trim();
-                            try { System.IO.File.Delete(cbFile); } catch { }
-                            var uri = new Uri(cbUrl);
-                            var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
-                            string code = query["code"];
-                            if (!string.IsNullOrEmpty(code))
+                            if (System.IO.File.Exists(cbFile))
                             {
-                                Log("oauth code received: " + (code.Length > 8 ? code.Substring(0, 8) + "..." : code));
-                                string escapedUrl = cbUrl.Replace("\\", "\\\\").Replace("'", "\\'");
-                                _ = ExecuteScriptAsync(
-                                    "window.IonicDeeplink && window.IonicDeeplink.fire({ url: '" + escapedUrl + "' });",
-                                    3000);
+                                url = System.IO.File.ReadAllText(cbFile).Trim();
+                                try { System.IO.File.Delete(cbFile); } catch { }
                             }
-                            return;
+                        }
+                        catch { }
+
+                        // 2) local web-server pending callback (curl handler)
+                        if (string.IsNullOrEmpty(url)) url = TryPollOAuthServer();
+
+                        // 3) DevTools tab URL (login-authorized?...code=)
+                        if (string.IsNullOrEmpty(url) && debugPort > 0) url = TryPollBrowserUrl(debugPort);
+
+                        if (!string.IsNullOrEmpty(url) && url.IndexOf("code=", StringComparison.Ordinal) >= 0)
+                        {
+                            DispatchOAuthCallback(url);
+                            break;
                         }
                     }
                 }
@@ -234,9 +462,234 @@ namespace DofusFarm.Engine
                 {
                     Log("OpenOAuthWindow error: " + ex.Message);
                 }
+                finally
+                {
+                    // The dedicated browser has served its purpose.
+                    try { if (chromeProc != null && !chromeProc.HasExited) chromeProc.Kill(); } catch { }
+                }
             });
             t.IsBackground = true;
             t.Start();
+        }
+
+        private static string ResolveOAuthBrowser()
+        {
+            string[] candidates =
+            {
+                "/usr/bin/chromium", "/usr/bin/chromium-browser",
+                "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/snap/bin/chromium"
+            };
+            foreach (string c in candidates) { try { if (System.IO.File.Exists(c)) return c; } catch { } }
+            return null;
+        }
+
+        private string OAuthProfileDir()
+        {
+            try
+            {
+                string root = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "DofusFarm", "oauth", _options.InstanceId ?? "default");
+                if (!string.IsNullOrEmpty(root)) return root;
+            }
+            catch { }
+            return System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dofus-oauth-" + (_options.InstanceId ?? "default"));
+        }
+
+        private static int FindFreePort()
+        {
+            try
+            {
+                var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                listener.Start();
+                int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+                listener.Stop();
+                return port;
+            }
+            catch { return 9333; }
+        }
+
+        /// <summary>Ask the local web server whether a protocol handler deposited a code.</summary>
+        private string TryPollOAuthServer()
+        {
+            try
+            {
+                int webPort = 8765;
+                int.TryParse(Environment.GetEnvironmentVariable("DOFUS_WEB_PORT") ?? "", out webPort);
+                if (webPort <= 0) webPort = 8765;
+                using (var wc = new System.Net.WebClient())
+                {
+                    wc.Proxy = null;
+                    wc.Headers["Cache-Control"] = "no-cache";
+                    string json = wc.DownloadString("http://127.0.0.1:" + webPort + "/__oauth_poll");
+                    if (string.IsNullOrEmpty(json)) return null;
+                    using (var doc = System.Text.Json.JsonDocument.Parse(json))
+                    {
+                        if (doc.RootElement.TryGetProperty("url", out var u) &&
+                            u.ValueKind == System.Text.Json.JsonValueKind.String)
+                        {
+                            return u.GetString();
+                        }
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>Read the DevTools tab list and return a login-authorized URL carrying a code.</summary>
+        private string TryPollBrowserUrl(int port)
+        {
+            try
+            {
+                using (var wc = new System.Net.WebClient())
+                {
+                    wc.Proxy = null;
+                    string json = wc.DownloadString("http://127.0.0.1:" + port + "/json/list");
+                    if (string.IsNullOrEmpty(json)) return null;
+                    using (var doc = System.Text.Json.JsonDocument.Parse(json))
+                    {
+                        foreach (var tab in doc.RootElement.EnumerateArray())
+                        {
+                            if (!tab.TryGetProperty("url", out var u) ||
+                                u.ValueKind != System.Text.Json.JsonValueKind.String) continue;
+                            string s = u.GetString() ?? "";
+                            if (s.IndexOf("code=", StringComparison.Ordinal) < 0) continue;
+                            if (s.IndexOf("login-authorized", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                s.StartsWith("dofustouch://authorized", StringComparison.OrdinalIgnoreCase))
+                            {
+                                return s;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>Normalize a login-authorized URL into the deep link and hand it to the client.</summary>
+        private void DispatchOAuthCallback(string url)
+        {
+            string target = url;
+            if (!target.StartsWith("dofustouch://", StringComparison.OrdinalIgnoreCase) &&
+                target.IndexOf("login-authorized", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                int q = target.IndexOf('?');
+                if (q >= 0) target = "dofustouch://authorized" + target.Substring(q);
+            }
+
+            string code = null;
+            int ci = target.IndexOf("code=", StringComparison.Ordinal);
+            if (ci >= 0)
+            {
+                code = target.Substring(ci + 5);
+                int amp = code.IndexOf('&');
+                if (amp >= 0) code = code.Substring(0, amp);
+            }
+            Log("oauth code received: " + (string.IsNullOrEmpty(code) ? "(none)" : (code.Length > 8 ? code.Substring(0, 8) + "..." : code)));
+
+            string escaped = target.Replace("\\", "\\\\").Replace("'", "\\'");
+            _ = ExecuteScriptAsync(
+                "(function(){try{" +
+                " var u='" + escaped + "';" +
+                " if (window.__onDeepLinkCallback) { window.__onDeepLinkCallback(u); return 'callback'; }" +
+                " if (window.IonicDeeplink && window.IonicDeeplink.fire) { window.IonicDeeplink.fire({url:u}); return 'ionic'; }" +
+                " if (window.dofus && window.dofus.webAuth && window.dofus.webAuth.connectThroughIonicDeepLink) { window.dofus.webAuth.connectThroughIonicDeepLink({url:u}); return 'webAuth'; }" +
+                " return 'none';" +
+                "}catch(e){return 'err:'+e;}})()",
+                3000);
+        }
+
+        /// <summary>
+        /// Perform the guest PKCE exchange on the host, exactly as
+        /// OAuthLoginForm.DiagnosticExchangeProbeAsync does: read the verifier the
+        /// game stored in localStorage, POST /token natively, and hand the raw JSON
+        /// back to the shim. On failure the shim falls back to the game's own fetch.
+        /// </summary>
+        private void StartGuestExchange(string code)
+        {
+            Task.Run(async () =>
+            {
+                try
+                {
+                    string webauthType = UnquoteJs(await ExecuteScriptAsync(
+                        "(function(){try{return localStorage.getItem('WEBAUTH_TYPE')||'';}catch(e){return '';}})()", 3000));
+                    string verifier = UnquoteJs(await ExecuteScriptAsync(
+                        "(function(){try{return localStorage.getItem('CODE_VERIFIER')||'';}catch(e){return '';}})()", 3000));
+
+                    Log("webauth_exchange: type=" + webauthType + " code len=" + code.Length
+                        + " verifier len=" + (verifier == null ? 0 : verifier.Length));
+                    if (string.IsNullOrEmpty(verifier))
+                    {
+                        SendGuestExchangeResult(code, false, null);
+                        return;
+                    }
+
+                    string body = "grant_type=authorization_code&client_id=18"
+                        + "&code=" + Uri.EscapeDataString(code)
+                        + "&code_verifier=" + Uri.EscapeDataString(verifier)
+                        + "&redirect_uri=" + Uri.EscapeDataString("dofustouch://authorized");
+
+                    using (var http = new System.Net.Http.HttpClient())
+                    {
+                        http.Timeout = TimeSpan.FromSeconds(20);
+                        using (var content = new System.Net.Http.StringContent(
+                            body, System.Text.Encoding.UTF8, "application/x-www-form-urlencoded"))
+                        using (var resp = await http.PostAsync("https://auth.ankama.com/token", content))
+                        {
+                            string raw = await resp.Content.ReadAsStringAsync();
+                            bool ok = (int)resp.StatusCode == 200
+                                && !string.IsNullOrEmpty(raw)
+                                && raw.IndexOf("access_token", StringComparison.Ordinal) >= 0;
+                            Log("webauth_exchange: POST /token -> " + (int)resp.StatusCode
+                                + " " + (ok ? "tokens received" : Snippet(raw)));
+                            SendGuestExchangeResult(code, ok, ok ? raw : null);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("webauth_exchange error: " + ex.Message);
+                    SendGuestExchangeResult(code, false, null);
+                }
+            });
+        }
+
+        private void SendGuestExchangeResult(string code, bool ok, string raw)
+        {
+            try
+            {
+                if (_window == null || _closed) return;
+                string payload = "{\"type\":\"webauth_tokens\",\"ok\":" + (ok ? "true" : "false")
+                    + ",\"code\":" + JsonQuote(code)
+                    + ",\"raw\":" + (ok && !string.IsNullOrEmpty(raw) ? raw : "null") + "}";
+                _window.SendWebMessage(payload);
+            }
+            catch (Exception ex)
+            {
+                Log("webauth_tokens send error: " + ex.Message);
+            }
+        }
+
+        /// <summary>ExecuteScriptAsync returns an extra JSON string layer for a string result.</summary>
+        private static string UnquoteJs(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            s = s.Trim();
+            if (s.Length >= 2 && s[0] == '"' && s[s.Length - 1] == '"')
+            {
+                s = s.Substring(1, s.Length - 2);
+            }
+            return s.Replace("\\\"", "\"").Replace("\\/", "/")
+                    .Replace("\\\\", "\\").Replace("\\n", "\n").Replace("\\r", "\r");
+        }
+
+        private static string Snippet(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            s = s.Replace("\r", " ").Replace("\n", " ");
+            return s.Length > 240 ? s.Substring(0, 240) : s;
         }
 
         public virtual Task<string> ExecuteScriptAsync(string script, int timeoutMs)

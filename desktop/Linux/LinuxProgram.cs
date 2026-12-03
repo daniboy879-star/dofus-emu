@@ -80,10 +80,12 @@ namespace DofusFarm
                     if (args[i] == "--launch" && !string.IsNullOrEmpty(args[i + 1]))
                     {
                         string launchId = args[i + 1];
-                        _backend.Start(new ClientLaunchOptions
+                        var launchOpts = new ClientLaunchOptions
                         {
                             InstanceId = launchId
-                        });
+                        };
+                        ApplyPoolAccount(launchOpts);
+                        _backend.Start(launchOpts);
                         break;
                     }
                 }
@@ -140,7 +142,52 @@ namespace DofusFarm
                 DisplayName = instanceId,
                 EntryUrl = "http://127.0.0.1:" + webPort + "/standalone.html?agent=1&hostshim=1&instance=" + Uri.EscapeDataString(instanceId),
             };
+            ApplyPoolAccount(opts);
             _backend.Start(opts);
+        }
+
+        /// <summary>
+        /// Headless/either launcher parity with MainForm: accounts.txt supplies the
+        /// visitor identity by position, and the Linux window seeds it into
+        /// `all#guestAccount` so the client can log in with login/password over
+        /// HAAPI instead of the /ankama-guest/authorize browser step. `dofus-01`
+        /// is slot 0 (the GUI maps slot 0 to the first line).
+        /// </summary>
+        private static void ApplyPoolAccount(ClientLaunchOptions opts)
+        {
+            if (opts == null || string.IsNullOrEmpty(opts.InstanceId)) return;
+            // manual-login.flag means "sign in by hand": do not overwrite the session.
+            try
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                if (System.IO.File.Exists(System.IO.Path.Combine(baseDir, "manual-login.flag"))) return;
+            }
+            catch { }
+
+            int slot = 0;
+            var m = System.Text.RegularExpressions.Regex.Match(opts.InstanceId, @"(\d+)$");
+            if (m.Success && int.TryParse(m.Groups[1].Value, out int n) && n > 0) slot = n - 1;
+
+            try
+            {
+                var acc = FarmEngine.GetAccountForSlot(slot);
+                if (acc.HasValue)
+                {
+                    opts.AccountLogin = acc.Value.Key;
+                    opts.AccountPassword = acc.Value.Value;
+                    Console.WriteLine("[DofusFarm.Linux] pool account for " + opts.InstanceId
+                        + ": " + acc.Value.Key + " (slot " + slot + ")");
+                }
+                else
+                {
+                    Console.WriteLine("[DofusFarm.Linux] no pool account for " + opts.InstanceId
+                        + " (slot " + slot + "); guest registration fallback");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[DofusFarm.Linux] account pool lookup failed: " + ex.Message);
+            }
         }
 
         private static string SlotToInstance(int slot)
