@@ -189,12 +189,12 @@
     // Passive mouse movement without an active touch contact is completely dropped.
     // Active mouse clicks/drags are masked to report as genuine capacitive touch events.
     try {
-        if (!('ontouchstart' in window)) {
-            window.ontouchstart = null;
-            window.ontouchend = null;
-            window.ontouchmove = null;
-            window.ontouchcancel = null;
-        }
+        // Do not fabricate ontouchstart handlers on desktop browsers.
+        // Setting window.ontouchstart makes 'ontouchstart' in window true,
+        // which tricks the game's input layer into reading e.touches from
+        // mouse events. Mouse events have no touches, so every click falls
+        // back to the last cached position and all clicks land on one point.
+        // Leave ontouchstart undefined so the game uses e.clientX/e.clientY.
 
         if (window.PointerEvent) {
             try {
@@ -346,6 +346,35 @@
     }
 
     console.log('[disguise] Mobile phone environment disguise activated: Samsung SM-A515F (Mali-G76 MP12 / ARM, Touch Normalized, Hover Suppressed)');
+    // Robust fallback: synthesize touches from mouse coordinates so the game's
+    // getPosition reads the correct clientX/Y even when 'ontouchstart' in window
+    // is true (WebKitGTK exposes it natively on desktop without a touchscreen).
+    try {
+        if (window.MouseEvent && !window.MouseEvent.prototype.__dfTouchPatched) {
+            Object.defineProperty(window.MouseEvent.prototype, 'touches', {
+                get: function () {
+                    return [{ clientX: this.clientX, clientY: this.clientY }];
+                },
+                configurable: true,
+                enumerable: true,
+            });
+            Object.defineProperty(window.MouseEvent.prototype, 'targetTouches', {
+                get: function () {
+                    return [{ clientX: this.clientX, clientY: this.clientY }];
+                },
+                configurable: true,
+                enumerable: true,
+            });
+            Object.defineProperty(window.MouseEvent.prototype, 'changedTouches', {
+                get: function () {
+                    return [{ clientX: this.clientX, clientY: this.clientY }];
+                },
+                configurable: true,
+                enumerable: true,
+            });
+            window.MouseEvent.prototype.__dfTouchPatched = true;
+        }
+    } catch (e2) {}
 })();
 
 'use strict';

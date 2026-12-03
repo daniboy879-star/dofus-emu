@@ -1,0 +1,18 @@
+{
+  "name": "dofus-touch-175-local-emulator",
+  "private": true,
+  "type": "module",
+  "version": "0.0.1",
+  "description": "Minimal local-only DOFUS Touch 1.75 protocol testbed (M0 + M3). Loopback only.",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "smoke": "node smoke.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "primus": "^8.0.9",
+    "primus-client": "^7.3.4"
+  }
+}

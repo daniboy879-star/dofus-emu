@@ -687,7 +687,65 @@
 
     // 6. Coherent Touch & PointerEvent Disguise
     try {
-        if (!('ontouchstart' in window)) window.ontouchstart = window.ontouchend = window.ontouchmove = window.ontouchcancel = null;
+        // Do not fabricate ontouchstart handlers on desktop browsers.
+        // Setting window.ontouchstart makes 'ontouchstart' in window true,
+        // which tricks the game's input layer (script.js getPosition) into
+        // reading e.touches from mouse events. Mouse events have no touches,
+        // so every click falls back to the last cached position and all
+        // clicks land on the same point.
+        // WebKitGTK on desktop may expose ontouchstart natively even without
+        // a touchscreen, so delete it outright to guarantee
+        // 'ontouchstart' in window is false and the game uses e.clientX/Y.
+        // If the property lives on Window.prototype (inherited), delete from
+        // there too. If delete fails (non-configurable), the game's
+        // getPosition will still see a touch-capable browser -- in that case
+        // the game itself needs the fix, not our shim.
+        try {
+            if ('ontouchstart' in window) {
+                delete window.ontouchstart;
+                delete window.ontouchend;
+                delete window.ontouchmove;
+                delete window.ontouchcancel;
+            }
+            if ('ontouchstart' in window && typeof Window !== 'undefined' && Window.prototype) {
+                delete Window.prototype.ontouchstart;
+                delete Window.prototype.ontouchend;
+                delete Window.prototype.ontouchmove;
+                delete Window.prototype.ontouchcancel;
+            }
+        } catch (e) {}
+        // Fallback: if ontouchstart could not be removed (non-configurable on
+        // some WebKitGTK builds), the game's getPosition still takes the touch
+        // path and reads e.touches from mouse events. Mouse events have no
+        // touches, so every click falls back to the cached (0,0) position and
+        // all clicks land on the same point. Synthesize touches from mouse
+        // coordinates so the touch path reads the correct clientX/Y.
+        try {
+            if (window.MouseEvent && !window.MouseEvent.prototype.__dfTouchPatched) {
+                Object.defineProperty(window.MouseEvent.prototype, 'touches', {
+                    get: function () {
+                        return [{ clientX: this.clientX, clientY: this.clientY }];
+                    },
+                    configurable: true,
+                    enumerable: true,
+                });
+                Object.defineProperty(window.MouseEvent.prototype, 'targetTouches', {
+                    get: function () {
+                        return [{ clientX: this.clientX, clientY: this.clientY }];
+                    },
+                    configurable: true,
+                    enumerable: true,
+                });
+                Object.defineProperty(window.MouseEvent.prototype, 'changedTouches', {
+                    get: function () {
+                        return [{ clientX: this.clientX, clientY: this.clientY }];
+                    },
+                    configurable: true,
+                    enumerable: true,
+                });
+                window.MouseEvent.prototype.__dfTouchPatched = true;
+            }
+        } catch (e2) {}
         const eventContactCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
         const baseTouchRadius = 14 + (_instanceHash % 4);
         function getEventContact(ev) {

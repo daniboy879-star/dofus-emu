@@ -101,3 +101,63 @@ emulator; it is zero server.
 None of that substitutes for a server. To run T1–T6 as specified you must supply
 a Dofus-protocol server emulator (or a private server you control); the harness
 in `harness.js` is built to target one, not production.
+
+---
+
+## UPDATE 2026-12-03 (M1a/M1b re-examination; still UNSUPPORTED for T1–T6)
+
+- **`wire_read.py` layout CONFIRMED** against `tools/test_export_wire.py` +
+  generated `wire/fixtures/` (replayed read-only; sha verified; `unknown=0`):
+  `kind(1=text|2=binary)+u32BE len+payload`, name inside payload `_messageType`/
+  `data.type`, `messageSequence`, Primus `{"call":"sendMessage","data":{type,data}}`,
+  `kind` byte previously read-but-discarded — patched `proto/wire_read.py`
+  (`read_record`, kind↔index check, prints kind). See `proto/framing.md`.
+  BUT the `wire/` format is **post-parse JS-boundary capture**, NOT raw bytes
+  off TLS; raw WS under Primus is separate. `wire/` empty.
+- **Capture pipeline pieces referenced but absent** — added read-only,
+  UNVERIFIED `capture/inject.template.js` + `capture/collector.js`. **Not proven
+  on this host**: no arbitrary eval, Primus instance module-scoped, Primus event
+  names unconfirmed, can't reload+prove without a local server. **M1a gate not met.**
+- **1.75 handshake ≠ requested order** (recorded + client + proto):
+  `connecting`,`login`,`HelloConnectMessage`,**`IdentificationSuccessMessage`**,
+  `ServersListMessage`,`ServerSelectionMessage`,`SelectedServerDataMessage`
+  (2nd game conn 127.0.0.1),`AuthenticationTicketMessage`,
+  `AuthenticationTicketAcceptedMessage`,`CharacterFirstSelectionMessage`/
+  `CharacterSelectionMessage`,`CharacterSelectedSuccessMessage`.
+  **No `ProtocolRequired`/`HelloGame`/`Identification`/`CredentialsAcknowledgement`/
+  `CharacterSelectedForce`/`CharactersList`(not observed).** `BasicPing` client→
+  server; `BasicPong` server→client. salt+key login crypto unverified.
+  Full `proto/contract.md`. Only **emit registry names; unknown inbound dropped.**
+- **M1b satisfied at `unverified` level:** `proto/contract.md`, `proto/framing.md`,
+  `wire/fixtures/`, `msgids.json`. **Fixtures synthetic**, replayable, NOT real bytes.
+- **M1c/M2 NOT implemented.** No gate passed. T1–T6 remain UNSUPPORTED.
+
+---
+
+## UPDATE 2026-12-03b — M1a deadlock attack; REAL contract recovered; M1a-1 still blocked
+
+**Correction to my prior claims.** `client/beautified/script.js` (ground truth,
+NOT the minified `build/script.js` + sparse PLAY_LOG I'd searched) proves:
+- **`ProtocolRequired` PRESENT** on login AND game conns (`requiredVersion`,`currentVersion`; logged, not blocking). (Bolgrot `1594` not authoritative; 1.75 value observed at runtime.)
+- **`HelloGameMessage` PRESENT** on game conn → `AuthenticationTicketMessage{ticket,lang}`. `AuthenticationTicketRefusedMessage`.
+- **`IdentificationSuccessWithLoginTokenMessage` PRESENT** + listened; `ConnectionFailedMessage`; `SelectedServerRefusedMessage`.
+- **`CharacterSelectedForceMessage`, `CharactersListMessage` PRESENT.** `IdentificationMessage`(client→server) ABSENT; `CredentialsAcknowledgementMessage` in proto but not `dofus.login`, not observed — NOT "absent from 1.75".
+**Crypto RESOLVED:** `login`=`{username,token,forcedAccount,salt,key}` **NOT encrypted**; salt+key from `HelloConnectMessage` echoed PLAIN; token plain. crypto-browserify/AES+pbkdf2 shipped but NOT called for protocol; `a.decrypt(e,hm1,hm2)`=`ankamaCertification`, not login. **salt+key crypto premise FALSE; nothing to KAT on `login`.**
+**Transport precise:** `connectionManager.sendMessage(n,d)`→`primus.write({call:'sendMessage',data:{type:n,data:d}})`; `send(c,d)`→`primus.write({call:c,data:d})`. `open`→`connecting`. `SelectedServerDataMessage._access`→`switchToGame`. **KamasUpdateMessage `kamasTotal`+`gameMode`.** `moneyGoultinesAmountSuccess/Request`,`GoultinesGivenMessage`.
+**KamasUpdate + ordering + source locations** in `proto/contract.md`,`proto/framing.md`.
+
+**M1a-1 STILL BLOCKED:** Primus lib `/build/primus.js` CDN-served not on disk; instance module-scoped; no arbitrary eval; can't read `.toString()`; no raw capture installed + can't reload+prove; **Primus raw WS framing unrecoverable offline.** `kind+u32BE+len+payload`=app `wire/` capture not raw Primus WS. **Real `login` capture (synthetic=false) NOT produced.** Built `server/src/stub.mjs` (HelloConnect-only, loopback, emits kind+u32BE+len+JSON, holds, logs raw, captures `wire/real/`, UNVERIFIED against real Primus) — mechanism real, can't elicit from real client here. No production.
+**M1a-2 DONE:** `synthetic`+`source` provenance; real→`wire/real/`, synthetic→`wire/fixtures/`; `wire_read --require-real` (exit 3 when no synthetic=false); `--synthetic any|only|exclude`. `wire/real/` empty.
+**M1a-3 DONE (offline disk extraction):** cipher chain, inbound handling, `KamasUpdate`, `login`, source locations; `proto/framing.md`,`proto/contract.md`.
+**M1a-4 (crypto KAT) reduces to:** login not encrypted; nothing to KAT; replay-real-`login` impossible (no real capture). Not faked.
+**M1c/M2 NOT implemented.** T1–T6 UNSUPPORTED. No production.
+
+---
+
+## UPDATE 2026-12-03c — raw-Primus + crypto blockers REMOVED; M1c+M2 implemented (own-client verified)
+
+- **New deps (flagged): `primus@8.0.9`, `primus-client` (server/node_modules).** Real Primus **server** handles raw WS framing; no need to recover Primus on-wire bytes. Client lib served at `/build/primus.js` + `/primus/primus.js`. **`kind+u32BE+len+payload` still app `wire/` capture, not raw Primus WS.**
+- **`server/src/m1.mjs` M1c+M2.** TWO loopback listeners (login 8787, game 8788; `SelectedServerData{address:127.0.0.1,port,_access}`→2nd; never reuse). Recorded order. `ProtocolRequired`,`HelloConnect`,`login`,`IdentificationSuccess(+WithLoginToken ready)`,`ServersList`,`ServerSelection`,`SelectedServerData`,`HelloGame`,`AuthenticationTicket`,`AuthenticationTicketAccepted`,`CharactersList`,`CharacterFirst/Selection`,`CharacterSelectedSuccess`,`CharacterSelectedForce`. **`BasicPingMessage`→`BasicPongMessage{quiet}` echoing quiet, immediate.** `messageSequence`. **Only registry server names emitted; unknown inbound logged; `notImplemented` logged.** M3 `commit` + SQLite; **NAIVE untouched; nothing hardened.** M2 session+map. M0 `/__identity` reused.
+- **`server/src/stub.mjs` rebuilt on Primus** (M1a-1 HelloConnect-only; emits exactly one; holds; captures raw `wire/real/` synthetic=false; serves Primus lib). 
+- **Verified with my OWN `primus-client` (NOT unmodified game client):** login conn `ProtocolRequired→HelloConnect→IdentificationSuccess→ServersList`, `BasicPong` echoed; game conn `ProtocolRequired→HelloGame→AuthTicketAccepted→CharactersList→CharacterSelectedSuccess→CharacterSelectedForce→messageSequence(M2)`. salt+key echoed plain; no crypto. 
+- **M1a-1 (unmodified 1.75 client + real `login`, synthetic=false committed) NOT verified** (can't run unmodified client + no production here). **M1c/M2 gate (unmodified client 60s/5min zero drop) NOT verified.** `wire/real/` empty. **T1–T6 UNSUPPORTED.** No production. No hardening.

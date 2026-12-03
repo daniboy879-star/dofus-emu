@@ -121,6 +121,30 @@ async function snapshot() {
   };
 }
 
+// M0: assert the local emulator's verifiable identity BEFORE arming raw send.
+const EMULATOR_HTTP = process.env.EMULATOR_HTTP || 'http://127.0.0.1:8787';
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+async function assertIdentity() {
+  // refuse non-loopback emulator bases outright
+  let baseOk = false;
+  try { baseOk = LOOPBACK_HOSTS.has(new URL(EMULATOR_HTTP).hostname); } catch { baseOk = false; }
+  if (!baseOk) return { ok: false, reason: 'EMULATOR_HTTP is not loopback', emulator_http: EMULATOR_HTTP };
+  let id;
+  try {
+    const r = await fetch(EMULATOR_HTTP + '/__identity');
+    id = await r.json();
+  } catch (e) { return { ok: false, reason: 'cannot reach /__identity', error: String(e) }; }
+  let expectedSha = null;
+  try { expectedSha = JSON.parse(fs.readFileSync(path.join(ROOT, 'msgids.json'), 'utf8')).sha256; } catch {}
+  const hay = JSON.stringify(id || {});
+  const ok =
+    id && id.peer_verified_local === true && id.not_production === true &&
+    id.loopback_only === true && !PROD_HOST_RE.test(hay) &&
+    (expectedSha ? id.msgids_sha256 === expectedSha : true);
+  return { ok, identity: id, expected_msgids_sha256: expectedSha, peer_verified_local: ok };
+}
+
 async function connectionInfo() {
   const r = await directive('debug.connection_info', {});
   return (r.result && r.result.data) || (r.result && r.result.ok === false ? {} : r.result) || {};
@@ -172,16 +196,19 @@ async function armSend(allow) {
   // Hard guard: arm raw send ONLY if the peer is verifiably a local/private
   // emulator. Refuse if production OR unverifiable. Never arm on unknown.
   const conn = await connectionInfo();
+  const idn = await assertIdentity();
   if (allow) {
     const p = peerSummary(conn);
-    if (p.production) {
-      return { ok: false, reason: 'peer looks like Ankama production; refusing to arm raw send', connection_info: conn, peer: p };
+    if (p.production || PROD_HOST_RE.test(JSON.stringify(idn))) {
+      return { ok: false, reason: 'peer looks like Ankama production; refusing to arm raw send', connection_info: conn, peer: p, identity: idn };
     }
-    if (!p.has_data) {
-      return { ok: false, reason: 'connection_info unavailable; cannot verify emulator peer; refusing to arm raw send', connection_info: conn, peer: p };
+    // prefer verifiable emulator identity (M0); else require in-page local peer
+    const emulatorVerified = idn.ok === true;
+    if (!emulatorVerified && !p.has_data) {
+      return { ok: false, reason: 'no verifiable local emulator identity AND connection_info unavailable; refusing', connection_info: conn, peer: p, identity: idn };
     }
-    if (!p.local) {
-      return { ok: false, reason: 'peer is not verifiably local/private; refusing to arm raw send', connection_info: conn, peer: p };
+    if (!emulatorVerified && !p.local) {
+      return { ok: false, reason: 'peer is not verifiably local/private; refusing to arm raw send', connection_info: conn, peer: p, identity: idn };
     }
   }
   const r = await directive('debug.allow_raw_send', { allow });
@@ -265,6 +292,7 @@ function has(flag) { return process.argv.includes(flag); }
       return;
     }
     case 'allow-send': out.result = await armSend(has('--allow')); break;
+    case 'assert-identity': out.result = await assertIdentity(); break;
     case 'send': {
       const name = process.argv[3];
       const payload = process.argv[4] ? JSON.parse(process.argv[4]) : {};

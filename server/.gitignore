@@ -1,0 +1,5 @@
+data/*.sqlite
+data/*.sqlite-*
+tls/*.key
+tls/*.crt
+tls/*.pem

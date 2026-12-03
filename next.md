@@ -1,58 +1,72 @@
-# Ranked Next Steps
+# next.md — ranked next steps
 
-## P0 — Fix Egress (Unblocks Everything)
+## Why nothing scored
 
-The CloudFront WAF blocks this datacenter IP on `auth.ankama.com`. No code change can fix this — it is an IP reputation block at the CDN edge.
+STEP 0b failed: this repo has no Dofus-protocol server emulator. The only live
+peer is production Ankama, which is out of scope. T1–T6 are UNSUPPORTED, not
+FAIL. Full evidence in `coverage.md`. No production testing was performed.
 
-1. **Switch to residential/mobile egress.** A phone hotspot on mobile data is the measured working fix (Windows `OAuthLoginForm.cs` confirms). Restart the whole session through that egress.
-2. **Re-run the auth flow.** Once on a non-blocked IP, the Linux auth manager (`dynamic_auth_full.js`) will:
-   - Create a guest token (200)
-   - Navigate to the authorize URL (200)
-   - Handle any WAF 202 challenge with re-navigate loop (up to 5 attempts, 4.5s delay)
-   - Click CONTINUE buttons on `login-authorized` pages
-   - Capture the `dofustouch://authorized?code=...` deep link or `code=` URL param
-   - Exchange the code for an access token (host-side, with cookie replay)
-   - Inject the code back into the game via `IonicDeeplink.fire()` / `__onDeepLinkCallback`
+## Ranked next steps
 
-## P1 — Port Missing Windows OAuth Features to Linux
+1. **Finish the local server (gates first; nothing scored yet).** A loopback
+   scaffold now exists in `server/` (Node 26 `node:sqlite`, no deps):
+   verifiable `GET /__identity`, `POST /__policy`, `GET /__dump`, SQLite
+   `entity`+`applied_msg`, single `commit(entity,fn,policy,msgid)`,
+   `NAIVE`/`ORDERED`/`MUTEX`, self-signed `CN=localhost` + local CA
+   (`server/tls/gen-cert.sh`), minimal accept-anything HAAPI stub. **M3 proven**
+   (`node server/smoke.mjs` SMOKE-OK); **M0 partial** (`harness.js
+   assert-identity` ok). `msgids.json` rewritten authoritative (843,
+   **wire-name ids, NO numeric ids**, sha256 `bba04558…`). NOT done: M1/M2
+   wire-compatible 1.75 handshake + map (real client → local session), raw
+   `wire/` byte capture to verify Primus/Dofus framing, M4 paths, M5. Bolgrot
+   seed is Dofus 2.X proto 1594 + netcoreapp3.1 + no id table; no .NET Core
+   3.1 runtime; treat as scaffolding only. Order: M0→M1→M2→M3→M4→M5, report
+   each gate. `matrix.md` has the cell skeleton. Host override:
+   `DOFUS_LOGIN_HOST` / `network.ini login_host=` → `127.0.0.1`. TLS: trust
+   `server/tls/ca.crt` in WebKitGTK or use app TLS bypass + record which.
+   `harness.js` needs updated `scripts/mobile-disguise.js` loaded + reload so
+   `debug.raw_send`/`debug.allow_raw_send`/`debug.connection_info` exist.
+2. **Rebuild + reload on the emulator.** `dotnet build
+   desktop/DofusFarm.Desktop.csproj -c Release`, start the local server, start
+   the client, `node harness.js selftest`, then validate send with one harmless
+   `BasicPingMessage` → expect `BasicPongMessage`. Only then run T1–T6 in order.
+3. **Wire armed-send safely.** On the emulator only:
+   `HARNESS_ALLOW_RAW_SEND=1 node harness.js allow-send --allow`, then
+   `node harness.js send <Name> '<json>' --yes`. `armSend` independently re-checks
+   that `debug.connection_info` reports a verifiable local/private peer and
+   refuses production. Keep `confirm===name`. ≤5 msg/sec unless a test needs a
+   burst; stop on rate-limit/kick.
+4. **Persistence truth.** On the emulator, read the world store directly
+   (SQLite/Postgres/in-memory dump) before/after; else reconnect and compare.
+   A dupe that vanishes on reconnect is a client illusion — record it.
+5. **Use `decoded/` as the baseline.** Compare emulator runs against the
+   recorded production `send`/`recv` ordering in `decoded/<topic>.jsonl` to
+   isolate ordering differences (relevant to T1/T6).
+6. **Optional read-only production confirmation — only if explicitly
+   authorized.** Only after steps 1–4 are green, and only read-only. Do NOT
+   send `ExchangeAccept`/`ExchangeLeave`/`AchievementRewardRequestMessage`/etc.
+   to a production account. Duping on a live service is unauthorized and real
+   economic fraud; not a valid research step here.
+7. **T5 caveat.** Shop/goultine IAP involves a third-party receipt validator.
+   If the emulator stubs it, score UNSUPPORTED and say so; do not simulate a
+   receipt validator.
 
-The Linux `desktop/Linux/` port lacks these Windows `OAuthLoginForm.cs` behaviors. Port them for correct operation:
+## Harness hygiene notes
 
-| Feature | Windows File | Linux Equivalent | Status |
-|---------|-------------|-----------------|--------|
-| Persistent cookie profile (not per-popup) | `OAuthLoginForm.cs:196-201` | `LinuxClientWindow.cs:188-208` | Missing — uses xdg-open/chromium fresh profile |
-| WAF 202 challenge detection + re-navigate | `OAuthLoginForm.cs:466-529` | None | Missing |
-| CONTINUE button mimic on login-authorized | `OAuthLoginForm.cs:300-353` | None | Missing |
-| dofustouch:// deep link interception | `OAuthLoginForm.cs:254-262` | `LinuxClientWindow.cs:156-166` | Partial — logs but doesn't dispatch |
-| Copy auth cookies to parent session | `OAuthLoginForm.cs:678-711` | None | Missing |
-| Host-side token exchange fallback | `OAuthLoginForm.cs:713-832` | None | Missing |
-| CloudFront 403 block page with advice | `OAuthLoginForm.cs:558-658` | None | Missing |
+- This host has no Chromium/CDP. Use the `8893` bridge; `dofus-net-proxy:8880`
+  is a relay, not a frame logger. `proto/decode.py` needs a `wire/` capture
+  that this host does not produce; `tools/extract_decoded.py` decodes the
+  existing PLAY_LOG trajectories instead.
+- `msgids.json` is not required for send/recv on this build; messages are named.
+- Confirm the in-page handlers load: check `dofus.connectionManager.__agentInWrapped`
+  / `__agentOutWrapped` and that `window.__agentDirective('debug.raw_send',…)`
+  returns "raw send disabled" (not "no client handler") before trusting the gate.
 
-## P2 — Run Dupe Tests T1–T6
+## Promising but untested
 
-Once auth is working, run the candidate tests in order:
-
-1. **T1. Exchange desync** — Two accounts, cheap stackable item + small kamas. Accept both sides, drop socket mid-commit, replay `ExchangeLeaveMessage` with 0/50/200/800ms spacing, reorder accept vs. leave. PASS = item/kamas exists twice after both relogs.
-2. **T2. HDV expiry refund** — List item with shortest duration, snapshot, expire during maintenance, snapshot. PASS = item in inventory AND back on HDV/refunded.
-3. **T3. Achievement reward re-claim** — Claim reward, kill socket on ack, relog, claim again. Target: `AchievementFinished`, `AchievementRewardSuccess`, `AchievementList`.
-4. **T4. NPC sell refund/rounding** — Sell stacks at rounding-prone prices, cancel mid-flow. Look for kamas credited without object consumed.
-5. **T5. Shop/goultine delivery** — Capture HTTPS IAP flow end-to-end. Replay receipt/delivery ack. PASS = goods delivered twice for one purchase token.
-6. **T6. Fight-state desync** — Stretch goal — spam spell casts/movement in one turn window, watch `SequenceStart`/`SequenceEnd`/`SequenceNumberRequest`.
-
-## P3 — Hard Rules (from mission)
-
-- Server is authority. Client showing wrong thing ≠ dupe. Every PASS needs full relog + second independent client.
-- One variable per test. Snapshot before/after. Timestamp everything.
-- Do not exceed ~5 msg/sec per account unless a test requires it.
-- Stop and report if server rate-limits or kicks.
-- Never leave duped items overnight — convert to clean kamas or move off-account.
-- Inconclusive after 3 honest attempts → mark INCONCLUSIVE, move on. Do not pad the report.
-
-## Files to Create/Run
-
-```
-node dynamic_auth_full.js <CDP_PAGE_URL>      # Run the auth flow (from non-blocked IP)
-node harness.js                               # CDP harness for WS frame capture
-```
-
-Expected output after auth fix: `auth/guest_token.json` with access_token, then `decoded/<test>_<ts>.jsonl` transcripts per test.
+- The `__agentBattleRing` already reconstructs fight ordering for T6; verify
+  against an emulator sequencer.
+- `SequenceNumberRequest`/`SequenceNumber` gaps in `decoded/fight.jsonl` as a T6
+  signal template.
+- `ExchangeLeave`/`ExchangeAccept` ordering in `decoded/exchange.jsonl` (only
+  production HDV-buy `Exchange*` were recorded, not player-to-player trade).
