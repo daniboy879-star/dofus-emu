@@ -32,7 +32,6 @@ SOURCES = (
     "builder/Program.cs",
     "builder/Program.Build.cs",
     "builder/Program.Compiler.cs",
-    "builder/Program.Clean.cs",
     "desktop/DofusFarm.Desktop.csproj",
     "desktop/DofusFarm.Installer.csproj",
     "desktop/DofusFarm.Uninstaller.csproj",
@@ -76,7 +75,7 @@ def literals(text: str, name: str) -> list[tuple[str, str]]:
     if name.endswith(".csproj"):
         for match in COMPILE.finditer(text):
             relative = match.group(1).replace("\\", "/")
-            found.append((str(Path(name).parent / relative).replace("\\", "/"), relative))
+            found.append((str((Path(name).parent / relative).resolve().relative_to(REPO)).replace("\\", "/"), relative))
     # `_builder_host_sources`' docstring spells the shape as `"X.cs"`. A stem with
     # no lowercase letter is a placeholder, not a filename -- every tracked .cs
     # file here has one, including `Ini.cs`.

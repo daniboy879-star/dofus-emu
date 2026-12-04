@@ -36,6 +36,12 @@ trained. The legal registry and the learned head are separate contracts.
 - Say what you cleaned in the same pass, so the next reader can tell a cleanup from a
   regression.
 
+## Coding style
+
+- Write high-density, idiomatic, minimal-LOC code.
+- Never create a new file or helper unless logic is complex (>30 lines) and reused in 3+ places.
+- Inline single-use wrappers, flatten nested conditionals with early returns, use lookup maps instead of long switch/if chains, and omit redundant defensive checks or obvious comments.
+
 ## Capability policy
 
 - Adding a capability is appending a `data/capabilities.json` entry plus its page

@@ -3881,32 +3881,27 @@ class Autopilot:
     @staticmethod
     def _world_screen(obs: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         """Name the screen the world wait is looking at."""
-        from agent.autopilot_utils import _world_screen as _world_screen_impl
-        return _world_screen_impl(obs)
+        return _world_screen(obs)
 
     @staticmethod
     def _screen_text(screen: Optional[Dict[str, Any]]) -> str:
         """Format screen info as text."""
-        from agent.autopilot_utils import _screen_text as _screen_text_impl
-        return _screen_text_impl(screen)
+        return _screen_text(screen)
 
     @staticmethod
     def _login_banned(obs: Optional[Dict[str, Any]]) -> bool:
         """Whether the page's login screen is refusing this account for good."""
-        from agent.autopilot_utils import _login_banned as _login_banned_impl
-        return _login_banned_impl(obs)
+        return _login_banned(obs)
 
     @staticmethod
     def _login_lockout(obs: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         """The page's login cooldown once it has escalated past a slow server."""
-        from agent.autopilot_utils import _login_lockout as _login_lockout_impl
-        return _login_lockout_impl(obs)
+        return _login_lockout(obs)
 
     @staticmethod
     def _farm_allowed(goal: str, obs: Optional[Dict[str, Any]]) -> bool:
         """A quests prompt may farm only to gather a delivery item."""
-        from agent.autopilot_utils import _farm_allowed as _farm_allowed_impl
-        return _farm_allowed_impl(goal, obs)
+        return _farm_allowed(goal, obs)
 
     def _play_fallback(self, before: Optional[Dict[str, Any]], goal: str) -> bool:
         """Let the AI make the goal when quest mode is unplannable.
@@ -3995,8 +3990,7 @@ class Autopilot:
     @staticmethod
     def _bridge_alive() -> bool:
         """Whether the bridge is currently alive."""
-        from agent.autopilot_utils import _bridge_alive as _bridge_alive_impl
-        return _bridge_alive_impl()
+        return _bridge_alive()
 
     def _wait_for_window(self) -> bool:
         """Wait until the host has a client window again.
@@ -4357,11 +4351,9 @@ class Autopilot:
         return None
 
     @staticmethod
-    @staticmethod
     def _quest_data_pending(obs: Any) -> bool:
         """In the world with no quest block at all -- a snapshot taken too early."""
-        from agent.autopilot_utils import _quest_data_pending as _quest_data_pending_impl
-        return _quest_data_pending_impl(obs)
+        return _quest_data_pending(obs)
 
     def _hold_wait(self, goal: str, before: Any) -> bool:
         """Spend time, not a step, on a wait the policy asked for.

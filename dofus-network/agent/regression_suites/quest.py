@@ -225,11 +225,10 @@ def test_objective_parameter_table() -> None:
     nn_src = inspect.getsource(nn_module)
     check("the learned planner drops a call whose target the client denies",
           'not args and tool in ("quest.advance", "fight.join", "farm.start")' in nn_src)
-    # The four declaration guards live in the modules the planner was split into
-    # (`agent/planner.py` keeps the planning route, `agent/planner_utils.py` the
-    # argument builder, `agent/objective_utils.py` the objective readers), so the
-    # count is taken over all three. It is the same four sites the check was
-    # written against, before the split moved three of them.
+    # The four declaration guards live in the planner's planning route and
+    # argument builder (`agent/planner.py`, `agent/planner_utils.py`).
+    # `agent.objective_utils` is a compatibility shim; include it so the count
+    # stays stable if a guard moves back there.
     from agent import objective_utils as objective_module
     from agent import planner_utils as planner_utils_module
     monster_src = (inspect.getsource(planner_module)

@@ -32,21 +32,17 @@ from agent.command_shadow import DEFAULT_MODEL, load_command_model, shadow_row  
 
 
 def default_command_logs() -> List[Path]:
-    patterns = []
+    patterns = [str(ROOT / "trajectories" / "autopilot*.jsonl")]
     local = os.environ.get("LOCALAPPDATA")
     if local:
-        patterns.append(str(Path(local) / "DofusFarm" / "autopilot*.jsonl"))
-    patterns.append(str(ROOT / "trajectories" / "autopilot*.jsonl"))
-    paths: List[Path] = []
-    for pattern in patterns:
-        paths.extend(Path(match) for match in glob.glob(pattern))
+        patterns.insert(0, str(Path(local) / "DofusFarm" / "autopilot*.jsonl"))
+    paths = [Path(match) for pattern in patterns for match in glob.glob(pattern)]
     return sorted({path for path in paths if path.is_file()})
 
 
 def iter_jsonl_dicts(path: Path) -> Iterator[Dict[str, Any]]:
-    """Yield dict rows from a JSONL file. Malformed lines and OSError are skipped."""
     try:
-        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return
     for line in lines:
@@ -59,7 +55,6 @@ def iter_jsonl_dicts(path: Path) -> Iterator[Dict[str, Any]]:
 
 
 def extract_goals(paths: Sequence[Path]) -> Counter:
-    """Distinct goal strings and their recorded uses. Malformed lines are skipped."""
     goals: Counter = Counter()
     for path in paths:
         for row in iter_jsonl_dicts(path):
@@ -90,15 +85,11 @@ def build_report(goals: Counter, model: Any, threshold: float = 0.55) -> Dict[st
             "override_goals": sum(1 for row in rows if row["would_override"]),
             "override_uses": sum(row["uses"] for row in rows if row["would_override"]),
             "mode_agree_goals": sum(1 for row in rows if row["mode_agree"]),
-            "mode_disagreement_goals": sum(1 for row in rows
-                                           if row["mode_agree"] is False),
-            "would_change_mode_goals": sum(1 for row in rows
-                                           if row["would_change_mode"]),
-            "would_change_mode_uses": sum(row["uses"] for row in rows
-                                          if row["would_change_mode"]),
+            "mode_disagreement_goals": sum(1 for row in rows if row["mode_agree"] is False),
+            "would_change_mode_goals": sum(1 for row in rows if row["would_change_mode"]),
+            "would_change_mode_uses": sum(row["uses"] for row in rows if row["would_change_mode"]),
             "rule_intents": dict(Counter(row["rule"]["intent"] for row in rows)),
-            "model_intents": dict(Counter(
-                row["model"]["intent"] for row in rows if row["model"])),
+            "model_intents": dict(Counter(row["model"]["intent"] for row in rows if row["model"])),
         },
         "goals": rows,
     }
@@ -119,8 +110,7 @@ def print_report(report: Dict[str, Any]) -> None:
     for row in report["goals"]:
         model = row["model"]
         model_view = ("-" if not model else
-                      "%s %s %.3f" % (model["intent"], model["slots"],
-                                      model["confidence"]))
+                      "%s %s %.3f" % (model["intent"], model["slots"], model["confidence"]))
         flag = " ".join(name for name, on in
                         (("OVERRIDE", row["would_override"]),
                          ("MODE", row["would_change_mode"])) if on)
@@ -140,9 +130,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     if args.logs:
-        paths = [path for pattern in args.logs
-                 for path in (glob.glob(pattern) or [pattern])]
-        paths = [Path(path) for path in paths if Path(path).is_file()]
+        paths = [p for pattern in args.logs
+                 for match in (glob.glob(pattern) or [pattern])
+                 for p in [Path(match)] if p.is_file()]
     else:
         paths = default_command_logs()
     if not paths:

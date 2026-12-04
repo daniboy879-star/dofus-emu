@@ -1,25 +1,6 @@
 // proxy_pool.js - always-on proxy pool manager for the DofusFarm launchers.
-//
-//   node scripts\proxy_pool.js                 run daemon (recommended: leave a window open)
-//   node scripts\proxy_pool.js --once          single pass, then exit
-//   node scripts\proxy_pool.js --target 16     pool size (default: 2 x detected instances, min 8)
-//   node scripts\proxy_pool.js --batch 200     raw candidates deep-checked per cycle (default 150)
-//   node scripts\proxy_pool.js --cycle 10      minutes between cycles (default 10)
-//
-// What it does every cycle:
-//   1. Re-verifies the approved pool (deep check: CONNECT/ SOCKS5 -> TLS -> GET
-//      /build/primus.js and /config.json on dt-proxy-production-login; needs 200 on all).
-//   2. Failed entries go to quarantine; after 2 consecutive failures they are dropped.
-//   3. Scrapes public lists when the raw queue is low or stale (>30 min).
-//   4. Deep-checks raw candidates in batches; pass -> approved, fail 2x -> dead forever.
-//   5. Rewrites proxies.txt (atomic) with only approved entries - the launcher
-//      hot-reads it with a 10s cache, so no launcher restart is needed.
-//
-// Files (next to the launcher, in the repo root):
-//   proxies.txt             -> live pool (owned by this script once running)
-//   proxies_raw.txt         -> accumulated raw candidates queue
-//   proxy_pool_state.json   -> approved / quarantine / dead bookkeeping
-//   proxy_pool.log          -> cycle log
+// Usage: node scripts/proxy_pool.js [--once] [--target N] [--batch N] [--cycle MIN]
+// Manages proxies.txt (live pool), proxies_raw.txt (queue), proxy_pool_state.json, proxy_pool.log.
 
 const net = require('net');
 const tls = require('tls');
@@ -38,7 +19,6 @@ const TARGET_HOST = process.env.DOFUS_LOGIN_HOST || 'dt-proxy-production-login.a
 const TARGET_PORT = parseInt(process.env.DOFUS_LOGIN_PORT || '443', 10);
 const TARGET_PATHS = ['/build/primus.js', '/config.json'];
 const UA = 'Mozilla/5.0 (Linux; Android 10; SM-A515F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.5615.137 Mobile Safari/537.36';
-const TUNNEL = { timeoutMs: TIMEOUT_MS, targetHost: TARGET_HOST, targetPort: TARGET_PORT, userAgent: UA };
 
 const SOURCES = [
   { url: 'https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt', scheme: 'http' },
@@ -51,25 +31,23 @@ const SOURCES = [
 ];
 
 const ARGV = process.argv.slice(2);
-function argNum(name, def) {
-  const i = ARGV.indexOf('--' + name);
-  return i >= 0 && ARGV[i + 1] ? parseFloat(ARGV[i + 1]) : def;
-}
+const argNum = (name, def) => { const i = ARGV.indexOf('--' + name); return i >= 0 && ARGV[i + 1] ? parseFloat(ARGV[i + 1]) : def; };
 const ONCE = ARGV.includes('--once');
 const NO_SCRAPE = ARGV.includes('--no-scrape');
 const CONCURRENCY = argNum('concurrency', 50);
 const TIMEOUT_MS = argNum('timeout', 8000);
-// A dead proxy almost never completes the TCP handshake, so the connect stage does
-// not need the full budget. With 50 workers and an 8 s ceiling the pool managed about
-// three candidates a second, which is eight hours for a queue of 86,000. Screening the
-// connect at 1.5 s and only then paying for TLS + HTTP is the difference between a
-// night and an afternoon.
 const CONNECT_TIMEOUT_MS = argNum('connect-timeout', 1500);
-// Ceiling for proxies_raw.txt. At ~3 checks a second a queue of 150,000 is a day of
-// work; anything older than that is dead anyway.
 const MAX_RAW = argNum('max-raw', 150000);
 const BATCH = argNum('batch', 150);
 const CYCLE_MIN = argNum('cycle', 10);
+const TUNNEL = { timeoutMs: TIMEOUT_MS, targetHost: TARGET_HOST, targetPort: TARGET_PORT, userAgent: UA };
+
+function detectTarget() {
+  try {
+    const avd = path.join(process.env.USERPROFILE || '', '.android', 'avd');
+    return Math.max(8, 2 * fs.readdirSync(avd).filter((d) => /^dofus-\d+\.avd$/i.test(d)).length);
+  } catch { return 16; }
+}
 const TARGET = argNum('target', detectTarget());
 
 function detectTarget() {
@@ -81,13 +59,13 @@ function detectTarget() {
 }
 
 function log(msg) {
-  const line = new Date().toISOString().replace('T', ' ').substring(0, 19) + ' ' + msg;
+  const line = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' ' + msg;
   console.log(line);
-  try { fs.appendFileSync(F_LOG, line + '\r\n'); } catch (e) {}
+  try { fs.appendFileSync(F_LOG, line + '\r\n'); } catch {}
 }
 
 function loadJson(file, def) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return def; }
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return def; }
 }
 
 function parseEntry(line, schemeHint) {
@@ -95,29 +73,28 @@ function parseEntry(line, schemeHint) {
   if (!s || s.startsWith('#')) return null;
   let scheme = schemeHint || 'http';
   const i = s.indexOf('://');
-  if (i > 0) { scheme = s.substring(0, i).toLowerCase(); s = s.substring(i + 3); }
-  let userinfo = null, rest = s;
+  if (i > 0) { scheme = s.slice(0, i).toLowerCase(); s = s.slice(i + 3); }
+  let userinfo = null;
   const at = s.lastIndexOf('@');
-  if (at >= 0) { userinfo = s.substring(0, at); rest = s.substring(at + 1); }
-  const idx = rest.lastIndexOf(':');
+  if (at >= 0) { userinfo = s.slice(0, at); s = s.slice(at + 1); }
+  const idx = s.lastIndexOf(':');
   if (idx <= 0) return null;
-  const host = rest.substring(0, idx).trim();
-  const port = parseInt(rest.substring(idx + 1), 10);
-  if (!host || !port || port < 1 || port > 65535) return null;
-  if (!/^[a-zA-Z0-9.\-]+$/.test(host)) return null;
-  return { raw: (schemeHint ? scheme : scheme) + '://' + (userinfo ? userinfo + '@' : '') + host + ':' + port, scheme, host, port, userinfo };
+  const host = s.slice(0, idx).trim();
+  const port = parseInt(s.slice(idx + 1), 10);
+  if (!host || port < 1 || port > 65535 || !/^[a-zA-Z0-9.\-]+$/.test(host)) return null;
+  return { raw: scheme + '://' + (userinfo ? userinfo + '@' : '') + host + ':' + port, scheme, host, port, userinfo };
 }
 
-// ---- deep check ----
-
 function requestThrough(entry, reqPath, opts, cb) {
-  const timeoutMs = opts.timeoutMs;
-  const targetHost = opts.targetHost;
-  const targetPort = opts.targetPort;
-  const userAgent = opts.userAgent;
+  const { timeoutMs, targetHost, targetPort, userAgent } = opts;
   const sock = net.connect({ host: entry.host, port: entry.port });
   let done = false;
-  const fail = (reason) => { if (done) return; done = true; try { sock.destroy(); } catch (e) {} cb(reason); };
+  const fail = (reason) => {
+    if (done) return;
+    done = true;
+    try { sock.destroy(); } catch {}
+    cb(reason);
+  };
   const timer = setTimeout(() => fail('timeout'), timeoutMs);
 
   const tlsFetch = () => {
@@ -152,32 +129,33 @@ function requestThrough(entry, reqPath, opts, cb) {
       try {
         if (stage === 0) {
           if (d.length < 2 || d[0] !== 0x05) return fail('socks bad-ver');
-          if (d[1] === 0x00) { sendConnect(); stage = 3; }
-          else if (d[1] === 0x02 && wantAuth) {
-            const parts = entry.userinfo.split(':');
-            const u = Buffer.from(parts[0] || '', 'utf8'), p = Buffer.from(parts[1] || '', 'utf8');
+          if (d[1] === 0x00) { sendConnect(); stage = 3; return; }
+          if (d[1] === 0x02 && wantAuth) {
+            const [user = '', pass = ''] = entry.userinfo.split(':');
+            const u = Buffer.from(user, 'utf8');
+            const p = Buffer.from(pass, 'utf8');
             sock.write(Buffer.concat([Buffer.from([0x01, u.length]), u, Buffer.from([p.length]), p]));
             stage = 2;
-          } else return fail('socks method ' + d[1]);
-          return;
+            return;
+          }
+          return fail('socks method ' + d[1]);
         }
         if (stage === 2) {
-          if (!(d.length >= 2 && d[1] === 0x00)) return fail('socks auth-fail');
+          if (d.length < 2 || d[1] !== 0x00) return fail('socks auth-fail');
           sendConnect();
           stage = 3;
           return;
         }
         if (stage === 3) {
-          if (d.length >= 2 && d[1] === 0x00) { sock.removeAllListeners('data'); tlsFetch(); }
-          else fail('socks connect ' + (d[1] || '?'));
+          if (d.length >= 2 && d[1] === 0x00) { sock.removeAllListeners('data'); tlsFetch(); return; }
+          fail('socks connect ' + (d[1] || '?'));
         }
-      } catch (e) { fail('socks err'); }
+      } catch { fail('socks err'); }
     });
     return;
   }
 
-  let auth = '';
-  if (entry.userinfo) auth = 'Proxy-Authorization: Basic ' + Buffer.from(entry.userinfo, 'utf8').toString('base64') + '\r\n';
+  const auth = entry.userinfo ? 'Proxy-Authorization: Basic ' + Buffer.from(entry.userinfo, 'utf8').toString('base64') + '\r\n' : '';
   sock.on('connect', () => sock.write('CONNECT ' + targetHost + ':' + targetPort + ' HTTP/1.1\r\nHost: ' + targetHost + ':' + targetPort + '\r\n' + auth + '\r\n'));
   sock.on('error', (e) => fail(e.code || e.message));
   let buf = '';
@@ -185,8 +163,8 @@ function requestThrough(entry, reqPath, opts, cb) {
     buf += d.toString('latin1');
     if (buf.indexOf('\r\n\r\n') === -1) { if (buf.length > 4096) fail('http big-reply'); return; }
     const m = buf.match(/^HTTP\/1\.[01] (\d+)/);
-    if (m && m[1] === '200') { sock.removeAllListeners('data'); tlsFetch(); }
-    else fail('http connect ' + (m ? m[1] : 'bad'));
+    if (m && m[1] === '200') { sock.removeAllListeners('data'); tlsFetch(); return; }
+    fail('http connect ' + (m ? m[1] : 'bad'));
   });
 }
 
@@ -196,8 +174,8 @@ function checkEntry(entry) {
     let i = 0;
     const next = () => {
       if (i >= TARGET_PATHS.length) {
-        entry.ok = perPath.every(r => !r.err);
-        entry.fail = perPath.find(r => r.err);
+        entry.ok = perPath.every((r) => !r.err);
+        entry.fail = perPath.find((r) => r.err);
         resolve(entry);
         return;
       }
@@ -208,7 +186,6 @@ function checkEntry(entry) {
   });
 }
 
-// Cheap question first: does anything answer a TCP handshake at all?
 function tcpReachable(entry) {
   return new Promise((resolve) => {
     const sock = net.connect({ host: entry.host, port: entry.port });
@@ -216,7 +193,7 @@ function tcpReachable(entry) {
     const done = (ok, why) => {
       if (settled) return;
       settled = true;
-      try { sock.destroy(); } catch (e) {}
+      try { sock.destroy(); } catch {}
       resolve({ entry, ok, why });
     };
     const timer = setTimeout(() => done(false, 'connect-timeout'), CONNECT_TIMEOUT_MS);
@@ -228,32 +205,27 @@ function tcpReachable(entry) {
 async function runPool(items, worker, limit) {
   const queue = items.slice();
   const out = [];
-  const workers = [];
-  for (let w = 0; w < limit; w++) {
-    workers.push((async () => {
-      while (queue.length) out.push(await worker(queue.shift()));
-    })());
-  }
-  await Promise.all(workers);
+  await Promise.all(Array.from({ length: limit }, async () => {
+    while (queue.length) out.push(await worker(queue.shift()));
+  }));
   return out;
 }
 
 async function verifyMany(entries) {
-  // Stage 1: TCP only, at a short timeout. Stage 2: the real deep check on survivors.
   const screened = await runPool(entries, tcpReachable, CONCURRENCY);
-  const alive = screened.filter(r => r.ok).map(r => r.entry);
-  const dead = screened.filter(r => !r.ok);
-  log('    pre-screen: ' + alive.length + ' of ' + entries.length
-      + ' answered a TCP connect (' + dead.length + ' dropped without a TLS attempt)');
-  const results = dead.map(r => ({ entry: r.entry, ok: false, why: r.why }));
-  const deep = await runPool(alive, checkEntry, CONCURRENCY);
-  return results.concat(deep);
+  const alive = [];
+  const dead = [];
+  for (const r of screened) {
+    if (r.ok) { alive.push(r.entry); continue; }
+    r.entry.ok = false;
+    r.entry.fail = { err: r.why };
+    dead.push(r.entry);
+  }
+  log('    pre-screen: ' + alive.length + ' of ' + entries.length + ' answered a TCP connect (' + dead.length + ' dropped without a TLS attempt)');
+  return dead.concat(await runPool(alive, checkEntry, CONCURRENCY));
 }
 
-// ---- scrape ----
-
-function fetchUrl(url, depth) {
-  depth = depth || 0;
+function fetchUrl(url, depth = 0) {
   return new Promise((resolve) => {
     const req = https.get(url, { headers: { 'User-Agent': UA, 'Accept': 'text/plain,*/*' }, timeout: 20000 }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && depth < 3) {
@@ -272,7 +244,7 @@ function fetchUrl(url, depth) {
   });
 }
 
-async function scrape(state, haveSet, rawQueue) {
+async function scrape(_state, haveSet, rawQueue) {
   let added = 0;
   for (const src of SOURCES) {
     const body = await fetchUrl(src.url);

@@ -1303,8 +1303,6 @@ class QuestPlanner:
         """Borders the cached geometry says this map has no cell to cross from."""
         from agent.map_utils import sealed_borders as _sealed_borders_impl
         return _sealed_borders_impl(here, neighbours)
-                out.add((str(direction), dest_i))
-        return out
 
     def _indexed_crossing_ask(self, obj: Dict[str, Any],
                               obs: Optional[Dict[str, Any]],
@@ -2437,7 +2435,7 @@ class QuestPlanner:
         """
         if not isinstance(obj, dict):
             return None
-        if declares_monster_target(obj) is False:
+        if declares_monster_target(obj) is not False:
             return None
         try:
             if int(obj.get("type_id")) != 0:

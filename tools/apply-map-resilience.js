@@ -1,41 +1,15 @@
-// Applies the map-transition resilience edits to the client bundle the desktop
-// app actually serves (desktop/client/www/build/script.js).
-//
-//   node tools/apply-map-resilience.js --check   # report only, writes nothing
-//   node tools/apply-map-resilience.js           # apply
-//
-// Each rule carries a `satisfiedWhen` probe so a rule whose protection already
-// reached the bundle by another route (patch-rules boundary patches 1-3 rewrite
-// the same handlers) is reported APPLIED instead of STALE. Apply refuses to
-// write while any rule is STALE, so the bundle is never half-patched.
-//
-// Rules that share a `group` are two halves of one edit (a try{ opened in one
-// rule, closed in the other): a group is only usable when every member is in the
-// same state, so a half-applied group is reported STALE and blocks the write.
-//
-// While `client-patches.quarantine` exists the job flips. Nothing may be written,
-// and the invariant the report must show is `applied 0`: the bundle the app serves
-// is the vendor's. Any APPLIED rule in that state means a patch landed anyway
-// through a route that ignored the flag -- which is the half-patched bundle that
-// black-screens, so it exits 1 rather than being excused.
-//
-// Exits 0 when every rule is APPLIED or APPLICABLE, 1 otherwise (or, quarantined,
-// when the bundle is verifiably unpatched).
-
+// Applies map-transition resilience edits to desktop/client/www/build/script.js.
+// --check: report only. No --check: apply. Exits 0 when all APPLIED/APPLICABLE (or quarantined+clean), 1 otherwise.
 const fs = require('fs');
 const path = require('path');
 
 const quarantineFile = path.resolve(__dirname, '..', 'client-patches.quarantine');
-const quarantine = (function () {
-  let reason = '';
-  let active = false;
+const quarantine = (() => {
   try {
-    reason = fs.readFileSync(quarantineFile, 'utf8').trim().replace(/\s*\n\s*/g, ' ');
-    active = true;
-  } catch (e) {
-    active = false;
+    return { active: true, reason: fs.readFileSync(quarantineFile, 'utf8').trim().replace(/\s*\n\s*/g, ' '), file: quarantineFile };
+  } catch {
+    return { active: false, reason: '', file: quarantineFile };
   }
-  return { active: active, reason: reason, file: quarantineFile };
 })();
 
 const targetFile = path.resolve(__dirname, '../desktop/client/www/build/script.js');
@@ -43,8 +17,6 @@ const targetFile = path.resolve(__dirname, '../desktop/client/www/build/script.j
 const rules = [
   {
     name: 'foreground touchstart auto-unlock',
-    // patch-rules rule 1 rewrites the whole handler and installs the isReady
-    // guard, so on a patched bundle this rule is satisfied by that patch.
     satisfiedWhen: 'this.on("dom.touchstart",function(e){if(window.isoEngine&&window.isoEngine.mapRenderer&&window.isoEngine.mapRenderer.isReady)',
     target: 'this.on("dom.touchstart",function(e){if(this.locked&&window.isoEngine&&!window.isoEngine._isMapLoading&&!window.isoEngine._loadingFadeInTransitionRunning){this.unlock("loadMap"),this.unlock("quickReconnection"),this.locked=!1}',
     replacement: 'this.on("dom.touchstart",function(e){if(window.isoEngine&&window.isoEngine.mapRenderer&&window.isoEngine.mapRenderer.isReady){if(this.locked){this.unlock("loadMap"),this.unlock("quickReconnection"),this.locked=!1}}if(this.locked&&window.isoEngine&&!window.isoEngine._isMapLoading&&!window.isoEngine._loadingFadeInTransitionRunning){this.unlock("loadMap"),this.unlock("quickReconnection"),this.locked=!1}'
@@ -63,9 +35,6 @@ const rules = [
   },
   {
     name: 'IsoEngine._resetTransition safe graphic removal',
-    // Emits the final form (null assigned outside the try) so this also satisfies
-    // tools/js-error-finder.js step 8 and replaces the two-step chain through
-    // tools/fix-transition-graphic.js, which could never run after this rule.
     satisfiedWhen: 'if(this._mapSceneTransitionGraphic){try{this._mapSceneTransitionGraphic.remove()}catch(e){}}this._mapSceneTransitionGraphic=null',
     target: 's.prototype._resetTransition=function(){this._loadingFadeInTransitionRunning=!1,this._loadingProgressVisible=!1,this._waitingForMessage=!1,this._mapLoadingMessage=null,this._isMapLoading=!1,this._mapSceneTransitionGraphic=null}',
     replacement: 's.prototype._resetTransition=function(){if(this._mapSceneTransitionGraphic){try{this._mapSceneTransitionGraphic.remove()}catch(e){}}this._mapSceneTransitionGraphic=null,this._loadingFadeInTransitionRunning=!1,this._loadingProgressVisible=!1,this._waitingForMessage=!1,this._mapLoadingMessage=null,this._isMapLoading=!1}'
@@ -102,8 +71,6 @@ const rules = [
   },
   {
     name: 'IsoEngine._saveImageForTransition undefined .clear() guard',
-    // Owned here rather than by fix-transition-graphic.js: that script aborts on
-    // its first needle, so this guard could never land on its own.
     satisfiedWhen: '!this._mapSceneTransitionGraphic||typeof this._mapSceneTransitionGraphic.clear!=="function"',
     target: 's.prototype._saveImageForTransition=function(e){var t=v,i=t*this.mapScene.h/this.mapScene.w,n=this.mapScene.renderer,o=n.startTextureUsage(t,i,1,null,"linear");if(n.startTextureRendering(o,0,t,0,i,!1),"black"===e)this.mapScene.clear(0,0,0,1);else{var a=t/this.mapScene.w;n.save(),n.scale(a,a),this.mapScene.render(),n.restore()}var r=!0;n.stopTextureRendering(r),null===this._mapSceneTransitionGraphic?this._mapSceneTransitionGraphic=new m({w:this.mapScene.w,h:this.mapScene.h,scene:this.mapScene,position:0,isHudElement:!0,alpha:1},o.texture):(this._mapSceneTransitionGraphic.clear(),this._mapSceneTransitionGraphic.texture=o.texture,this._mapSceneTransitionGraphic.show())}',
     replacement: 's.prototype._saveImageForTransition=function(e){try{var t=v,i=t*this.mapScene.h/this.mapScene.w,n=this.mapScene.renderer,o=n.startTextureUsage(t,i,1,null,"linear");if(n.startTextureRendering(o,0,t,0,i,!1),"black"===e)this.mapScene.clear(0,0,0,1);else{var a=t/this.mapScene.w;n.save(),n.scale(a,a),this.mapScene.render(),n.restore()}var r=!0;n.stopTextureRendering(r);if(!this._mapSceneTransitionGraphic||typeof this._mapSceneTransitionGraphic.clear!=="function"){this._mapSceneTransitionGraphic=new m({w:this.mapScene.w,h:this.mapScene.h,scene:this.mapScene,position:0,isHudElement:!0,alpha:1},o.texture);}else{try{this._mapSceneTransitionGraphic.clear();}catch(cEx){}this._mapSceneTransitionGraphic.texture=o.texture;this._mapSceneTransitionGraphic.show();}}catch(trEx){console.error("[IsoEngine] _saveImageForTransition error:",trEx);}}'
@@ -138,21 +105,21 @@ const rules = [
 
 function inspect(content) {
   const rows = rules.map((r, i) => {
-    const satisfied = r.satisfiedWhen ? content.includes(r.satisfiedWhen) : false;
-    const tCount = content.split(r.target).length - 1;
-    if (satisfied) return { i: i + 1, name: r.name, group: r.group, status: 'APPLIED', note: 'protection already present' };
-    if (tCount === 1) return { i: i + 1, name: r.name, group: r.group, status: 'APPLICABLE', note: '' };
-    if (tCount === 0) return { i: i + 1, name: r.name, group: r.group, status: 'STALE', note: 'target absent (client moved this text)' };
-    return { i: i + 1, name: r.name, group: r.group, status: 'STALE', note: 'target ambiguous (' + tCount + ' hits)' };
-  });
-  for (const g of new Set(rows.filter((r) => r.group).map((r) => r.group))) {
-    const members = rows.filter((r) => r.group === g);
-    if (new Set(members.map((r) => r.status)).size > 1) {
-      for (const m of members) {
-        m.status = 'STALE';
-        m.note = 'half-applied group "' + g + '" - would emit unbalanced braces';
-      }
+    const row = { i: i + 1, name: r.name, group: r.group, status: 'STALE', note: '' };
+    if (r.satisfiedWhen && content.includes(r.satisfiedWhen)) {
+      row.status = 'APPLIED';
+      row.note = 'protection already present';
+      return row;
     }
+    const hits = content.split(r.target).length - 1;
+    if (hits === 1) row.status = 'APPLICABLE';
+    else row.note = hits === 0 ? 'target absent (client moved this text)' : 'target ambiguous (' + hits + ' hits)';
+    return row;
+  });
+  for (const g of new Set(rows.map((r) => r.group).filter(Boolean))) {
+    const members = rows.filter((r) => r.group === g);
+    if (new Set(members.map((r) => r.status)).size > 1)
+      for (const m of members) { m.status = 'STALE'; m.note = 'half-applied group "' + g + '" - would emit unbalanced braces'; }
   }
   return rows;
 }
@@ -160,29 +127,22 @@ function inspect(content) {
 const check = process.argv.includes('--check');
 const content = fs.readFileSync(targetFile, 'utf8');
 const report = inspect(content);
-for (const r of report) {
-  console.log('#' + r.i + ' [' + r.status + '] ' + r.name + (r.note ? ' - ' + r.note : ''));
-}
+for (const r of report) console.log('#' + r.i + ' [' + r.status + '] ' + r.name + (r.note ? ' - ' + r.note : ''));
 
 const stale = report.filter((r) => r.status === 'STALE');
 const pending = report.filter((r) => r.status === 'APPLICABLE');
+const appliedCount = report.length - stale.length - pending.length;
 
 if (check) {
   console.log('\n' + targetFile);
-  console.log('applied ' + (report.length - stale.length - pending.length) +
-              '/' + report.length + ', applicable ' + pending.length +
-              ', stale ' + stale.length);
-  const appliedCount = report.length - stale.length - pending.length;
+  console.log('applied ' + appliedCount + '/' + report.length + ', applicable ' + pending.length + ', stale ' + stale.length);
   if (quarantine.active) {
     if (appliedCount) {
-      console.error('CHECK FAILED: ' + appliedCount + ' rule(s) are in the bundle while the patch '
-        + 'set is quarantined -- something re-patched it (' + quarantine.file + ').');
+      console.error('CHECK FAILED: ' + appliedCount + ' rule(s) are in the bundle while the patch set is quarantined -- something re-patched it (' + quarantine.file + ').');
       process.exit(1);
     }
     console.log('QUARANTINED: bundle is the vendor\'s, nothing to check against it.');
-    console.log('Work that re-opens the quarantine: re-derive ' + stale.length
-      + ' stale + ' + pending.length + ' applicable rule(s) against this build and prove them'
-      + ' in the game, then delete ' + quarantine.file);
+    console.log('Work that re-opens the quarantine: re-derive ' + stale.length + ' stale + ' + pending.length + ' applicable rule(s) against this build and prove them in the game, then delete ' + quarantine.file);
     console.log('Reason on file: ' + quarantine.reason);
     process.exit(0);
   }
@@ -198,8 +158,7 @@ if (check) {
 
 if (quarantine.active) {
   console.error('[ABORT] client patches are quarantined, nothing written. ' + quarantine.reason);
-  console.error('[ABORT] re-derive the rules against the current build, prove it in the game,'
-    + ' then delete ' + quarantine.file);
+  console.error('[ABORT] re-derive the rules against the current build, prove it in the game, then delete ' + quarantine.file);
   process.exit(1);
 }
 if (stale.length) {
