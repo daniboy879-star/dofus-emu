@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import struct
 import sys
 import tempfile
 import threading
@@ -18,7 +17,7 @@ if str(ROOT) not in sys.path:
 
 from storage import AppendStore, iter_dicts, load_dicts, read_slice, shard_from_store, verify_shard
 from storage import msgpack_lite
-from storage.sharder import write_shard, read_index, iter_slice
+from storage.sharder import write_shard
 
 __all__ = ["TestMsgpackLiteBoundaries", "TestSharderOffsetSlicing",
            "TestConcurrentWAL", "TestStorage"]

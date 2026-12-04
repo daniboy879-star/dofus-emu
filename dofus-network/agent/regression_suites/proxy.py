@@ -1,12 +1,10 @@
 """Extracted regression suite: proxy"""
 from __future__ import annotations
-import shutil
-import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-from agent.regression_suites.common import REPO_ROOT, ROOT, OPTIONAL_IMPORTS, check, section, logger
+from typing import Any, Dict, List
+from agent.regression_suites.common import REPO_ROOT, ROOT, check, section, logger
 
 def _host_launch_cases(hc) -> None:
     """`preflight(force)` says ok only when force is set, exactly as the real one does."""

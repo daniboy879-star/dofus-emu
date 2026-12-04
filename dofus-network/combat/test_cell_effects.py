@@ -31,7 +31,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from combat import cell_effects as ce  # noqa: E402
 from combat.battle_solver import Board, BattleSolver  # noqa: E402
-from combat.map_field import UNREACHABLE, field_for  # noqa: E402
+from combat.map_field import field_for  # noqa: E402
 
 MAP_ID = 100139008
 

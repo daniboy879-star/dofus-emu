@@ -115,7 +115,7 @@ def main(argv=None):
                          % backend.JAX_IMPORT_ERROR)
     from combat.encounter.checkpoint import config_from_payload
     from combat.encounter.env import initial_state, observe
-    from combat.encounter.train import SPEC_KEYS, TABLE_KEYS, load_encounters, make_eval_rollout
+    from combat.encounter.train import load_encounters, make_eval_rollout
 
     ckpt = pathlib.Path(args.checkpoint).resolve()
     vpath = pathlib.Path(args.value_checkpoint).resolve()

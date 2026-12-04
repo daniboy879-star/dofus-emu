@@ -7,7 +7,6 @@ directly, asserts every other target was actually emitted, and runs the generato
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 from pathlib import Path

@@ -6,7 +6,7 @@ Ensures multi-legal decisions and legal-but-no-change outcomes.
 Asserts per-tool moved/legal rate in [0.45, 0.85] and multi_legal share >= 0.40.
 """
 import hashlib, json, os, random
-from collections import Counter, defaultdict
+from collections import defaultdict
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CAPS_PATH = os.path.join(ROOT, "dofus-network", "data", "capabilities.json")

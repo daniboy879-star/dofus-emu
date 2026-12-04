@@ -5,9 +5,9 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 from agent.regression_utils import code_only
-from agent.regression_suites.common import REPO_ROOT, ROOT, check, section, logger
+from agent.regression_suites.common import REPO_ROOT, ROOT, check, section
 
 def test_dialog_ranking() -> None:
     from agent.dialog_policy import rank_dialog

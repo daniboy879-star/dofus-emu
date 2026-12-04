@@ -28,7 +28,7 @@ from agent.features import DELIVER_TYPES, FIGHT_TYPES, required_map
 from agent.planner import TALK_TYPES, QuestPlanner, _params, args_for_tool
 from agent import consult_gate
 from agent.calibration import HierarchicalLogOddsTracker
-from agent.continuous_routing import termination_prob, precision_blend, sigmoid, softmax
+from agent.continuous_routing import termination_prob, sigmoid, softmax
 from agent.objective_ledger import ObjectiveLedger
 import logging
 import numpy as np

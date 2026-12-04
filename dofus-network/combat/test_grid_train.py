@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from combat import grid_dataset, grid_model, grid_train
+from combat import grid_model, grid_train
 
 
 def _corpus(path: Path, rows: int, cell_feats: int, with_targets: bool = True,

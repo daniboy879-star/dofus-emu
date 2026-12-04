@@ -7,7 +7,7 @@ to reduce its size and improve separation of concerns.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from agent.features import _params, declares_monster_target, KILL_TYPES
 from agent.planner_utils import LEVEL_GATE_RE

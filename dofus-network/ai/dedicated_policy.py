@@ -53,7 +53,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent.features import (FEATURE_COUNT, HISTORY_DIM, HISTORY_DIM_OBS,  # noqa: E402
+from agent.features import (FEATURE_COUNT, # noqa: E402
                             HISTORY_STEPS, HISTORY_TOKEN, HISTORY_TOKEN_OBS,
                             LAST_FRESH_DIM, _err_slot, feature_count_history,
                             history_tokens)

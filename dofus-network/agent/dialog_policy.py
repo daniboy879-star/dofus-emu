@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-from agent.continuous_routing import cross_attend_with_sink, precision_blend, sigmoid, softmax
+from agent.continuous_routing import cross_attend_with_sink, precision_blend, sigmoid
 
 _WORD = re.compile(r"[a-z0-9]+")
 

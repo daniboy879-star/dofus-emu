@@ -70,7 +70,6 @@ from agent.awareness import character_key, quest_key, scene_key
 from agent.compute_tree import ComputeTree
 from agent.scheduler import DeadlineScheduler, TimeManager
 from agent.planner_utils import client_quest_ids
-from agent.features import DELIVER_TYPES
 from agent.planner import _goal_mode
 from agent.thinking import ThinkingLayer
 from agent.knowledge_context import enrich_observation, load_default_store

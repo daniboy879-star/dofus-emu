@@ -27,7 +27,6 @@ from combat.battle_solver import (
     line_points,
     self_check,
 )
-from combat.damage_calculator import CharacterStats
 
 MAP_FIXTURE = Path(__file__).resolve().parents[1] / "data" / "maps" / "100139008.json"
 OPEN_FLAGS = tuple([3] * NB_CELLS)  # bit 0 walkable | bit 1 line of sight

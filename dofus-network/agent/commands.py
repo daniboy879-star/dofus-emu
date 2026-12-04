@@ -14,7 +14,7 @@ model first and falls back when it is unsure. The model object only needs
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from agent.planner import _goal_mode
 import logging

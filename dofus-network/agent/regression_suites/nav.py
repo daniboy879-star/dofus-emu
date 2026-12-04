@@ -1,8 +1,7 @@
 """Extracted regression suite: nav"""
 from __future__ import annotations
-from pathlib import Path
-from typing import Any, Dict, List, Optional
-from agent.regression_suites.common import REPO_ROOT, ROOT, check, section, logger
+from typing import Any, Dict
+from agent.regression_suites.common import check, section
 
 def test_doorless_map_asks_for_the_neighbour() -> None:
     section("A map with neighbours and no exit cell asks the server for the neighbour")

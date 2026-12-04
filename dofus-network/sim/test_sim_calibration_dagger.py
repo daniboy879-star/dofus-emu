@@ -12,14 +12,13 @@ from __future__ import annotations
 import json
 import random
 import sys
-import tempfile
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from sim.calibration import DEFAULT_LIVE_LOG, EmpiricalDistribution, SimToRealCalibrator
+from sim.calibration import DEFAULT_LIVE_LOG, SimToRealCalibrator
 from sim.rollout import compute_ensemble_uncertainty, episode
 from sim.world import World
 

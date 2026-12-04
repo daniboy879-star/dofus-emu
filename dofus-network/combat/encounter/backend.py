@@ -20,7 +20,7 @@ process per run, compared by `combat/plan_benchmark.py`.
 from __future__ import annotations
 
 import os
-from typing import Any, Callable, Dict, Tuple
+from typing import Any, Callable, Tuple
 
 FORCE_NUMPY = os.environ.get("DOFUS_FIGHT_BACKEND", "").strip().lower() == "numpy"
 

@@ -43,7 +43,7 @@ import time
 import traceback
 
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from agent.autopilot import (COMMAND_SHADOW_MODEL, MEMORY_PATH as DEFAULT_MEMORY_PATH,
                             Autopilot, _build_policy)

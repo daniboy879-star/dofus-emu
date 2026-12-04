@@ -9,7 +9,7 @@ of tools is a runtime property of the input, not of the checkpoint.
 from __future__ import annotations
 
 import math
-from typing import List, Optional
+from typing import List
 
 import torch
 import torch.nn as nn

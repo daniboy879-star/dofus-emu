@@ -6,7 +6,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from agent.regression_suites.common import REPO_ROOT, ROOT, check, section, logger
+from agent.regression_suites.common import REPO_ROOT, ROOT, check, section
 
 def _gap_text() -> str:
     """Every gap entry, whether it sits in the register or in the archive.

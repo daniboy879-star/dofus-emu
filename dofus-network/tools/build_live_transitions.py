@@ -44,7 +44,7 @@ from agent.features import (FEATURE_COUNT, objective_features,  # noqa: E402
                             objective_type)
 from agent.gate import VOLATILE_ARGS  # noqa: E402
 from agent.observe import flatten  # noqa: E402
-from agent.verifier import (READ_ONLY_TOOLS, STATE_KEYS, changed_keys)  # noqa: E402
+from agent.verifier import (READ_ONLY_TOOLS, changed_keys)  # noqa: E402
 
 # The state keys that mean "the quest moved", as opposed to "something on screen ticked".
 PROGRESS_KEYS = ("ready_objectives", "objectives_completed", "quests_active",

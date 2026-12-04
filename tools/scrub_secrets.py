@@ -13,13 +13,12 @@ Exit 1 when findings are reported or permission checks fail.
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import stat
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Iterator
+from typing import Iterator
 
 # Key/value patterns. We keep value capture conservative to avoid redacting
 # placeholders like [REDACTED] or null.

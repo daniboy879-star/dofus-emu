@@ -8,7 +8,6 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
 from agent.regression_suites.common import REPO_ROOT, OPTIONAL_IMPORTS, check, section, logger
 
 def test_side_swap() -> None:

@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from navigation.quest_graph import QuestGuide, QuestKnowledgeGraph
 from planning.kb import Item, KnowledgeBase

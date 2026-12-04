@@ -487,7 +487,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run(argv: Optional[Sequence[str]] = None) -> int:
-    import sys
     args = build_parser().parse_args(list(argv) if argv is not None else None)
     started = time.time()
     report = play_side_swapped(args.a, args.b, games=args.games, seed=args.seed,

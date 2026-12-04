@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -40,7 +39,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent.features import (FEATURE_COUNT, HISTORY_DIM, HISTORY_STEPS,  # noqa: E402
+from agent.features import (FEATURE_COUNT, HISTORY_STEPS, # noqa: E402
                             _err_slot, history_tokens)
 from ai.onnx_hidden import export_hidden, run_hidden  # noqa: E402
 

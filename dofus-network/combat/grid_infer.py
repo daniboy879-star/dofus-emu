@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from combat.grid_backend import XP, tree_map, HAS_JAX, BACKEND
+from combat.grid_backend import XP, tree_map, BACKEND
 import logging
 logger = logging.getLogger(__name__)
 

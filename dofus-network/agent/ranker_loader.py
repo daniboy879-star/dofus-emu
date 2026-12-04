@@ -1,12 +1,10 @@
 """Runtime ranker_fn loader with strict artifact contract."""
-import hashlib
-import json
 import pickle
 from pathlib import Path
 from typing import Any, Callable
 import numpy as np
 
-from agent.feature_schema import FAILURE_MAP, FEATURE_NAMES, FEATURE_ORDER_HASH, build_feature_row, is_control_tool
+from agent.feature_schema import FAILURE_MAP, FEATURE_ORDER_HASH, build_feature_row, is_control_tool
 
 REQUIRED = {
     "model_id", "schema_version", "build", "lane", "label_task",

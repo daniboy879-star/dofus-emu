@@ -19,7 +19,7 @@ backends, compared by ``combat/plan_benchmark.py``.
 from __future__ import annotations
 
 import os
-from typing import Any, Callable, Dict, List, Tuple
+from typing import Any, Callable, List, Tuple
 
 FORCE_NUMPY = os.environ.get("DOFUS_GRID_BACKEND", "").strip().lower() == "numpy"
 

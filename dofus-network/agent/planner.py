@@ -33,9 +33,7 @@ import re
 
 import numpy as np
 
-import sys
 
-import threading
 
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -44,7 +42,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 from agent.observe import flatten, map_id_of
 from agent.continuous_routing import EntityRouter, precision_blend, softmax
-from agent.jsonio import loads as fast_loads
 from agent.dialog_policy import rank_dialog
 from agent.hunting import my_hp_fraction
 from agent.awareness import quest_key, scene_key

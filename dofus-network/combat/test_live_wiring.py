@@ -17,7 +17,7 @@ import json
 import pytest
 
 from combat import live_learn, threat
-from combat.battle_solver import BattleSolver, LiveEffect
+from combat.battle_solver import BattleSolver
 from combat.fight_estimate import (
     EnemyFacts,
     EnemyMember,
@@ -26,7 +26,7 @@ from combat.fight_estimate import (
     estimate_from_facts,
 )
 from combat.live_learn import LiveShadowAuditor, calibrate_residuals, shadow_residuals
-from combat.test_battle_solver import board_with, cell, live_spell
+from combat.test_battle_solver import board_with, cell
 
 
 def _calibration(scale=0.4, bias=0.0, rows=20, status="ready", spell=1001, effect=100):

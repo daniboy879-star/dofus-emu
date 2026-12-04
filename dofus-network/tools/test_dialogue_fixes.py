@@ -5,7 +5,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agent.verifier import Verifier, Verdict
-from agent.controller import Controller, Decision
+from agent.controller import Controller
 from agent.planner import QuestPlanner, DIALOG_STALL_LIMIT
 
 class TestDialogueFixes(unittest.TestCase):

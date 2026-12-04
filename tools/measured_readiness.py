@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline readiness check for measured capture (Gate 3/4 prep)."""
-import json, os, sys
+import json, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent

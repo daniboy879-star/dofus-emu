@@ -15,7 +15,6 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from typing import List
 
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:

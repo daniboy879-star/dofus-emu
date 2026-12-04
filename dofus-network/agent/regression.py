@@ -16343,51 +16343,6 @@ def test_counterfactual_factory_alive() -> None:
                     focused += 1
     check("episodes reach an objective of the focused type", focused > 0, focused)
 
-def _host_launch_cases(hc) -> None:
-    """`preflight(force)` says ok only when force is set, exactly as the real one does."""
-    import importlib.util
-    clicks: List[str] = []
-    hc.preflight = lambda force=False: {
-        "ok": bool(force),
-        "blocking": [{"level": "FAIL", "name": "egress", "detail": "upstream not listening"}],
-        "entries": {"egress": "FAIL"}}
-    hc._click = lambda x, y: clicks.append("click@%s,%s" % (x, y))
-    hc.elements = lambda: []
-    result = hc.launch_all(confirm_s=0.2)
-    check("a failed preflight refuses to click Launch All",
-          result.get("clicked") is None and result.get("refused") == "preflight"
-          and not clicks, result)
-    clicked: List[Any] = []
-    hc.focus_host = lambda: True
-    hc.running_counts = lambda items=None: {"running": 0, "configured": 1}
-    hc.elements = lambda: [{"name": "Launch All (1x)", "type": "ControlType.Pane",
-                            "x": 100, "y": 200, "w": 100, "h": 30},
-                           {"name": "Dofus Touch Farm Manager", "type": "ControlType.Window",
-                            "x": 90, "y": 100, "w": 1200, "h": 600}]
-    hc._click = lambda x, y: clicked.append((x, y))
-    forced = hc.launch_all(confirm_s=0.2, force=True)
-    check("--force is the deliberate escape hatch", bool(clicked),
-          {"attempts": forced.get("attempts"), "clicks": clicked})
-    # an element sitting on the title-bar close cluster must never be clicked
-    clicks2: List[Any] = []
-    hc.preflight = lambda force=False: {"ok": True, "blocking": [], "entries": {}}
-    hc._click = lambda x, y: clicks2.append((x, y))
-    hc.elements = lambda: [{"name": "Launch All (1x)", "type": "ControlType.Pane",
-                            "x": 1240, "y": 105, "w": 60, "h": 24},
-                           {"name": "Dofus Touch Farm Manager", "type": "ControlType.Window",
-                            "x": 90, "y": 100, "w": 1200, "h": 600}]
-    refused = hc.launch_all(confirm_s=0.2)
-    check("a rectangle over the window's close button is refused, not clicked",
-          refused.get("verified") is not True and not clicks2,
-          [a.get("reason") for a in refused.get("attempts", [])])
-    hc._click = clicks.append
-    spec2 = importlib.util.spec_from_file_location(
-        "live_ready_guard", REPO_ROOT / "tools" / "live_ready.py")
-    ready = importlib.util.module_from_spec(spec2)
-    spec2.loader.exec_module(ready)
-    check("a fetch through a port nobody listens on is False, not an exception",
-          ready._fetch_via(ready.LOGIN_ASSET, "http://127.0.0.1:1", timeout=1.0) is False, None)
-
 def test_suite_coverage_uses_execution_records() -> None:
     import inspect
     from unittest import mock

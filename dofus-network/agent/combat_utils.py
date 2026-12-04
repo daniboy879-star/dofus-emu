@@ -7,7 +7,7 @@ agent/planner.py to reduce its size and improve separation of concerns.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 
 def map_groups(obs: Dict[str, Any]) -> List[Dict[str, Any]]:

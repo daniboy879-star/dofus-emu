@@ -6,7 +6,6 @@ development 3.14 -- PEP 701 lets 3.12+ reuse a quote type inside an f-string exp
 cannot. A file like that is not merely unused: the installed copy raises the moment anything
 imports it, and every gate run from the repo is blind to it.
 """
-import json
 import sys
 from pathlib import Path
 

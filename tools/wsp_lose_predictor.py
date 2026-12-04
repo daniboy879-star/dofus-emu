@@ -93,7 +93,6 @@ def main(argv=None):
     _selftest_auc()
     os.environ.setdefault("DOFUS_FIGHT_BACKEND", "numpy")
     from combat.encounter import backend, model
-    from combat.encounter.checkpoint import config_from_payload
 
     cache = pathlib.Path(args.cache)
     with np.load(cache, allow_pickle=False) as z:

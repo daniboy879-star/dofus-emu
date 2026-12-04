@@ -38,7 +38,6 @@ and `compile` proves exactness by running the network over every held-out row.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import random
 import sys
@@ -50,7 +49,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent.weight_space import evaluate, export_manifest, forward, manifest_weights, score_artifact
+from agent.weight_space import export_manifest, forward, manifest_weights, score_artifact
 
 MODELS = REPO_ROOT / "models"
 
