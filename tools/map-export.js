@@ -28,13 +28,19 @@ function usage() {
 
 function parseArgs(argv) {
   const args = { cache: "asset_cache", out: path.join("tools", "out"), pretty: false };
+  const handlers = {
+    "--cache":  (i) => { args.cache = argv[++i]; return i; },
+    "--out":    (i) => { args.out = argv[++i]; return i; },
+    "--pretty": () => { args.pretty = true; },
+    "--help":   () => { usage(); process.exit(0); },
+    "-h":       () => { usage(); process.exit(0); },
+  };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--cache") args.cache = argv[++i];
-    else if (a === "--out") args.out = argv[++i];
-    else if (a === "--pretty") args.pretty = true;
-    else if (a === "--help" || a === "-h") { usage(); process.exit(0); }
-    else { console.error("unknown argument: " + a); usage(); process.exit(2); }
+    const h = handlers[a];
+    if (!h) { console.error("unknown argument: " + a); usage(); process.exit(2); }
+    const ni = h(i);
+    if (ni !== undefined) i = ni;
   }
   return args;
 }

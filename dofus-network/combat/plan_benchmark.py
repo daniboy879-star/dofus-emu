@@ -32,7 +32,6 @@ from combat.encounter.build_dataset import ELEMENTS
 from combat.encounter.checkpoint import config_from_payload
 from combat.plan_value import rank_plans, score_plan
 
-from combat.cli import run_main
 import logging
 logger = logging.getLogger(__name__)
 
@@ -243,7 +242,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
-    return run_main(build_parser, run, argv)
+    return run(build_parser().parse_args(argv))
 
 
 if __name__ == "__main__":

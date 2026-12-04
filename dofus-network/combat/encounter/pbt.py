@@ -23,9 +23,21 @@ import jax
 import numpy as np
 
 from combat.encounter import train as trainer
+from combat.encounter.checkpoint import load_params
 from combat.encounter.env import Config, initial_state
-from combat.encounter.data import load_params, load_slice
-from combat.encounter.train import make_eval_rollout
+from combat.encounter.train import SPEC_KEYS, make_eval_rollout, table_keys
+
+
+def load_slice(path: Path, start: int, samples: int):
+    data = np.load(path)
+    total = int(data["hp"].shape[0])
+    start = max(0, min(int(start), total))
+    take = min(int(samples), total - start)
+    tables = {key: jnp.asarray(data[key][start:start + take])
+              for key in table_keys(data)}
+    spec = {key: jnp.asarray(data[key][start:start + take])
+            for key in SPEC_KEYS if key in data}
+    return tables, spec
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_DATA = REPO_ROOT / "kaggle" / "tpu_selfplay" / "dataset" / "encounters.npz"

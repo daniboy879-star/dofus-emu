@@ -25,7 +25,6 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from combat.cli import run_main
 import logging
 logger = logging.getLogger(__name__)
 
@@ -508,7 +507,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
-    return run_main(build_parser, run, argv)
+    return run(build_parser().parse_args(argv))
 
 
 if __name__ == "__main__":

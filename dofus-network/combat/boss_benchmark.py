@@ -32,7 +32,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from combat.battle_solver import BattleSolver
-from combat.cli import run_main
 from combat.duel import (DuelState, Duelist, engaged_cells, live_spell,
                          load_map, make_two_ply_policy, play_game,
                          solver_policy, value_policy)
@@ -213,7 +212,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    return run_main(build_parser, run, argv)
+    return run(build_parser().parse_args(argv))
 
 
 if __name__ == "__main__":

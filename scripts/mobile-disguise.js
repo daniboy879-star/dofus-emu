@@ -1193,70 +1193,77 @@
         window.__executeCommanderDirective = function(directive) {
             try {
                 if (typeof directive === 'string') directive = JSON.parse(directive);
-                let action = (directive && directive.action || '').toUpperCase();
+                const action = ((directive && directive.action) || '').toUpperCase();
                 console.log('[AI Commander] Received directive:', action, directive);
 
-                if (action === 'PASS_TURN') {
-                    const passBtn = document.querySelector('.pass-turn, .btn-turn, [data-action="pass"], .timeline-turn-pass');
-                    if (passBtn) {
-                        setTimeout(function() {
-                            triggerNaturalClick(passBtn);
-                        }, 400 + (Math.random() * 600 | 0));
-                    }
-                } else if (action === 'AUTO_JOIN_COMBAT') {
-                    const joinBtn = document.querySelector('.join-fight, .btn-join, .sword-fight, [data-action="join"]');
-                    if (joinBtn) {
-                        setTimeout(function() {
-                            triggerNaturalClick(joinBtn);
-                        }, 600 + (Math.random() * 800 | 0));
-                    }
-                } else if (action === 'CLICK' && directive.selector) {
-                    const targetEl = document.querySelector(directive.selector);
-                    if (targetEl) triggerNaturalClick(targetEl, directive.x, directive.y);
-                } else if (action === 'DBLCLICK' && directive.selector) {
-                    const targetDbl = document.querySelector(directive.selector);
-                    if (targetDbl) triggerNaturalDoubleClick(targetDbl, directive.x, directive.y);
-                } else if (action === 'EXECUTE_OPTIMAL_ROTATION' || action === 'EXECUTE_TACTICAL_PLAN' || action === 'ATTACK') {
-                    const meta = directive.metadata || directive;
-                    const rotation = meta.rotation || [];
-                    console.log('[AI Commander] Executing tactical plan (' + (meta.stance || 'COMBAT') + ') with ' + rotation.length + ' actions against ' + (meta.target_name || 'target'));
-
+                const runRotation = function(meta) {
+                    const rotation = (meta && meta.rotation) || [];
+                    console.log('[AI Commander] Executing tactical plan (' + ((meta && meta.stance) || 'COMBAT') + ') with ' + rotation.length + ' actions against ' + ((meta && meta.target_name) || 'target'));
                     const executeStep = function(stepIndex) {
                         if (stepIndex >= rotation.length) {
                             console.log('[AI Commander] Completed rotation execution.');
                             return;
                         }
-                        const step = rotation[stepIndex];
+                        const step = rotation[stepIndex] || {};
                         let spellEl = document.querySelector('[data-spell-id="' + step.spell_id + '"], .spell-' + step.spell_id + ', [title*="' + step.spell_name + '"]');
                         if (!spellEl) {
                             const hotbarSlots = document.querySelectorAll('.hotbar-slot, .spell-slot, .slot-spell');
                             if (hotbarSlots && hotbarSlots[stepIndex]) spellEl = hotbarSlots[stepIndex];
                         }
-
                         if (spellEl) {
                             triggerNaturalClick(spellEl, undefined, undefined, function() {
                                 const targetPause = 250 + (Math.random() * 200 | 0);
                                 setTimeout(function() {
                                     const enemyEl = document.querySelector('.fighter-enemy, .target-cell, [data-cell-id]');
                                     if (enemyEl) triggerNaturalClick(enemyEl);
-
                                     const interSpellDelay = 400 + (Math.random() * 400 | 0);
-                                    setTimeout(function() {
-                                        executeStep(stepIndex + 1);
-                                    }, interSpellDelay);
+                                    setTimeout(function() { executeStep(stepIndex + 1); }, interSpellDelay);
                                 }, targetPause);
                             });
                         } else {
                             executeStep(stepIndex + 1);
                         }
                     };
-
                     setTimeout(function() { executeStep(0); }, 300 + (Math.random() * 300 | 0));
-                } else if (action === 'FOLLOW') {
-                    _activeDirectives['follow'] = true;
-                } else if (action === 'STOP') {
-                    _activeDirectives = {};
-                }
+                };
+
+                const handlers = {
+                    PASS_TURN: function() {
+                        const passBtn = document.querySelector('.pass-turn, .btn-turn, [data-action="pass"], .timeline-turn-pass');
+                        if (passBtn) setTimeout(function() { triggerNaturalClick(passBtn); }, 400 + (Math.random() * 600 | 0));
+                    },
+                    AUTO_JOIN_COMBAT: function() {
+                        const joinBtn = document.querySelector('.join-fight, .btn-join, .sword-fight, [data-action="join"]');
+                        if (joinBtn) setTimeout(function() { triggerNaturalClick(joinBtn); }, 600 + (Math.random() * 800 | 0));
+                    },
+                    CLICK: function(d) {
+                        if (!d || !d.selector) return;
+                        const targetEl = document.querySelector(d.selector);
+                        if (targetEl) triggerNaturalClick(targetEl, d.x, d.y);
+                    },
+                    DBLCLICK: function(d) {
+                        if (!d || !d.selector) return;
+                        const targetDbl = document.querySelector(d.selector);
+                        if (targetDbl) triggerNaturalDoubleClick(targetDbl, d.x, d.y);
+                    },
+                    EXECUTE_TACTICAL_PLAN: function(d) { runRotation((d && d.metadata) || d); },
+                    FOLLOW: function() { _activeDirectives['follow'] = true; },
+                    STOP: function() { _activeDirectives = {}; }
+                };
+
+                const aliases = {
+                    PASS: 'PASS_TURN',
+                    JOIN: 'AUTO_JOIN_COMBAT',
+                    AUTO_JOIN: 'AUTO_JOIN_COMBAT',
+                    DOUBLE_CLICK: 'DBLCLICK',
+                    EXECUTE_OPTIMAL_ROTATION: 'EXECUTE_TACTICAL_PLAN',
+                    ATTACK: 'EXECUTE_TACTICAL_PLAN'
+                };
+
+                const key = aliases[action] || action;
+                const handler = handlers[key];
+                if (handler) handler(directive);
+
                 return JSON.stringify({ status: 'ok', action: action, executed_at: Date.now() });
             } catch(err) {
                 return JSON.stringify({ status: 'error', message: err.toString() });

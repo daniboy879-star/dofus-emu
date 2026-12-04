@@ -264,30 +264,26 @@ async function scrape(_state, haveSet, rawQueue) {
   return added;
 }
 
-// ---- main ----
-
 const now = () => Date.now();
 
 async function main() {
   if (fs.existsSync(F_POOL) && !fs.existsSync(F_BACKUP)) {
     try {
       const cur = fs.readFileSync(F_POOL, 'utf8');
-      if (cur.indexOf('proxy_pool.js') === -1) {
+      if (!cur.includes('proxy_pool.js')) {
         fs.copyFileSync(F_POOL, F_BACKUP);
         log('backed up existing proxies.txt -> ' + path.basename(F_BACKUP));
       }
-    } catch (e) {}
+    } catch {}
   }
 
-  const state = loadJson(F_STATE, null) || {
-    approved: [], quarantine: {}, dead: [], rawFails: {}, lastScrape: 0, seeded: false
-  };
+  const state = loadJson(F_STATE, null) || { approved: [], quarantine: {}, dead: [], rawFails: {}, lastScrape: 0, seeded: false };
   state.dead = state.dead || [];
   state.rawFails = state.rawFails || {};
   state.quarantine = state.quarantine || {};
 
   let rawQueue = [];
-  try { rawQueue = fs.readFileSync(F_RAW, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean); } catch (e) {}
+  try { rawQueue = fs.readFileSync(F_RAW, 'utf8').split(/\r?\n/).map((s) => s.trim()).filter(Boolean); } catch {}
 
   const deadSet = new Set(state.dead);
   const haveSet = new Set([...state.approved, ...Object.keys(state.quarantine), ...rawQueue, ...state.dead]);
@@ -295,16 +291,14 @@ async function main() {
   if (!state.seeded) {
     state.seeded = true;
     let n = 0;
-    if (fs.existsSync(F_POOL)) {
-      for (const line of fs.readFileSync(F_POOL, 'utf8').split(/\r?\n/)) {
+    for (const file of [F_POOL, F_RAW]) {
+      if (!fs.existsSync(file)) continue;
+      for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
         const e = parseEntry(line, null);
-        if (e && !haveSet.has(e.raw)) { haveSet.add(e.raw); rawQueue.push(e.raw); n++; }
-      }
-    }
-    if (fs.existsSync(F_RAW)) {
-      for (const line of fs.readFileSync(F_RAW, 'utf8').split(/\r?\n/)) {
-        const e = parseEntry(line, null);
-        if (e && !haveSet.has(e.raw)) { haveSet.add(e.raw); rawQueue.push(e.raw); n++; }
+        if (!e || haveSet.has(e.raw)) continue;
+        haveSet.add(e.raw);
+        rawQueue.push(e.raw);
+        n++;
       }
     }
     log('seeded raw queue from existing files: ' + n);
@@ -314,9 +308,6 @@ async function main() {
   log('state: approved=' + state.approved.length + ' quarantine=' + Object.keys(state.quarantine).length + ' dead=' + state.dead.length + ' rawQueue=' + rawQueue.length);
 
   const persist = () => {
-    // Bound the queue. Without a cap it only grows, the oldest entries are never reached,
-    // and the file becomes a museum of dead proxies. Dropping from the head is right
-    // because the pool consumes from the tail: what survives here is the newest.
     if (rawQueue.length > MAX_RAW) {
       const dropped = rawQueue.length - MAX_RAW;
       rawQueue = rawQueue.slice(dropped);
@@ -328,8 +319,7 @@ async function main() {
   };
 
   const writePool = () => {
-    const header =
-      '# proxies.txt - managed by proxy_pool.js (do not edit while the manager runs)\n' +
+    const header = '# proxies.txt - managed by proxy_pool.js (do not edit while the manager runs)\n' +
       '# updated: ' + new Date().toISOString() + ' | live entries: ' + state.approved.length + '\n';
     const tmp = F_POOL + '.tmp';
     fs.writeFileSync(tmp, header + state.approved.join('\n') + (state.approved.length ? '\n' : ''));
@@ -342,13 +332,10 @@ async function main() {
 
     if (state.approved.length) {
       const keep = [];
-      const re = await verifyMany(state.approved.map(p => parseEntry(p, null)).filter(Boolean));
-      for (const e of re) {
-        if (e.ok) { keep.push(e.raw); }
-        else {
-          state.quarantine[e.raw] = { fails: 1, retryAt: now() + 5 * 60 * 1000, lastFail: e.fail && e.fail.err };
-          log('  quarantine (1st fail): ' + e.raw + ' [' + (e.fail && e.fail.err) + ']');
-        }
+      for (const e of await verifyMany(state.approved.map((p) => parseEntry(p, null)).filter(Boolean))) {
+        if (e.ok) { keep.push(e.raw); continue; }
+        state.quarantine[e.raw] = { fails: 1, retryAt: now() + 5 * 60 * 1000, lastFail: e.fail && e.fail.err };
+        log('  quarantine (1st fail): ' + e.raw + ' [' + (e.fail && e.fail.err) + ']');
       }
       state.approved = keep;
     }
@@ -359,67 +346,54 @@ async function main() {
       const e = parseEntry(p, null);
       if (!e) { delete state.quarantine[p]; continue; }
       const r = await checkEntry(e);
+      delete state.quarantine[p];
       if (r.ok) {
-        delete state.quarantine[p];
         state.approved.push(r.raw);
         log('  recovered from quarantine: ' + r.raw);
       } else {
-        delete state.quarantine[p];
         deadSet.add(p);
         log('  DEAD (2nd fail): ' + p);
       }
     }
 
     if (state.approved.length < TARGET) {
-      if (!NO_SCRAPE && (now() - state.lastScrape > 30 * 60 * 1000) && rawQueue.length < BATCH * 3) {
+      if (!NO_SCRAPE && now() - state.lastScrape > 30 * 60 * 1000 && rawQueue.length < BATCH * 3) {
         state.lastScrape = now();
         await scrape(state, haveSet, rawQueue);
       }
       const batch = [];
-      // Newest first.
-      //
-      // This used to `shift()` — the oldest entry — while the harvester appended to the
-      // tail. With a queue of 85,000 that meant a proxy fetched this morning would not be
-      // tested for days, and the pool spent every cycle on entries that had been rotting
-      // in the file the longest. Public proxies die within hours, so age is the single
-      // strongest signal available and it was being used backwards.
       while (batch.length < BATCH && rawQueue.length) {
-        const raw = rawQueue.pop();
-        if (deadSet.has(raw) || state.approved.indexOf(raw) !== -1 || state.quarantine[raw]) continue;
+        const raw = rawQueue.pop(); // newest first
+        if (deadSet.has(raw) || state.approved.includes(raw) || state.quarantine[raw]) continue;
         const e = parseEntry(raw, null);
         if (e) batch.push(e);
       }
-      if (batch.length) {
-        log('  deep-checking ' + batch.length + ' raw candidates...');
-        const res = await verifyMany(batch);
-        for (const e of res) {
-          if (e.ok) { state.approved.push(e.raw); log('  OK: ' + e.raw); }
-          else {
-            const f = (state.rawFails[e.raw] || 0) + 1;
-            if (f >= 2) { delete state.rawFails[e.raw]; deadSet.add(e.raw); }
-            else { state.rawFails[e.raw] = f; rawQueue.push(e.raw); }
-          }
-        }
-      } else {
+      if (!batch.length) {
         log('  raw queue empty - will refill from scrape next cycle');
+      } else {
+        log('  deep-checking ' + batch.length + ' raw candidates...');
+        for (const e of await verifyMany(batch)) {
+          if (e.ok) { state.approved.push(e.raw); log('  OK: ' + e.raw); continue; }
+          const f = (state.rawFails[e.raw] || 0) + 1;
+          if (f >= 2) { delete state.rawFails[e.raw]; deadSet.add(e.raw); continue; }
+          state.rawFails[e.raw] = f;
+          rawQueue.push(e.raw);
+        }
       }
     }
 
     writePool();
     persist();
-    const secs = ((now() - t0) / 1000).toFixed(1);
-    log('--- cycle done in ' + secs + 's | live=' + state.approved.length + '/' + TARGET +
+    log('--- cycle done in ' + ((now() - t0) / 1000).toFixed(1) + 's | live=' + state.approved.length + '/' + TARGET +
       ' | rawQueue=' + rawQueue.length + ' | quarantine=' + Object.keys(state.quarantine).length + ' | dead=' + deadSet.size + ' ---');
   }
 
   await cycle();
   if (ONCE) { log('once mode: exit'); return; }
-  const again = async () => {
-    await new Promise(r => setTimeout(r, CYCLE_MIN * 60 * 1000));
+  for (;;) {
+    await new Promise((r) => setTimeout(r, CYCLE_MIN * 60 * 1000));
     try { await cycle(); } catch (e) { log('cycle error: ' + e.message); }
-    again();
-  };
-  again();
+  }
 }
 
-main().catch(e => { log('fatal: ' + (e && e.stack || e)); process.exit(1); });
+main().catch((e) => { log('fatal: ' + ((e && e.stack) || e)); process.exit(1); });

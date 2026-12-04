@@ -2,20 +2,17 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
-using System.Security.Cryptography;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace DofusBuild
 {
     partial class Program
     {
-        static string DotNetHost;   // dotnet.exe publishing the SDK projects
-        static string CscDll;       // selected SDK compiler, recorded in the manifest
+        static string DotNetHost;
+        static string CscDll;
         static string RepoRoot;
         static bool Force;
         static Dictionary<string, string> BuildCache;
+
         static int Main(string[] args)
         {
             Console.Title = "Dofus Farm Native Builder";
@@ -25,20 +22,7 @@ namespace DofusBuild
             Console.WriteLine("==========================================================");
             Console.ResetColor();
 
-            // --force / -Force / DOFUS_BUILD_FORCE=1 rebuilds every layer even when the
-            // cache says nothing changed. Publishing requires a .NET 10 SDK.
-            if (args != null)
-            {
-                foreach (string a in args)
-                {
-                    if (a.Equals("--force", StringComparison.OrdinalIgnoreCase) ||
-                        a.Equals("-Force", StringComparison.OrdinalIgnoreCase) ||
-                        a.Equals("--rebuild", StringComparison.OrdinalIgnoreCase))
-                        Force = true;
-                }
-            }
-            if (Environment.GetEnvironmentVariable("DOFUS_BUILD_FORCE") == "1") Force = true;
-
+            Force = HasFlag(args, "--force", "-Force", "--rebuild") || Environment.GetEnvironmentVariable("DOFUS_BUILD_FORCE") == "1";
             ResolveCompiler();
             if (DotNetHost == null || CscDll == null)
             {
@@ -53,12 +37,10 @@ namespace DofusBuild
             Console.ResetColor();
 
             RepoRoot = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
-            // Build.exe may live in the root or the builder directory.
-            if (!File.Exists(Path.Combine(RepoRoot, "builder", "Program.cs")) &&
-                Directory.GetParent(RepoRoot) != null &&
-                File.Exists(Path.Combine(Directory.GetParent(RepoRoot).FullName, "builder", "Program.cs")))
+            if (!File.Exists(Path.Combine(RepoRoot, "builder", "Program.cs")))
             {
-                RepoRoot = Directory.GetParent(RepoRoot).FullName;
+                string parent = Directory.GetParent(RepoRoot)?.FullName;
+                if (parent != null && File.Exists(Path.Combine(parent, "builder", "Program.cs"))) RepoRoot = parent;
             }
 
             string desktopDir = Path.Combine(RepoRoot, "desktop");
@@ -70,25 +52,11 @@ namespace DofusBuild
 
             BuildCache = ReadCache();
             PreBuildClean(RepoRoot);
-
-            // The contract sources are generated from schema/*.schema.json. Regenerating
-            // here means a schema edit can never ship a stale validator; if Python is
-            // absent the checked-in output is used, but a *missing* output is fatal.
             if (!RunCodegen()) return 3;
-
-            // 0. Compile Go Network Proxy if go.exe is available
-            // The relay is part of the release: a failed `go build` used to print its
-            // errors and carry on, producing a setup.exe whose proxy is missing.
             if (!TryBuildGoProxy()) return 4;
-
-            // 0b. Apply client bundle patches (anti-detection, telemetry silencing, and engine stability)
             TryApplyClientPatches();
-
-            // 0c. Synchronize client runtime shims across desktop and root distributions
             TrySyncClientShims();
 
-            // The SDK project is the host's source/dependency authority. The legacy
-            // GAC-only compile cannot resolve the shared System.Text.Json configuration.
             string farmProject = Path.Combine(desktopDir, "DofusFarm.Desktop.csproj");
             string uninstallProject = Path.Combine(desktopDir, "DofusFarm.Uninstaller.csproj");
             Console.WriteLine("[1/3] Publishing the Windows desktop host...");
@@ -96,31 +64,12 @@ namespace DofusBuild
             Console.WriteLine("[2/3] Publishing the uninstaller...");
             if (!PublishCached(uninstallProject, outUninstall, setupIco)) return 1;
 
-            // 3. Compile standalone setup.exe (by default standalone WebView2; legacy emulator excluded)
-            bool includeLegacyEmulator = false;
-            if (args != null)
-            {
-                foreach (string a in args)
-                {
-                    if (a.Equals("--include-legacy-emulator", StringComparison.OrdinalIgnoreCase) ||
-                        a.Equals("-LegacyEmulator", StringComparison.OrdinalIgnoreCase))
-                    {
-                        includeLegacyEmulator = true;
-                    }
-                }
-            }
-            if (Environment.GetEnvironmentVariable("INCLUDE_LEGACY_EMULATOR") == "1")
-            {
-                includeLegacyEmulator = true;
-            }
-
+            bool includeLegacyEmulator = HasFlag(args, "--include-legacy-emulator", "-LegacyEmulator")
+                || Environment.GetEnvironmentVariable("INCLUDE_LEGACY_EMULATOR") == "1";
             Console.ForegroundColor = ConsoleColor.Cyan;
             Console.WriteLine("\n[3/3] Packaging release payload and compiling standalone setup.exe...");
             Console.ResetColor();
-            if (!BuildStandaloneSetup(outSetup, setupIco, desktopDir, includeLegacyEmulator))
-            {
-                return 1;
-            }
+            if (!BuildStandaloneSetup(outSetup, setupIco, desktopDir, includeLegacyEmulator)) return 1;
 
             WriteManifest();
             Console.ForegroundColor = ConsoleColor.Green;
@@ -131,41 +80,35 @@ namespace DofusBuild
             return 0;
         }
 
+        static bool HasFlag(string[] args, params string[] names)
+        {
+            if (args == null) return false;
+            foreach (string a in args)
+                foreach (string n in names)
+                    if (a.Equals(n, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
         static void PreBuildClean(string repoRoot)
         {
-            // 1. Terminate any running instances so Roslyn compiler can write to binaries without locks
             foreach (string name in new[] { "DofusFarm", "dofus-net-proxy", "setup", "uninstall" })
             {
                 try
                 {
                     foreach (Process p in Process.GetProcessesByName(name))
-                    {
-                        using (p)
-                        {
-                            try { p.Kill(); p.WaitForExit(3000); } catch { }
-                        }
-                    }
+                        using (p) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
                 }
                 catch { }
             }
-
-            // 2. Clean up any stale hidden Roslyn compiler temporary files (*_DofusFarm.exe, etc.)
-            try
+            foreach (string pattern in new[] { "*_DofusFarm.exe", "*_setup.exe", "*_uninstall.exe" })
             {
-                foreach (string file in Directory.GetFiles(repoRoot, "*_DofusFarm.exe"))
+                try
                 {
-                    try { File.SetAttributes(file, FileAttributes.Normal); File.Delete(file); } catch { }
+                    foreach (string file in Directory.GetFiles(repoRoot, pattern))
+                        try { File.SetAttributes(file, FileAttributes.Normal); File.Delete(file); } catch { }
                 }
-                foreach (string file in Directory.GetFiles(repoRoot, "*_setup.exe"))
-                {
-                    try { File.SetAttributes(file, FileAttributes.Normal); File.Delete(file); } catch { }
-                }
-                foreach (string file in Directory.GetFiles(repoRoot, "*_uninstall.exe"))
-                {
-                    try { File.SetAttributes(file, FileAttributes.Normal); File.Delete(file); } catch { }
-                }
+                catch { }
             }
-            catch { }
         }
     }
 }

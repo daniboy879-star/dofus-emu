@@ -171,20 +171,21 @@ def emit_python(schemas: List[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+_PY_TYPE_CHECK = {
+    "string": "isinstance({e}, str)",
+    "integer": "isinstance({e}, int) and not isinstance({e}, bool)",
+    "number": "isinstance({e}, (int, float)) and not isinstance({e}, bool)",
+    "boolean": "isinstance({e}, bool)",
+    "object": "isinstance({e}, dict)",
+    "array": "isinstance({e}, list)",
+}
+
+
 def _python_type_check(expr: str, kind: str) -> str:
-    if kind == "string":
-        return "isinstance(%s, str)" % expr
-    if kind == "integer":
-        return "isinstance(%s, int) and not isinstance(%s, bool)" % (expr, expr)
-    if kind == "number":
-        return "isinstance(%s, (int, float)) and not isinstance(%s, bool)" % (expr, expr)
-    if kind == "boolean":
-        return "isinstance(%s, bool)" % expr
-    if kind == "object":
-        return "isinstance(%s, dict)" % expr
-    if kind == "array":
-        return "isinstance(%s, list)" % expr
-    raise AssertionError(kind)
+    fmt = _PY_TYPE_CHECK.get(kind)
+    if fmt is None:
+        raise AssertionError(kind)
+    return fmt.format(e=expr)
 
 
 def _python_validator(name: str, schema: Dict[str, Any]) -> List[str]:
@@ -466,6 +467,18 @@ def _csharp_validator(name: str, schema: Dict[str, Any], fields) -> List[str]:
     return lines
 
 
+# (JsonText method, default literal) for scalars; None default => no default arg.
+_CS_PARSE = {
+    "string": ("String", "null"),
+    "integer": ("Long", "0"),
+    "number": ("Double", "0"),
+    "boolean": ("Bool", "false"),
+    "object": ("Object", None),
+    "array": ("Array", None),
+}
+_CS_VALUE_TYPES = {"integer", "number", "boolean"}
+
+
 def _csharp_parse(cls: str, name: str, fields) -> List[str]:
     lines = ["        /// <summary>Parse and validate one %s document.</summary>" % name,
              "        public static bool TryParse(string json, out %s value, out List<string> errors)" % cls,
@@ -484,27 +497,14 @@ def _csharp_parse(cls: str, name: str, fields) -> List[str]:
              "            %s parsed = new %s();" % (cls, cls)]
     for key, spec, req in fields:
         p = pascal(key)
-        if spec["type"] == "string":
-            lines.append("            parsed.%s = JsonText.String(map, \"%s\", null);" % (p, key))
-        elif spec["type"] == "integer":
-            if req:
-                lines.append("            parsed.%s = JsonText.Long(map, \"%s\", 0);" % (p, key))
-            else:
-                lines.append("            if (map.ContainsKey(\"%s\")) parsed.%s = JsonText.Long(map, \"%s\", 0);" % (key, p, key))
-        elif spec["type"] == "number":
-            if req:
-                lines.append("            parsed.%s = JsonText.Double(map, \"%s\", 0);" % (p, key))
-            else:
-                lines.append("            if (map.ContainsKey(\"%s\")) parsed.%s = JsonText.Double(map, \"%s\", 0);" % (key, p, key))
-        elif spec["type"] == "boolean":
-            if req:
-                lines.append("            parsed.%s = JsonText.Bool(map, \"%s\", false);" % (p, key))
-            else:
-                lines.append("            if (map.ContainsKey(\"%s\")) parsed.%s = JsonText.Bool(map, \"%s\", false);" % (key, p, key))
-        elif spec["type"] == "object":
-            lines.append("            parsed.%s = JsonText.Object(map, \"%s\");" % (p, key))
+        kind = spec["type"]
+        method, default = _CS_PARSE[kind]
+        if default is None:
+            lines.append("            parsed.%s = JsonText.%s(map, \"%s\");" % (p, method, key))
+        elif kind == "string" or req:
+            lines.append("            parsed.%s = JsonText.%s(map, \"%s\", %s);" % (p, method, key, default))
         else:
-            lines.append("            parsed.%s = JsonText.Array(map, \"%s\");" % (p, key))
+            lines.append("            if (map.ContainsKey(\"%s\")) parsed.%s = JsonText.%s(map, \"%s\", %s);" % (key, p, method, key, default))
     lines.extend(["",
                   "            value = parsed;",
                   "            return true;",
@@ -519,7 +519,7 @@ def _csharp_encode(cls: str, fields) -> List[str]:
              "            Dictionary<string, object> map = new Dictionary<string, object>(StringComparer.Ordinal);"]
     for key, spec, req in fields:
         p = pascal(key)
-        if spec["type"] in ("integer", "number", "boolean"):
+        if spec["type"] in _CS_VALUE_TYPES:
             if req:
                 lines.append("            map[\"%s\"] = %s;" % (key, p))
             else:

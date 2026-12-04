@@ -289,24 +289,25 @@ def cache_boards(boards_count, seed, checkpoint, out_path, data_path=None):
         reachable_now = bool(range_blocked and reachable_after_walk(
             distance_now, mp_now, rmin_now, rmax_now))
 
-        if teacher_spell < 0:
-            kind = "teacher_spell_not_bound"
-        elif teacher_target < 0:
-            kind = "teacher_target_not_bound"
-        elif spell_slot == teacher_spell and (cast is None or target_slot == teacher_target):
-            kind = "agree"
-        elif spell_slot == cfg.spells and cast is not None:
-            kind = ("head_pass_teacher_cast_masked" if not spell_mask[teacher_spell]
-                    else "head_pass_teacher_cast_legal")
-        elif spell_slot != teacher_spell and cast is not None:
-            kind = ("wrong_spell_teacher_masked" if not spell_mask[teacher_spell]
-                    else "wrong_spell_teacher_legal")
-        elif cast is None:
+        outcome_rules = [
+            (teacher_spell < 0,
+             lambda: "teacher_spell_not_bound"),
+            (teacher_target < 0,
+             lambda: "teacher_target_not_bound"),
+            (spell_slot == teacher_spell and (cast is None or target_slot == teacher_target),
+             lambda: "agree"),
+            (spell_slot == cfg.spells and cast is not None,
+             lambda: ("head_pass_teacher_cast_masked" if not spell_mask[teacher_spell]
+                      else "head_pass_teacher_cast_legal")),
+            (spell_slot != teacher_spell and cast is not None,
+             lambda: ("wrong_spell_teacher_masked" if not spell_mask[teacher_spell]
+                      else "wrong_spell_teacher_legal")),
             # The beam's best plan holds or walks and the head casts anyway. Not a target error:
             # the teacher never named a body, so counting it as one inflated the target class.
-            kind = "teacher_no_cast_head_cast"
-        else:
-            kind = "wrong_target"
+            (cast is None,
+             lambda: "teacher_no_cast_head_cast"),
+        ]
+        kind = next((label() for matched, label in outcome_rules if matched), "wrong_target")
         classes[kind] = classes.get(kind, 0) + 1
         store["hidden"].append(hidden)
         store["spell_mask"].append(spell_mask)

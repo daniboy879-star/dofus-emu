@@ -24,85 +24,55 @@ def load_rules() -> list[dict]:
 
 
 def apply(js: str, rules: list[dict]) -> tuple[str, list[str], list[str]]:
-    """Patch a bundle once, and patching it twice changes nothing.
-
-    Measured 2026-11-04 on build 3.3.11: 23/23 rules anchor on the vendor bundle, and
-    running the same rules over the *result* applies 4 of them again -- rules 1, 2 and
-    3 are boundary rules whose replacement still contains their own start marker, and
-    rule 0's replacement contains its needle. A second adoption therefore wraps those
-    callbacks a second time, which is the shape of "Callback was already called".
-    So a rule is skipped when its effect is already in the text -- but only for a
-    rule that can produce that state itself. Rule 10's replacement is a snippet the
-    vendor bundle already contains, and a blunt "effect present, skip" quietly
-    dropped it from the first pass (23/23 became 22/23). The guard belongs to the
-    rule whose replacement still holds its own anchor, because that is the only rule
-    that can re-apply to its own output.
-    """
-    matched: list[str] = []
-    skipped: list[str] = []
+    matched, skipped = [], []
     for r in rules:
         rid = r["id"]
         if r["kind"] == "boundary":
-            if r["start"] in r["replacement"] and r["replacement"] in js:
-                skipped.append("%s: already applied" % rid)
+            start_m, end_m, rep = r["start"], r["end"], r["replacement"]
+            if start_m in rep and rep in js:
+                skipped.append(f"{rid}: already applied")
                 continue
-            start = js.find(r["start"])
-            if start < 0:
-                skipped.append("%s: start marker missing" % rid)
+            s = js.find(start_m)
+            if s < 0:
+                skipped.append(f"{rid}: start marker missing")
                 continue
-            end = js.find(r["end"], start)
-            if end < 0:
-                skipped.append("%s: end marker missing" % rid)
+            e = js.find(end_m, s)
+            if e < 0:
+                skipped.append(f"{rid}: end marker missing")
                 continue
-            end += len(r["end"])
-            span = end - start
-            if span > int(r.get("maxLen") or 10 ** 9):
-                skipped.append("%s: span %d chars, refused" % (rid, span))
+            e += len(end_m)
+            if e - s > int(r.get("maxLen") or 10**9):
+                skipped.append(f"{rid}: span {e - s} chars, refused")
                 continue
-            js = js[:start] + r["replacement"] + js[end:]
-            matched.append(str(rid))
+            js = js[:s] + rep + js[e:]
         else:
-            old = r["old"]
-            if r["old"] in r["new"] and r["new"] in js:
-                skipped.append("%s: already applied" % rid)
+            old, new = r["old"], r["new"]
+            if old in new and new in js:
+                skipped.append(f"{rid}: already applied")
                 continue
             if old not in js:
-                skipped.append("%s: needle missing" % rid)
+                skipped.append(f"{rid}: needle missing")
                 continue
-            js = js.replace(old, r["new"], 1)
-            matched.append(str(rid))
+            js = js.replace(old, new, 1)
+        matched.append(str(rid))
     return js, matched, skipped
 
 
 def classify(js: str, rules: list[dict]) -> list[dict]:
-    """Per rule: is its anchor there, is its effect already there, or has the target moved?
-
-    This is the question the update chain kept answering wrongly. A rule that
-    matches text is not a rule that is *needed*, and a rule whose anchor has moved
-    is not a rule that is broken -- it is a rule the bundle no longer describes.
-    Measured 2026-11-04 on build 3.3.11: 23/23 matched and the patched client still
-    double-fired its series callback, which is how "all rules matched" came to mean
-    nothing.
-
-    `reapply_unsafe` is its own finding: a replace rule whose replacement *contains*
-    its needle applies again on every adoption, so a patched bundle that is patched
-    twice grows a second guard instead of staying patched.
-    """
     rows = []
     for r in rules:
         rid, kind = r.get("id"), r.get("kind")
         if kind == "boundary":
-            anchor = js.find(r["start"]) >= 0 and js.find(r["end"], js.find(r["start"])) >= 0
+            s = js.find(r["start"])
+            anchor = s >= 0 and js.find(r["end"], s) >= 0
             effect = r["replacement"] in js
             unsafe = r["start"] in r["replacement"]
         else:
             anchor = r["old"] in js
             effect = r["new"] in js
             unsafe = r["old"] in r["new"]
-        if anchor and effect:
-            state = "ambiguous" if kind != "boundary" else "applies"
-        elif anchor:
-            state = "applies"
+        if anchor:
+            state = "applies" if (kind == "boundary" or not effect) else "ambiguous"
         elif effect:
             state = "already-applied"
         else:
@@ -131,8 +101,6 @@ def main() -> int:
                           "rules": len(rows), "states": counts,
                           "reapply_unsafe": [row["id"] for row in rows if row["reapply_unsafe"]],
                           "rows": rows}, ensure_ascii=False, indent=1))
-        # A rule whose anchor moved means this file describes a different build than
-        # the one on disk -- that is a verdict about the rules, not about the bundle.
         return 0 if not counts.get("moved") else 1
     dst = Path(args[1]) if len(args) > 1 else src.with_suffix(".patched.js")
     out, matched, skipped = apply(js, load_rules())
@@ -140,8 +108,6 @@ def main() -> int:
     print("matched: %s" % ", ".join(matched))
     for s in skipped:
         print("skipped: %s" % s)
-    # `len(js)` is UTF-16 code units on every other Python path in this repo, and a
-    # bundle of this size is 35,195 units away from its own byte count.
     print("in %d bytes (%d chars) -> out %d chars -> %s" % (raw, len(js), len(out), dst))
     return 0 if not skipped else 1
 

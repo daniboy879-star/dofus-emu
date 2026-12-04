@@ -42,6 +42,50 @@ const MIME = {
 let updateInFlight = null;
 let pendingOAuthUrl = null;
 
+function json(res, status, body) {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+const routes = {
+  'GET /__oauth_callback': ({ res, parsedUrl }) => {
+    const raw = parsedUrl.searchParams.get('url');
+    if (raw) {
+      pendingOAuthUrl = raw;
+    } else if (parsedUrl.search) {
+      pendingOAuthUrl = process.env.DOFUS_REDIRECT_URI || 'dofustouch://authorized' + parsedUrl.search;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><html><body><p>Login authorized. You can close this tab.</p><script>window.close();</script></body></html>');
+  },
+  'GET /__oauth_poll': ({ res }) => {
+    const url = pendingOAuthUrl;
+    pendingOAuthUrl = null;
+    json(res, 200, { url: url || null });
+  },
+  'GET /__autoupdate/status': async ({ res }) => {
+    try {
+      const status = await checkForUpdate();
+      json(res, 200, { ok: true, ...status });
+    } catch (err) {
+      json(res, 500, { ok: false, error: err.message });
+    }
+  },
+  'POST /__autoupdate': async ({ res }) => {
+    try {
+      if (!updateInFlight) {
+        updateInFlight = applyUpdate().finally(() => {
+          updateInFlight = null;
+        });
+      }
+      const result = await updateInFlight;
+      json(res, 200, { ok: true, ...result });
+    } catch (err) {
+      json(res, 500, { ok: false, error: err.message });
+    }
+  },
+};
+
 const server = http.createServer(async (req, res) => {
   const parsedUrl = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
   const urlPath = parsedUrl.pathname;
@@ -58,52 +102,9 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('Expires', '0');
   }
 
-  if (urlPath === '/__oauth_callback' && req.method === 'GET') {
-    const raw = parsedUrl.searchParams.get('url');
-    if (raw) {
-      pendingOAuthUrl = raw;
-    } else if (parsedUrl.search) {
-      pendingOAuthUrl = process.env.DOFUS_REDIRECT_URI || 'dofustouch://authorized' + parsedUrl.search;
-    }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end('<!doctype html><html><body><p>Login authorized. You can close this tab.</p><script>window.close();</script></body></html>');
-    return;
-  }
-
-  if (urlPath === '/__oauth_poll' && req.method === 'GET') {
-    const url = pendingOAuthUrl;
-    pendingOAuthUrl = null;
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ url: url || null }));
-    return;
-  }
-
-  if (urlPath === '/__autoupdate/status' && req.method === 'GET') {
-    try {
-      const status = await checkForUpdate();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, ...status }));
-    } catch (err) {
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: err.message }));
-    }
-    return;
-  }
-
-  if (urlPath === '/__autoupdate' && req.method === 'POST') {
-    try {
-      if (!updateInFlight) {
-        updateInFlight = applyUpdate().finally(() => {
-          updateInFlight = null;
-        });
-      }
-      const result = await updateInFlight;
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, ...result }));
-    } catch (err) {
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: err.message }));
-    }
+  const route = routes[req.method + ' ' + urlPath];
+  if (route) {
+    await route({ req, res, parsedUrl, urlPath });
     return;
   }
 

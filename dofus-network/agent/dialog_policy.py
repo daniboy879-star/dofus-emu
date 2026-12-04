@@ -166,21 +166,6 @@ class DialogScorer:
 _dialog_scorer = DialogScorer()
 
 
-def _needs_travel_continuous(obs: Dict[str, Any]) -> float:
-    """Continuous travel probability (see DialogScorer.travel_probability)."""
-    return _dialog_scorer.travel_probability(obs)
-
-
-def _is_closing_continuous(text: str) -> float:
-    """Continuous closing probability (see DialogScorer.closing_probability)."""
-    return _dialog_scorer.closing_probability(text)
-
-
-def _travel_bias_continuous(text: str) -> float:
-    """Continuous travel score (see DialogScorer.travel_score)."""
-    return _dialog_scorer.travel_score(text)
-
-
 _LEAVE_WORDS = set(_DIALOG_DATA.get("leave_words") or [
     "leave", "leaving", "exit", "out", "outside", "depart", "head",
     "sortir", "partir", "dehors", "salir", "fuera", "irse", "salida",
@@ -462,7 +447,7 @@ def rank_dialog(obs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
     context = _tokens(_quest_context(obs))
     question = _question_tokens(dialog)
-    travel = _needs_travel_continuous(obs)
+    travel = _dialog_scorer.travel_probability(obs)
     scored = []
     for reply in candidates:
         text = reply["text"]
@@ -470,12 +455,12 @@ def rank_dialog(obs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         tokens = set(_WORD.findall(plain))
         overlap = len(tokens & context) / len(tokens) if tokens else 0.0
         qrel = len(tokens & question) / len(tokens) if tokens else 0.0
-        closing = _is_closing_continuous(text)
+        closing = _dialog_scorer.closing_probability(text)
         # Continuous travel score replaces the `if travel: if LEAVE_WORDS ...`
         # discrete branch with a smooth signal.
         travel_score = 0.0
         if travel > 0.5:
-            continuous_travel = _travel_bias_continuous(text)
+            continuous_travel = _dialog_scorer.travel_score(text)
             lexical_travel = 1.0 if tokens & _LEAVE_WORDS else -1.0 if tokens & _ENTER_WORDS else 0.0
             travel_score = float(precision_blend(
                 np.array([continuous_travel]), np.array([lexical_travel]),

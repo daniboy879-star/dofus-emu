@@ -44,7 +44,6 @@ from combat.duel import (CLASS_NAMES, DuelState, Duelist, live_spell,
                          play_game, random_policy, solver_policy,
                          value_policy)
 
-from combat.cli import run_main
 import logging
 logger = logging.getLogger(__name__)
 
@@ -302,7 +301,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
-    return run_main(build_parser, run, argv)
+    return run(build_parser().parse_args(argv))
 
 
 if __name__ == "__main__":

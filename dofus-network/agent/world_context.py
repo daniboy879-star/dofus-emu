@@ -75,14 +75,10 @@ def _exits(block: Dict[str, Any]) -> List[Dict[str, Any]]:
     return [e for e in (block.get("exits") or []) if isinstance(e, dict)]
 
 
-def _crossable_exit_count(block: Dict[str, Any]) -> int:
-    return sum(1 for e in _exits(block) if not e.get("blocked") and e.get("direction"))
-
-
 def describe_world(observation: Any) -> Dict[str, float]:
     """The numeric perception block, in ``WORLD_FEATURE_NAMES`` order semantics."""
     block = _map_block(observation)
-    exits = _crossable_exit_count(block)
+    exits = sum(1 for e in _exits(block) if not e.get("blocked") and e.get("direction"))
     neighbours = block.get("neighbours") if isinstance(block.get("neighbours"), dict) else {}
     doors = [d for d in (block.get("doors") or []) if isinstance(d, dict) and d.get("cell") is not None]
     npcs = [n for n in (block.get("npcs") or []) if isinstance(n, dict)]
