@@ -1,0 +1,17 @@
+{
+ "n": 13,
+ "path": "/kaggle/input/datasets/tajdinenizar/dofus-fight-calibration-kit/trajectories/fight_outcomes.jsonl",
+ "wins": 13,
+ "mean_p": 0.6448306632448157,
+ "descriptive_only": true,
+ "metrics": {
+  "n": 13,
+  "wins": 13,
+  "losses": 0,
+  "ece": 0.35516933675518414,
+  "brier": 0.2954117210614873,
+  "log_loss": 1.032980161030486,
+  "accuracy": 0.6923076923076923,
+  "auc": null
+ }
+}

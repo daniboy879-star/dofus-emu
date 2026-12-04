@@ -52,8 +52,6 @@ var (
 	reHeadOpen           = regexp.MustCompile(`(?i)<head[^>]*>`)
 	reHeadClose          = regexp.MustCompile(`(?i)</head>`)
 	reHtmlOpen           = regexp.MustCompile(`(?i)<html[^>]*>`)
-	reOsVer              = regexp.MustCompile(`Android\s+([0-9.]+)`)
-	reBuildId            = regexp.MustCompile(`Build/([^\s;)]+)`)
 	tunnelEstablished    = []byte("HTTP/1.1 200 Connection Established\r\n\r\n")
 	assetProxyCursor     uint32
 
@@ -238,12 +236,6 @@ type Rule struct {
 	Replace     string    `json:"replace"`
 }
 
-type Loaded struct {
-	Rules []Rule
-	Regex []*regexp.Regexp
-	Mod   time.Time
-}
-
 type ProxyServer struct {
 	resolver                *Resolver
 	upstreamURL, lastGood, exitURL *url.URL
@@ -261,8 +253,8 @@ type ProxyServer struct {
 	prefetchRadius, prefetchTilesDepth, prefetchWorkers int
 	hopIdx                  map[string]hopProbe
 	hopIdxPath, cacheDir, authToken, modsDir string
-	serial, uuid, model, manufacturer, ua, dalvikUA string
-	osVer, buildId, glVendor, glRenderer string
+	serial, uuid, model, manufacturer, ua string
+	glVendor, glRenderer string
 	maxTextureSize, referer, refererRoot string
 	hopDirty, quiet, allowDirect, prefetch, mirrorBuilt bool
 	dests []string
@@ -2744,23 +2736,15 @@ func (p *ProxyServer) loadModsIfChanged() {
 	if fi.ModTime().Equal(p.modsRulesMod) {
 		return
 	}
-	loaded, err := loadRules(rulesPath)
+	raw, err := os.ReadFile(rulesPath)
 	if err != nil {
 		log.Printf("[MODS] rules.json parse error: %v", err)
 		return
 	}
-	p.modsRules, p.modsRes, p.modsRulesMod = loaded.Rules, loaded.Regex, loaded.Mod
-	log.Printf("[MODS] loaded %d rule(s) from %s", len(loaded.Rules), rulesPath)
-}
-
-func loadRules(path string) (*Loaded, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
 	var rules []Rule
 	if err := json.Unmarshal(raw, &rules); err != nil {
-		return nil, err
+		log.Printf("[MODS] rules.json parse error: %v", err)
+		return
 	}
 	res := make([]*regexp.Regexp, len(rules))
 	for i := range rules {
@@ -2770,11 +2754,13 @@ func loadRules(path string) (*Loaded, error) {
 		}
 		res[i] = re
 	}
-	fi, err := os.Stat(path)
+	fi2, err := os.Stat(rulesPath)
 	if err != nil {
-		return nil, err
+		log.Printf("[MODS] rules.json parse error: %v", err)
+		return
 	}
-	return &Loaded{Rules: rules, Regex: res, Mod: fi.ModTime()}, nil
+	p.modsRules, p.modsRes, p.modsRulesMod = rules, res, fi2.ModTime()
+	log.Printf("[MODS] loaded %d rule(s) from %s", len(rules), rulesPath)
 }
 
 func (p *ProxyServer) applyModRules(w http.ResponseWriter, r *http.Request, targetStr string) bool {
@@ -3306,23 +3292,6 @@ func mapTileURLs(body []byte, prefix string) []string {
 	return out
 }
 
-func (p *ProxyServer) newCDNRequest(ctx context.Context, method, targetStr string, src http.Header) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, method, targetStr, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", p.ua)
-	req.Header.Set("Referer", p.referer)
-	req.Header.Set("Origin", p.refererRoot)
-	req.Header.Set("Accept", "*/*")
-	for _, k := range []string{"Cookie", "Range", "If-None-Match", "If-Modified-Since"} {
-		if v := src.Get(k); v != "" {
-			req.Header.Set(k, v)
-		}
-	}
-	return req, nil
-}
-
 func (p *ProxyServer) tryServeCached(w http.ResponseWriter, r *http.Request, targetStr, assetPath, cacheFilePath string) bool {
 	served := false
 	defer func() {
@@ -3440,10 +3409,19 @@ func (p *ProxyServer) handleCDNRelay(w http.ResponseWriter, r *http.Request) {
 		p.requestLog("%d 0ms negative-cache %s", status, targetStr)
 		return
 	}
-	outReq, err := p.newCDNRequest(r.Context(), r.Method, targetStr, r.Header)
+	outReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetStr, nil)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	outReq.Header.Set("User-Agent", p.ua)
+	outReq.Header.Set("Referer", p.referer)
+	outReq.Header.Set("Origin", p.refererRoot)
+	outReq.Header.Set("Accept", "*/*")
+	for _, k := range []string{"Cookie", "Range", "If-None-Match", "If-Modified-Since"} {
+		if v := r.Header.Get(k); v != "" {
+			outReq.Header.Set(k, v)
+		}
 	}
 	atomic.AddInt64(&p.clientInflight, 1)
 	defer atomic.AddInt64(&p.clientInflight, -1)
@@ -3509,12 +3487,16 @@ func (p *ProxyServer) warmAssetCacheDetail(ctx context.Context, target string) (
 		errTxt  string
 	}
 	ch := p.warmSF.DoChan(target, func() (any, error) {
-		req, err := p.newCDNRequest(context.WithoutCancel(ctx), http.MethodGet, target, http.Header{})
+		req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodGet, target, nil)
 		if err != nil {
 			return &warmRes{ok: false, status: 0, errTxt: "request: " + err.Error()}, nil
 		}
+		req.Header.Set("User-Agent", p.ua)
+		req.Header.Set("Referer", p.referer)
+		req.Header.Set("Origin", p.refererRoot)
+		req.Header.Set("Accept", "*/*")
 		for i := 0; i < 100 && atomic.LoadInt64(&p.clientInflight) > 0; i++ {
-			if !sleepCtx(ctx, 50*time.Millisecond) {
+			if !func() bool { t := time.NewTimer(50*time.Millisecond); defer t.Stop(); select { case <-t.C: return true; case <-ctx.Done(): return false } }() {
 				return &warmRes{ok: false, status: 0, errTxt: "canceled while yielding to client traffic"}, nil
 			}
 		}
@@ -3549,48 +3531,9 @@ func (p *ProxyServer) warmAssetCacheDetail(ctx context.Context, target string) (
 	}
 }
 
-func sleepCtx(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
 
-func forEachIDRange(spec string, maxVal, maxSpan int64, strictHi bool, fn func(int64) bool) {
-	for _, part := range strings.Split(spec, ",") {
-		if part = strings.TrimSpace(part); part == "" {
-			continue
-		}
-		var lo, hi int64
-		if lStr, hStr, ok := strings.Cut(part, "-"); ok && lStr != "" {
-			l, errL := strconv.ParseInt(strings.TrimSpace(lStr), 10, 64)
-			h, errH := strconv.ParseInt(strings.TrimSpace(hStr), 10, 64)
-			if errL != nil || (strictHi && errH != nil) {
-				continue
-			}
-			lo, hi = l, h
-		} else if v, err := strconv.ParseInt(part, 10, 64); err == nil {
-			lo, hi = v, v
-		}
-		if lo < 1 {
-			continue
-		}
-		hi = min(max(hi, lo), maxVal, lo+maxSpan)
-		for id := lo; id <= hi; id++ {
-			if !fn(id) {
-				return
-			}
-		}
-	}
-}
 
-func feedMapIDs(spec string, fn func(id int) bool) {
-	forEachIDRange(spec, 2_000_000_000, 200_000, false, func(id int64) bool { return fn(int(id)) })
-}
+
 
 func (p *ProxyServer) precacheMaps(ctx context.Context, assetsURL, spec string, workers int) {
 	if assetsURL == "" || spec == "" {
@@ -3602,32 +3545,51 @@ func (p *ProxyServer) precacheMaps(ctx context.Context, assetsURL, spec string, 
 	var fetched, cached, failed, total int64
 	var eg errgroup.Group
 	eg.SetLimit(workers)
-	feedMapIDs(spec, func(id int) bool {
-		if ctx.Err() != nil {
-			return false
+	for _, part := range strings.Split(spec, ",") {
+		if part = strings.TrimSpace(part); part == "" {
+			continue
 		}
-		eg.Go(func() error {
+		var lo, hi int64
+		if lStr, hStr, ok := strings.Cut(part, "-"); ok && lStr != "" {
+			l, errL := strconv.ParseInt(strings.TrimSpace(lStr), 10, 64)
+			h, _ := strconv.ParseInt(strings.TrimSpace(hStr), 10, 64)
+			if errL != nil {
+				continue
+			}
+			lo, hi = l, h
+		} else if v, err := strconv.ParseInt(part, 10, 64); err == nil {
+			lo, hi = v, v
+		}
+		if lo < 1 {
+			continue
+		}
+		hi = min(max(hi, lo), 2_000_000_000, lo+200_000)
+		for id := lo; id <= hi; id++ {
 			if ctx.Err() != nil {
+				break
+			}
+			eg.Go(func() error {
+				if ctx.Err() != nil {
+					return nil
+				}
+				ok, already := p.warmAssetCache(ctx, base+"/maps/"+strconv.Itoa(int(id))+".json")
+				n := atomic.AddInt64(&total, 1)
+				switch {
+				case already:
+					atomic.AddInt64(&cached, 1)
+				case ok:
+					atomic.AddInt64(&fetched, 1)
+				default:
+					atomic.AddInt64(&failed, 1)
+				}
+				if !p.quiet && n%500 == 0 {
+					log.Printf("[PRECACHE] %d processed (fetched=%d cached=%d failed=%d)",
+						n, atomic.LoadInt64(&fetched), atomic.LoadInt64(&cached), atomic.LoadInt64(&failed))
+				}
 				return nil
-			}
-			ok, already := p.warmAssetCache(ctx, base+"/maps/"+strconv.Itoa(id)+".json")
-			n := atomic.AddInt64(&total, 1)
-			switch {
-			case already:
-				atomic.AddInt64(&cached, 1)
-			case ok:
-				atomic.AddInt64(&fetched, 1)
-			default:
-				atomic.AddInt64(&failed, 1)
-			}
-			if !p.quiet && n%500 == 0 {
-				log.Printf("[PRECACHE] %d processed (fetched=%d cached=%d failed=%d)",
-					n, atomic.LoadInt64(&fetched), atomic.LoadInt64(&cached), atomic.LoadInt64(&failed))
-			}
-			return nil
-		})
-		return true
-	})
+			})
+		}
+	}
 	if err := eg.Wait(); err != nil {
 		log.Printf("[PROXY] wait group: %v", err)
 	}
@@ -3635,14 +3597,7 @@ func (p *ProxyServer) precacheMaps(ctx context.Context, assetsURL, spec string, 
 		atomic.LoadInt64(&total), atomic.LoadInt64(&fetched), atomic.LoadInt64(&cached), atomic.LoadInt64(&failed))
 }
 
-func parseCrawlSeeds(spec string) []int64 {
-	var out []int64
-	forEachIDRange(spec, 1<<62, 4096, true, func(id int64) bool {
-		out = append(out, id)
-		return len(out) < 4096
-	})
-	return out
-}
+
 
 func (p *ProxyServer) runMapCrawler(ctx context.Context, assetsURL string, seeds []int64, maxMaps int, crawlRate float64, withTiles bool) {
 	if p.cacheDir == "" {
@@ -3826,42 +3781,6 @@ func (p *ProxyServer) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	bufPool.Put(buf)
 }
 
-func configArgValue(args []string, name string) string {
-	for i, a := range args {
-		if (a == "-"+name || a == "--"+name) && i+1 < len(args) {
-			return args[i+1]
-		}
-		for _, pfx := range []string{"-" + name + "=", "--" + name + "="} {
-			if v, ok := strings.CutPrefix(a, pfx); ok {
-				return v
-			}
-		}
-	}
-	return ""
-}
-
-func loadIniConfig(path string) map[string]string {
-	out := map[string]string{}
-	if path == "" {
-		return out
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		log.Printf("[CONFIG] %s not readable (%v); using flags only", path, err)
-		return out
-	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.ContainsAny(line[:1], "#;[") {
-			continue
-		}
-		if k, v, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) != "" {
-			out[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
-		}
-	}
-	return out
-}
-
 func NewProxyServer(resolver *Resolver, upstream, cacheDir string, quiet bool, port int, authToken, serial, uuid, model, manufacturer, ua, glVendor, glRenderer, maxTextureSize, referer string) *ProxyServer {
 	model = cmp.Or(model, "SM-A515F")
 	manufacturer = cmp.Or(manufacturer, "samsung")
@@ -3870,13 +3789,6 @@ func NewProxyServer(resolver *Resolver, upstream, cacheDir string, quiet bool, p
 	refererRoot := referer
 	if u, err := url.Parse(referer); err == nil && u.Scheme != "" && u.Host != "" {
 		refererRoot = u.Scheme + "://" + u.Host
-	}
-	osVer, buildId := "10", "QP1A.190711.020"
-	if m := reOsVer.FindStringSubmatch(ua); len(m) > 1 {
-		osVer = m[1]
-	}
-	if m := reBuildId.FindStringSubmatch(ua); len(m) > 1 {
-		buildId = m[1]
 	}
 	upstreamChain := parseUpstreamList(upstream)
 	var upstreamPrimary *url.URL
@@ -3933,9 +3845,6 @@ func NewProxyServer(resolver *Resolver, upstream, cacheDir string, quiet bool, p
 		model:          model,
 		manufacturer:   manufacturer,
 		ua:             ua,
-		dalvikUA:       fmt.Sprintf("Dalvik/2.1.0 (Linux; U; Android %s; %s Build/%s)", osVer, model, buildId),
-		osVer:          osVer,
-		buildId:        buildId,
 		glVendor:       glVendor,
 		glRenderer:     glRenderer,
 		maxTextureSize: maxTextureSize,
@@ -4019,8 +3928,35 @@ func newAssetClient(ups []*url.URL, resolver *Resolver) *http.Client {
 }
 
 func main() {
-	cfgPath := configArgValue(os.Args[1:], "config")
-	cfg := loadIniConfig(cfgPath)
+	cfg := map[string]string{}
+	cfgPath := ""
+	args := os.Args[1:]
+	for i, a := range args {
+		if (a == "-config" || a == "--config") && i+1 < len(args) {
+			cfgPath = args[i+1]
+		}
+		for _, pfx := range []string{"-config=", "--config="} {
+			if v, ok := strings.CutPrefix(a, pfx); ok {
+				cfgPath = v
+			}
+		}
+	}
+	if cfgPath != "" {
+		raw, err := os.ReadFile(cfgPath)
+		if err != nil {
+			log.Printf("[CONFIG] %s not readable (%v); using flags only", cfgPath, err)
+		} else {
+			for _, line := range strings.Split(string(raw), "\n") {
+				line = strings.TrimSpace(line)
+				if line == "" || strings.ContainsAny(line[:1], "#;[") {
+					continue
+				}
+				if k, v, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) != "" {
+					cfg[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+				}
+			}
+		}
+	}
 	defStr := func(k, fb string) string {
 		if v := os.Getenv("DOFUS_" + strings.ToUpper(k)); v != "" {
 			return v
@@ -4235,11 +4171,43 @@ func main() {
 	if *crawlSpec != "" {
 		if *assetsURL == "" {
 			log.Printf("[CRAWL] -crawl set without -assets-url; skipping")
-		} else if seeds := parseCrawlSeeds(*crawlSpec); len(seeds) > 0 {
-			go proxy.runMapCrawler(runCtx, *assetsURL, seeds, *crawlMax, *crawlRate, *crawlTiles)
 		} else {
+			var seeds []int64
+			for _, part := range strings.Split(*crawlSpec, ",") {
+				if part = strings.TrimSpace(part); part == "" {
+					continue
+				}
+				var lo, hi int64
+				if lStr, hStr, ok := strings.Cut(part, "-"); ok && lStr != "" {
+					l, errL := strconv.ParseInt(strings.TrimSpace(lStr), 10, 64)
+					h, errH := strconv.ParseInt(strings.TrimSpace(hStr), 10, 64)
+					if errL != nil || errH != nil {
+						continue
+					}
+					lo, hi = l, h
+				} else if v, err := strconv.ParseInt(part, 10, 64); err == nil {
+					lo, hi = v, v
+				}
+				if lo < 1 {
+					continue
+				}
+				hi = min(max(hi, lo), 1<<62, lo+4096)
+				for id := lo; id <= hi; id++ {
+					seeds = append(seeds, id)
+					if len(seeds) >= 4096 {
+						break
+					}
+				}
+				if len(seeds) >= 4096 {
+					break
+				}
+			}
+			if len(seeds) > 0 {
+				go proxy.runMapCrawler(runCtx, *assetsURL, seeds, *crawlMax, *crawlRate, *crawlTiles)
+			} else {
 			log.Printf("[CRAWL] no valid seeds parsed from %q", *crawlSpec)
 		}
+	}
 	}
 
 	server := &http.Server{

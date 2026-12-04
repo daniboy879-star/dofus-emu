@@ -37,6 +37,40 @@ It does **not** satisfy the live gate and must not be presented as live evidence
 The checkpoint fixes the board shape, so every shard keeps `allies=1`,
 `enemies=4`, `slots=4`. A party policy needs a separately trained checkpoint.
 
+### 3a. The checkpoint reads the legacy observation (49, not 81)
+
+`env.observe` widens the per-spell token when the corpus carries the optional
+mechanics and summon columns (`combat/encounter/env.py:485-505`), and
+`build_dataset.build()` now emits both. That makes a freshly built board 81
+features wide, while every shipped checkpoint — `encounter_selfplay`,
+`encounter_pbt`, `encounter_wsp_*` — records `feat_dim=49`. Running them
+together dies on the first matmul:
+
+```
+TypeError: dot_general requires contracting dimensions to have the same shape, got (81,) and (49,).
+```
+
+Every one of those columns is also optional in `env.step`
+(`if "spell_kill" in tables`, `env.py:322-333`), and `initial_state` only adds
+the swarm pools when `SUMMON_TABLES` is present (`env.py:120`). Dropping the
+block therefore reproduces the legacy fight *bit for bit* rather than merely
+padding zeros. `_project_tables` does that, keyed off the checkpoint's own
+`feat_dim`, and records the result as `observation_mode` in the manifest and the
+report:
+
+| `feat_dim` | width | mode | blocks |
+|---|---|---|---|
+| 49 | 13 + 4×9 | `legacy` | base + 9 spell numbers |
+| 69 | 13 + 4×14 | `mechanics` | + kill/push/AP/MP/duration |
+| 81 | 13 + 4×17 | `full` | + summon bodies/HP/damage |
+
+Consequence for interpretation: with the shipped checkpoint the sim plays the
+**legacy world**, without instant-kill, push, AP/MP-drain or summon mechanics.
+The calibration describes the policy the product actually runs — `live_policy`
+builds boards without those tables, so it is 49-wide too — but it does not
+describe the mechanics the modern corpus can express. A checkpoint at 81 is a
+training job, not a calibration job.
+
 | family | levels | boss_prob | group_weights | purpose |
 |---|---|---|---|---|
 | `solo` | 1-60 | 0.15 | 0.25,0.35,0.25,0.15 | published distribution |
@@ -160,3 +194,49 @@ envelope, not a replacement for it.
   (`combat/fight_estimate.py:678-686`).
 - `raw_score` is bounded in (0, 1): `turns_to_die / (turns_to_die + turn_cost)`
   at `combat/fight_estimate.py:642`.
+
+## 11. Run 1 result (2026-12-04, Kaggle 2x T4, jax 0.11.1)
+
+65,536 simulated fights: 4 families x (train seed 7, val seed 1007) x 8,192
+boards, plus a 16,384-board OOD probe at levels 61-80. Wall clock 65 s for the
+full run, 25 s for the smoke gate. Artifacts in `kaggle/fight_calibration/out/`.
+
+| metric | sim calibrator | `raw_score` baseline |
+|---|---|---|
+| ECE | **0.0134** (95% CI 0.0106-0.0179) | 0.2682 |
+| Brier | **0.1104** | 0.2443 |
+| log loss | **0.3504** | 0.7222 |
+| AUC | **0.9241** | 0.8488 |
+| accuracy | **0.8441** | 0.6120 |
+
+Gate `ece <= 0.10 and brier <= raw_score and auc >= raw_score`: **pass**. Fitter
+parity against the pure-Python `fit_calibrator` on the same 500 rows:
+**1.9e-15** max coefficient difference.
+
+Class balance was healthy enough to fit (wins per family: solo 4,845/8,192,
+boss 4,591, groups 3,395, ood 4,126), so no one-class refusal.
+
+### 11a. The bootstrap shadow is the actionable number
+
+The current live guard, applied to the sim corpus:
+
+| corpus | allowed | refused | win rate when allowed | wins thrown away |
+|---|---|---|---|---|
+| val | 1,798 (7.3%) | 22,778 | 94.3% (0.74% losses) | **10,842** (86.5% of refusals were winnable) |
+| ood 61-80 | 1,475 (9.0%) | 14,909 | 94.1% (0.89% losses) | 6,903 (83.3%) |
+
+Refusal reasons are dominated by two envelope rules, not by the estimator:
+`boss or wanted monster: opt-in is required` (5,285) and `4 members is more than
+the 3 the bootstrap envelope allows` (4,812). The guard is precise (0.7-0.9%
+allowed-loss rate) but it declines roughly nine of every ten fights it is shown,
+most of which the policy wins. That is the case for widening the envelope, and
+it is a policy decision, not a calibration one.
+
+### 11b. What the live rows say, and why they do not promote anything
+
+`sim_vs_live.json` has 13 usable rows and **all 13 are wins** (mean predicted
+0.645). Two readings, and the data cannot separate them: the live log is
+selection-biased toward successful fights, or the sim opponent is harder than
+live play. Either way `combat/online_learn.py` still owns promotion, and the
+sim calibrator stays out of `models/`.
+

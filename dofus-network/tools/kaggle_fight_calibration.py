@@ -40,7 +40,7 @@ import jax.numpy as jnp  # noqa: E402
 from combat.encounter import model  # noqa: E402
 from combat.encounter.build_dataset import build  # noqa: E402
 from combat.encounter.checkpoint import config_from_payload  # noqa: E402
-from combat.encounter.env import initial_state, observe  # noqa: E402
+from combat.encounter.env import MECH_TABLES, SUMMON_TABLES, initial_state, observe  # noqa: E402
 from combat.encounter.labels import _enemy_facts, _player_facts  # noqa: E402
 from combat.encounter.train import make_eval_rollout  # noqa: E402
 from combat.fight_estimate import (  # noqa: E402
@@ -55,6 +55,46 @@ SPEC_KEYS = (
     "hp", "max_hp", "ap_max", "mp_max", "power", "res", "dist",
     "initiative", "alive", "first_team", "level", "monster_id", "boss", "group",
 )
+
+# `env.observe` widens the per-spell token when the corpus carries the optional
+# mechanics / summon columns (``combat/encounter/env.py:485-505``). The shipped
+# checkpoints predate both blocks: ``models/encounter_selfplay.pkl`` reads
+# 13 + spells*9 = 49 features, while a corpus built today yields 13 + spells*17
+# = 81, which crashes the first matmul. Every one of those columns is optional in
+# ``env.step`` too (``if "spell_kill" in tables``), so dropping the block plays
+# the legacy fight the checkpoint was trained on instead of failing.
+OBS_BASE_FEATURES = 13   # 8 actor columns + 5 resists
+SPELL_FEATURES = 9       # ap, rmin, rmax, dmg, heal, element, ally, dmg/ap, heal/ap
+MECH_FEATURES = 5
+SUMMON_FEATURES = 3
+
+
+def _obs_width(cfg: Any, *, mech: bool, summons: bool) -> int:
+    per_spell = (SPELL_FEATURES + (MECH_FEATURES if mech else 0)
+                 + (SUMMON_FEATURES if summons else 0))
+    return OBS_BASE_FEATURES + int(cfg.spells) * per_spell
+
+
+def _project_tables(tables: Dict[str, Any], feat_dim: int,
+                    cfg: Any) -> Tuple[Dict[str, Any], str]:
+    """Drop the optional spell blocks a checkpoint has no weights for."""
+    full = _obs_width(cfg, mech=True, summons=True)
+    mech_only = _obs_width(cfg, mech=True, summons=False)
+    legacy = _obs_width(cfg, mech=False, summons=False)
+    if feat_dim in (0, None, full):
+        return tables, "full"
+    if feat_dim == mech_only:
+        drop = set(SUMMON_TABLES)
+        mode = "mechanics"
+    elif feat_dim == legacy:
+        drop = {*MECH_TABLES, *SUMMON_TABLES}
+        mode = "legacy"
+    else:
+        raise SystemExit(
+            f"checkpoint feat_dim={feat_dim} matches no observation width "
+            f"(full={full}, mechanics={mech_only}, legacy={legacy})")
+    kept = {key: value for key, value in tables.items() if key not in drop}
+    return kept, mode
 
 
 # ---------------------------------------------------------------------------
@@ -140,12 +180,13 @@ def _build_shard(repo: Path, out_dir: Path, spec: Dict[str, Any], split: str,
 
 def _run_shard(path: Path, params: Any, cfg: Any, heads: int, chunk: int,
                rollout: Any, with_value: bool,
-               seed: int) -> List[Dict[str, Any]]:
+               seed: int, feat_dim: int) -> List[Dict[str, Any]]:
     with np.load(path) as data:
         n = int(data["hp"].shape[0])
         spec = {key: jnp.asarray(data[key]) for key in SPEC_KEYS if key in data.files}
         tables = {key: jnp.asarray(data[key]) for key in data.files
                   if key.startswith("spell_")}
+    tables, _mode = _project_tables(tables, feat_dim, cfg)
     state0 = initial_state(spec, tables, cfg)
     winners: List[np.ndarray] = []
     values: List[np.ndarray] = []
@@ -509,7 +550,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     cfg = config_from_payload(payload)
     params = jax.tree_util.tree_map(jnp.asarray, payload["params"])
     heads = int(payload.get("heads", 4))
+    feat_dim = int(payload.get("feat_dim") or 0)
+    _, obs_mode = _project_tables({key: None for key in (*MECH_TABLES, *SUMMON_TABLES)},
+                                  feat_dim, cfg)
     print(f"[init] device={jax.devices()[0]} config={cfg} heads={heads}", flush=True)
+    print(f"[init] checkpoint feat_dim={feat_dim or 'unset'} -> observation "
+          f"{obs_mode} ({_obs_width(cfg, mech=obs_mode != 'legacy', summons=obs_mode == 'full')} "
+          f"features)", flush=True)
 
     families = _families(args)
     rollout = jax.jit(make_eval_rollout(cfg, 2 * int(cfg.max_rounds),
@@ -524,7 +571,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if path is None:
                 continue
             rows = _run_shard(path, params, cfg, heads, args.chunk, rollout,
-                              args.with_value, seed)
+                              args.with_value, seed, feat_dim)
             if not spec.get("fit", True):
                 ood_rows.extend(rows)
             elif split == "train":
@@ -544,6 +591,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     metrics["ece_ci"] = _bootstrap_ci(val_pred, val_label)
     report = calibration_report(fitted, val_rows)
     report["held_out"] = metrics
+    report["observation_mode"] = obs_mode
+    report["checkpoint_feat_dim"] = feat_dim
 
     baseline_pred = np.asarray([float(row.get("raw_score") or 0.0)
                                 for row in val_kept], dtype=np.float64)
@@ -568,10 +617,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.parity:
         subset = train_rows[:500]
         reference = fit_calibrator(subset)
-        if reference is not None and reference.coef:
-            diff = max(abs(a - b) for a, b in zip(reference.coef, fitted.coef))
-            print(f"[parity] max |coef diff| vs fit_calibrator = {diff:.6g}",
-                  flush=True)
+        vectorised = _fit(subset, FEATURE_NAMES)
+        if reference is not None and vectorised is not None and reference.coef:
+            # Same rows, same objective: this isolates the fitter, not the data.
+            diff = max(abs(a - b) for a, b in zip(reference.coef, vectorised.coef))
+            print(f"[parity] max |coef diff| vs fit_calibrator on {len(subset)} rows "
+                  f"= {diff:.6g}", flush=True)
 
     (out / "fight_calibrator.sim.json").write_text(
         json.dumps(fitted.to_dict(), indent=1), encoding="utf-8")
@@ -619,6 +670,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "device": str(jax.devices()[0]),
         "jax_version": jax.__version__,
         "numpy_version": np.__version__,
+        "checkpoint_feat_dim": feat_dim,
+        "observation_mode": obs_mode,
         "args": {key: (str(value) if isinstance(value, Path) else value)
                  for key, value in vars(args).items()},
         "rows": {"train": len(train_rows), "val": len(val_rows),
