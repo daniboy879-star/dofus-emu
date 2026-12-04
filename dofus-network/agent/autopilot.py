@@ -86,6 +86,7 @@ except Exception:  # noqa: BLE001
     PersistentMemory = None  # type: ignore[assignment]
 from agent.schema import TOOL_SCHEMA, validate_call
 from agent.recorder import _redact
+from agent.features import DELIVER_TYPES
 from agent.command_shadow import (DEFAULT_MODEL as COMMAND_SHADOW_MODEL,
                                   load_command_model, shadow_row)
 from agent.jsonio import dumps_bytes as _fast_dumps

@@ -29,6 +29,7 @@ from agent.learning_services import LearningServices, save_learning
 from agent.recorder import TrajectoryRecorder
 from agent.runtime import AgentRuntime
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
 logger = logging.getLogger(__name__)
 DEFAULT_LOG_DIR = state_dir()
 # Moment this module was imported: files newer than this are invisible to this process.

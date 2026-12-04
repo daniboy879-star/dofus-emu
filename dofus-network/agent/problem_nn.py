@@ -180,3 +180,98 @@ class ProblemNet:
 def _forward(params: Dict[str, np.ndarray], x: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     hidden = np.tanh(x @ params["w1"] + params["b1"])
     return hidden, hidden @ params["wr"] + params["br"], hidden @ params["we"] + params["be"]
+
+
+def train(rows: List[Dict[str, Any]], epochs: int = 600,
+          net: Optional[ProblemNet] = None, seed: int = 0,
+          lr: float = 0.01) -> ProblemNet:
+    """Train ProblemNet on rows of situations with remedy/outcome labels.
+
+    Each row dict should carry ``component``, ``last_remedy`` (one of REMEDIES),
+    and ``last_outcome`` (one of OUTCOMES). Trains the remedy head with
+    cross-entropy against the observed remedy and the escalate head with
+    binary cross-entropy against whether the outcome was "failed".
+
+    Returns a trained ProblemNet. When ``net`` is provided, continues training
+    from its weights instead of starting fresh.
+    """
+    import time
+
+    if net is not None:
+        params = {k: np.asarray(v, dtype=np.float64).copy() for k, v in net.params.items()}
+        rows_trained = net.rows
+    else:
+        params = ProblemNet.fresh(seed=seed).params
+        rows_trained = 0
+
+    rng = np.random.default_rng(seed)
+
+    # Build feature + label arrays.
+    X: List[np.ndarray] = []
+    y_remedy: List[int] = []
+    y_esc: List[float] = []
+    for row in rows:
+        try:
+            x = np.asarray(features_of(row), dtype=np.float64)
+        except Exception:
+            continue
+        remedy = str(row.get("last_remedy", "")).strip().lower()
+        outcome = str(row.get("last_outcome", "none")).strip().lower()
+        remedy_idx = REMEDIES.index(remedy) if remedy in REMEDIES else -1
+        if remedy_idx < 0:
+            continue
+        X.append(x)
+        y_remedy.append(remedy_idx)
+        y_esc.append(1.0 if outcome == "failed" else 0.0)
+
+    if not X:
+        # Nothing to train on; return the net as-is.
+        return ProblemNet(params=params, rows=rows_trained + len(rows),
+                          trained_at=time.time())
+
+    X_arr = np.asarray(X, dtype=np.float64)
+    y_r_arr = np.asarray(y_remedy, dtype=np.int64)
+    y_e_arr = np.asarray(y_esc, dtype=np.float64)
+    n = len(X_arr)
+
+    for epoch in range(epochs):
+        # Shuffle
+        perm = rng.permutation(n)
+        X_shuf = X_arr[perm]
+        y_r_shuf = y_r_arr[perm]
+        y_e_shuf = y_e_arr[perm]
+
+        # Forward
+        hidden, remedy_logits, esc_logits = _forward(params, X_shuf)
+
+        # Remedy loss: cross-entropy
+        remedy_probs = _softmax(remedy_logits)
+        remedy_loss = -np.log(remedy_probs[np.arange(n), y_r_shuf] + 1e-12).mean()
+
+        # Escalate loss: binary cross-entropy
+        esc_p = _sigmoid(esc_logits.reshape(-1))
+        esc_loss = -(y_e_shuf * np.log(esc_p + 1e-12) +
+                     (1 - y_e_shuf) * np.log(1 - esc_p + 1e-12)).mean()
+
+        # Backprop (simple SGD)
+        d_remedy = remedy_probs.copy()
+        d_remedy[np.arange(n), y_r_shuf] -= 1.0
+        d_remedy /= n
+
+        d_esc = (esc_p - y_e_shuf) / n
+
+        # Gradients
+        d_hidden_r = d_remedy @ params["wr"].T
+        d_hidden_e = d_esc.reshape(-1, 1) @ params["we"].T
+        d_hidden = d_hidden_r + d_hidden_e
+        # tanh derivative
+        d_hidden *= (1 - hidden ** 2)
+
+        params["wr"] -= lr * (hidden.T @ d_remedy)
+        params["br"] -= lr * d_remedy.mean(axis=0)
+        params["we"] -= lr * (hidden.T @ d_esc.reshape(-1, 1))
+        params["be"] -= lr * d_esc.mean()
+        params["w1"] -= lr * (X_shuf.T @ d_hidden)
+        params["b1"] -= lr * d_hidden.mean(axis=0)
+
+    return ProblemNet(params=params, rows=rows_trained + n, trained_at=time.time())

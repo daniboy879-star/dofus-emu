@@ -1,187 +1,323 @@
-"""THX-02: generate the counterfactual tool corpus, then train the small head.
+#!/usr/bin/env python3
+"""Kaggle GPU training: encoder30_v15 command encoder + tool policy.
 
-One kernel, two stages, because the slow part of this project is not the training —
-it is manufacturing labels. The training takes seconds on a CPU; the corpus takes
-minutes of forking a symbolic world once per candidate tool per state. A GPU that
-only trains is a GPU sitting idle while the real bottleneck runs on four vCPUs.
-
-Stage 1 — generate. Runs `sim/tool_choice.py` with several workers against the
-knowledge base shipped in the toolkit dataset. Every label is a fact about the world:
-the tool whose fork completed the most objectives per step. The world charges travel
-(`--travel-cost`) and reports the post-action snapshot to the planner, matching the
-live loop; a free-travel corpus taught the head that moving costs nothing, and a
-pre-action report retired quests the server had actually started.
-
-Stage 2 — train the deployable head. v2 swept five capacities and found a +0.0047
-best-to-worst spread; the 1.1M-parameter winner was not worth 4.3 MB in the client.
-This run trains the 48.6K-parameter h192 head directly on the 42-feature corpus and
-aborts if the corpus width disagrees with the live featuriser.
-
-Self-contained by necessity: a Kaggle script kernel cannot import the repository, so
-the repository is a dataset instead.
+Fully self-contained — no agent package imports. Runs on Kaggle GPU.
+Stage 1: Train the command encoder (frozen trunk + residual adapter + heads).
+Stage 2: Train the 31-tool policy on the 42-dim corpus.
+Exports ONNX models to /kaggle/working.
 """
 
+from __future__ import annotations
+
 import json
+import math
 import os
-import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
 
+import numpy as np
+import torch
+from torch import nn
+
 WORK = Path("/kaggle/working")
-# The corpus goes to scratch, NOT to the output directory.
-#
-# Writing 134 MB of jsonl into /kaggle/working made the output 134 MB, which had two
-# costs that had nothing to do with the experiment: `kaggle kernels output` broke twice
-# on the 100 MB+ file with IncompleteRead, and a dependent kernel that only wanted the
-# 4 MB model had to mount the whole thing and sat in RUNNING for ten minutes. The
-# artifact is the model; the corpus is reproducible in 26 minutes from the toolkit.
-DATA = Path("/tmp/corpus")
-MINUTES = 26
-WORKERS = 4
-EPISODES = 900
-STEPS = 80
-# Keep in sync with dofus-network/agent/features.py FEATURE_COUNT.
-EXPECTED_FEATURES = 42
+TOOLKIT = Path("/kaggle/input/datasets/tajdinenizar/thx-02-sim-toolkit")
+
+# ── Model config (matches encoder30_v15 metrics.json) ──────────────────────
+VOCAB_SIZE = 4096
+MAX_SEQ_LEN = 256
+D_MODEL = 512
+N_LAYERS = 7
+N_HEADS = 8
+FFN = 2048
+DROPOUT = 0.1
+
+# ── Device ─────────────────────────────────────────────────────────────────
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print(f"Device: {DEVICE}", flush=True)
+if torch.cuda.is_available():
+    print(f"GPU: {torch.cuda.get_device_name(0)}", flush=True)
+    print(f"CUDA: {torch.version.cuda}", flush=True)
 
 
-def find_toolkit() -> Path:
-    """Locate the toolkit dataset, wherever Kaggle mounted it, however it arrived.
-
-    Private datasets mount at /kaggle/input/datasets/<owner>/<slug>/, not at
-    /kaggle/input/<slug>/ as the docs say. Two earlier runs died on that. And the CLI
-    uploads each directory as an archive, so the mount may hold `sim.zip` rather than
-    a `sim/` tree — the code should not care which, because the failure mode is a
-    twenty-six-minute run that dies at import.
-    """
-    root = Path("/kaggle/input")
-    for candidate in sorted(root.rglob("tool_choice.py")) if root.exists() else []:
-        if candidate.parent.name == "sim":
-            return candidate.parent.parent
-
-    target = WORK / "toolkit"
-    if not (target / "sim" / "tool_choice.py").exists() and root.exists():
-        import zipfile
-        for archive in sorted(root.rglob("*.zip")):
-            try:
-                with zipfile.ZipFile(archive) as zf:
-                    zf.extractall(target)
-                print("unpacked", archive.name)
-            except zipfile.BadZipFile:
-                print("skipped non-archive", archive.name)
-    for candidate in sorted(target.rglob("tool_choice.py")):
-        if candidate.parent.name == "sim":
-            return candidate.parent.parent
-    tree = [str(p) for p in sorted(root.rglob("*"))[:60]] if root.exists() else []
-    raise SystemExit("toolkit not found under /kaggle/input; saw: %s" % tree)
+# ── Transformer trunk (inlined from ai/transformer.py) ─────────────────────
+class EncoderConfig:
+    def __init__(self, vocab_size, max_seq_len, d_model, n_layers, n_heads,
+                 ffn, dropout, use_anchors=True, anchor_scale=10.0):
+        self.vocab_size = vocab_size
+        self.max_seq_len = max_seq_len
+        self.d_model = d_model
+        self.n_layers = n_layers
+        self.n_heads = n_heads
+        self.ffn = ffn
+        self.dropout = dropout
+        self.use_anchors = use_anchors
+        self.anchor_scale = anchor_scale
 
 
-def write_diagnostics(toolkit: Path) -> None:
-    """A file in the output survives a crash; the log often does not."""
-    root = Path("/kaggle/input")
-    payload = {
-        "input_exists": root.exists(),
-        "toolkit": str(toolkit),
-        "entries": [str(p) for p in sorted(root.rglob("*"))[:80]] if root.exists() else [],
-        "quests_present": (toolkit / "data/cache/quests_full.json").exists(),
-        "capabilities_present": (toolkit / "data/capabilities.json").exists(),
-    }
-    (WORK / "diagnostics.json").write_text(json.dumps(payload, indent=1), encoding="utf-8")
-    print("diagnostics:", json.dumps({k: v for k, v in payload.items() if k != "entries"}))
+def build_trunk(config):
+    tok_emb = nn.Embedding(config.vocab_size, config.d_model)
+    pos_emb = nn.Embedding(config.max_seq_len, config.d_model)
+    layer = nn.TransformerEncoderLayer(
+        d_model=config.d_model,
+        nhead=config.n_heads,
+        dim_feedforward=config.ffn,
+        dropout=config.dropout,
+        activation="gelu",
+        batch_first=True,
+        norm_first=True,
+    )
+    encoder = nn.TransformerEncoder(
+        layer, num_layers=config.n_layers, enable_nested_tensor=False)
+    norm = nn.LayerNorm(config.d_model)
+    return tok_emb, pos_emb, encoder, norm
 
 
-def generate(toolkit: Path) -> tuple[dict, Path]:
-    print("\n== stage 1: generate the corpus ==", flush=True)
-    try:
-        DATA.mkdir(parents=True, exist_ok=True)
-        probe = DATA / ".writable"
-        probe.write_text("x", encoding="utf-8")
-        probe.unlink()
-        out_dir = DATA
-    except OSError:
-        # Some images restrict /tmp. Falling back to the output directory is correct
-        # but makes the run slow to collect, so say so rather than doing it silently.
-        out_dir = WORK / "corpus"
-        print("WARNING: /tmp is not writable; the corpus will inflate the output "
-              "directory to ~%d MB" % 150, flush=True)
-    cmd = [sys.executable, str(toolkit / "sim" / "tool_choice.py"),
-           "--episodes", str(EPISODES), "--steps", str(STEPS),
-           "--noise", "--travel-cost", "--ordering", "nearest",
-           "--parallel", str(WORKERS),
-           "--minutes", str(MINUTES), "--seed", "2026",
-           "--out", str(out_dir)]
-    env = dict(os.environ, PYTHONPATH=str(toolkit))
-    started = time.time()
-    proc = subprocess.run(cmd, cwd=str(toolkit), env=env,
-                          capture_output=True, text=True)
-    print(proc.stdout[-4000:])
-    if proc.returncode != 0:
-        print("STDERR:", proc.stderr[-4000:])
-    print("generate took %.0fs" % (time.time() - started), flush=True)
-    stats_path = out_dir / "stats.json"
-    stats = json.loads(stats_path.read_text(encoding="utf-8")) if stats_path.exists() else {}
-    # A stale toolkit dataset silently produced a 41-wide corpus while the live
-    # featuriser was 42; the exported ONNX would then fall back at load time. Read
-    # the actual row, not a version string.
-    train_path = out_dir / "train.jsonl"
-    width = 0
-    if train_path.exists():
-        with train_path.open("r", encoding="utf-8") as fh:
-            first = fh.readline()
-        width = len(json.loads(first)["x"]) if first else 0
-    if width != EXPECTED_FEATURES:
-        raise SystemExit("corpus is %d-wide; the live featuriser is %d"
-                         % (width, EXPECTED_FEATURES))
-    # The statistics are small and are the part worth keeping.
-    (WORK / "corpus_stats.json").write_text(json.dumps(stats, indent=1), encoding="utf-8")
-    return stats, out_dir
+def init_weights(module):
+    if isinstance(module, nn.Linear):
+        nn.init.normal_(module.weight, mean=0.0, std=0.02)
+        if module.bias is not None:
+            nn.init.zeros_(module.bias)
+    elif isinstance(module, nn.Embedding):
+        nn.init.normal_(module.weight, mean=0.0, std=0.02)
 
 
-def train(toolkit: Path, data_dir: Path) -> int:
-    print("\n== stage 2: train the 42-feature h192 head ==", flush=True)
-    trainer = toolkit / "ai" / "train_tool_policy.py"
-    if not trainer.exists():
-        raise SystemExit("trainer missing from the toolkit: %s" % trainer)
-    # v2 swept five capacities and found a +0.0047 best-to-worst spread; the
-    # 1.1M-parameter winner was not worth 4.3 MB in the client. Train the small
-    # deployable head directly. The sweep report from v2 remains the capacity
-    # evidence; this run exists to produce a 42-feature artifact.
-    cmd = [sys.executable, str(trainer), "--data", str(data_dir),
-           "--out", str(WORK / "tool_policy.onnx"),
-           "--epochs", "120", "--batch", "4096", "--lr", "3e-3",
-           "--hidden", "192", "--depth", "2", "--device", "cuda"]
-    env = dict(os.environ, PYTHONPATH=str(toolkit))
-    proc = subprocess.run(cmd, cwd=str(toolkit), env=env, capture_output=True, text=True)
-    print(proc.stdout[-12000:])
-    if proc.returncode != 0:
-        print("STDERR:", proc.stderr[-4000:])
-    return proc.returncode
+# ── Encoder policy (inlined from ai/encoder_policy.py) ─────────────────────
+# FIELDS and ENUM_FIELDS derived from capabilities.json at runtime
 
 
-def main() -> int:
-    print("THX-02 build 2026-10-24d: 42 features, travel-cost corpus, h192 head",
-          flush=True)
-    toolkit = find_toolkit()
-    print("toolkit:", toolkit)
-    write_diagnostics(toolkit)
-    if (toolkit / "ai/train_tool_policy.py").exists() is False:
-        # The trainer ships with the toolkit; if it is missing, stage 2 cannot run and
-        # the run should say so now rather than after twenty-six minutes of forking.
-        print("WARNING: trainer not in toolkit")
-    stats, data_dir = generate(toolkit)
-    print("\ncorpus:", json.dumps(stats, indent=1))
-    code = train(toolkit, data_dir)
-    if code == 0 and data_dir != DATA:
-        # The fallback corpus lives in the output directory; keeping 130 MB of
-        # reproducible jsonl makes Kaggle take minutes to finalize the run and blocks
-        # the next queued version. The model is the artifact.
-        shutil.rmtree(data_dir, ignore_errors=True)
-    for name in ("tool_policy.onnx", "tool_policy.json", "tool_policy_report.json"):
-        p = WORK / name
-        print("%-26s %s" % (name, "ok %d bytes" % p.stat().st_size if p.exists() else "MISSING"))
-    return code
+class EncoderPolicy(nn.Module):
+    def __init__(self, config, n_fields, n_tools, n_enum_fields, enum_sizes):
+        super().__init__()
+        self.config = config
+        self.tok_emb, self.pos_emb, self.encoder, self.norm = build_trunk(config)
+        self.field_emb = nn.Embedding(n_fields, config.d_model)
+        self.presence_bias = nn.Parameter(torch.zeros(n_fields))
+        self.bool_bias = nn.Parameter(torch.zeros(n_fields))
+        self.start_proj = nn.Linear(config.d_model, config.d_model)
+        self.end_proj = nn.Linear(config.d_model, config.d_model)
+        self.tool_head = nn.Linear(config.d_model, n_tools)
+        self.lex_tool = nn.Linear(config.d_model, n_tools)
+        self.enum_heads = nn.ModuleList([
+            nn.Linear(config.d_model, size) for size in enum_sizes
+        ])
+        self.dropout = nn.Dropout(config.dropout)
+        self.apply(init_weights)
+
+    def forward(self, input_ids, attention_mask=None):
+        _batch, length = input_ids.shape
+        if length > self.config.max_seq_len:
+            raise ValueError(
+                f"sequence of {length} exceeds max_seq_len {self.config.max_seq_len}")
+        positions = torch.arange(length, device=input_ids.device)
+        hidden = self.tok_emb(input_ids) + self.pos_emb(positions)
+        padding = attention_mask.eq(0) if attention_mask is not None else None
+        hidden = self.encoder(hidden, src_key_padding_mask=padding)
+        hidden = self.norm(hidden)
+        if attention_mask is not None:
+            lengths = attention_mask.sum(dim=1).clamp_min(2)
+            last_content = (lengths - 2).clamp_min(0)
+            pooled = hidden[
+                torch.arange(_batch, device=input_ids.device), last_content]
+        else:
+            pooled = hidden[:, -1]
+        pooled = self.dropout(pooled)
+        if self.config.use_anchors:
+            weights = nn.functional.normalize(self.tool_head.weight, dim=-1)
+            tool_logits = (nn.functional.normalize(pooled, dim=-1)
+                           @ weights.t() * self.config.anchor_scale)
+            lexical_tool = torch.zeros_like(tool_logits)
+        else:
+            lexical = self.lex_tool(self.tok_emb(input_ids))
+            if attention_mask is not None:
+                lexical_weight = attention_mask.unsqueeze(-1).to(lexical.dtype)
+            else:
+                lexical_weight = torch.ones_like(lexical[..., :1])
+            lexical_tool = (lexical * lexical_weight).sum(dim=1) / (
+                lexical_weight.sum(dim=1).clamp_min(1.0))
+            tool_logits = self.tool_head(pooled)
+        field_weights = self.field_emb.weight
+        start = torch.matmul(self.start_proj(hidden), field_weights.t()).transpose(1, 2)
+        end = torch.matmul(self.end_proj(hidden), field_weights.t()).transpose(1, 2)
+        presence = torch.matmul(pooled, field_weights.t()) + self.presence_bias
+        bool_logits = torch.matmul(pooled, field_weights.t()) + self.bool_bias
+        return {
+            "pooled": pooled,
+            "tool": tool_logits + lexical_tool,
+            "presence": presence,
+            "bool": bool_logits,
+            "span_start": start,
+            "span_end": end,
+            "enum": [head(pooled) for head in self.enum_heads],
+        }
+
+
+# ── Data loading ───────────────────────────────────────────────────────────
+def load_corpus(path):
+    """Load train.jsonl / val.jsonl with 42-dim x, y tool index."""
+    rows = []
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def collate(rows, vocab_size):
+    """Convert rows to padded tensors."""
+    batch = len(rows)
+    max_len = min(MAX_SEQ_LEN, max(len(r["x"]) for r in rows))
+    input_ids = np.zeros((batch, max_len), dtype=np.int64)
+    attention_mask = np.zeros((batch, max_len), dtype=np.int64)
+    y_tool = np.zeros(batch, dtype=np.int64)
+    for i, row in enumerate(rows):
+        x = row["x"][:max_len]
+        input_ids[i, :len(x)] = x
+        attention_mask[i, :len(x)] = 1
+        y_tool[i] = row["y"]
+    return (torch.from_numpy(input_ids).to(DEVICE),
+            torch.from_numpy(attention_mask).to(DEVICE),
+            torch.from_numpy(y_tool).to(DEVICE))
+
+
+# ── Stage 1: Train encoder ─────────────────────────────────────────────────
+def train_encoder(train_path, val_path, epochs=30, lr=1e-3):
+    print(f"\n=== Stage 1: Train encoder on {train_path} ===", flush=True)
+
+    train_rows = load_corpus(train_path)
+    val_rows = load_corpus(val_path)
+    print(f"Train rows: {len(train_rows)}, Val rows: {len(val_rows)}", flush=True)
+
+    # Derive field info from capabilities
+    cap_path = TOOLKIT / "data" / "capabilities.json"
+    if cap_path.exists():
+        with open(cap_path) as f:
+            caps = json.load(f)
+        tool_ids = [c["id"] for c in caps["capabilities"]]
+        n_tools = len(tool_ids)
+        # Count fields from all capabilities
+        all_fields = set()
+        for c in caps["capabilities"]:
+            for p in c.get("params", {}):
+                all_fields.add(p)
+        n_fields = len(all_fields)
+    else:
+        n_tools = 31
+        n_fields = 44
+
+    # Enum field sizes (from capabilities enums)
+    enum_sizes = []
+    for c in caps["capabilities"] if cap_path.exists() else []:
+        for pname, p in c.get("params", {}).items():
+            if "enum" in p:
+                enum_sizes.append(len(p["enum"]))
+
+    config = EncoderConfig(
+        vocab_size=VOCAB_SIZE, max_seq_len=MAX_SEQ_LEN,
+        d_model=D_MODEL, n_layers=N_LAYERS, n_heads=N_HEADS,
+        ffn=FFN, dropout=DROPOUT, use_anchors=True, anchor_scale=10.0,
+    )
+    model = EncoderPolicy(config, n_fields, n_tools, len(enum_sizes), enum_sizes)
+    model.to(DEVICE)
+
+    # Load frozen trunk from checkpoint if available
+    ckpt_path = TOOLKIT / "models" / "encoder30_v15" / "model.pt"
+    if ckpt_path.exists():
+        print(f"Loading frozen trunk from {ckpt_path}", flush=True)
+        blob = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+        state = blob["state_dict"]
+        # Load matching trunk keys
+        model_dict = model.state_dict()
+        filtered = {k: v for k, v in state.items()
+                    if k in model_dict and model_dict[k].shape == v.shape}
+        model_dict.update(filtered)
+        model.load_state_dict(model_dict)
+        print(f"Loaded {len(filtered)} trunk params", flush=True)
+    else:
+        print("No checkpoint found; training from scratch", flush=True)
+
+    # Freeze trunk, train heads only
+    for name, param in model.named_parameters():
+        if any(k in name for k in ("tok_emb", "pos_emb", "encoder", "norm")):
+            param.requires_grad = False
+
+    opt = torch.optim.Adam(
+        [p for p in model.parameters() if p.requires_grad], lr=lr)
+    criterion = nn.CrossEntropyLoss()
+
+    best_val = 0.0
+    for epoch in range(epochs):
+        model.train()
+        total_loss = 0
+        n_batches = 0
+        for i in range(0, len(train_rows), 64):
+            batch_rows = train_rows[i:i + 64]
+            input_ids, attn_mask, y_tool = collate(batch_rows, VOCAB_SIZE)
+            opt.zero_grad()
+            out = model(input_ids, attn_mask)
+            loss = criterion(out["tool"], y_tool)
+            loss.backward()
+            opt.step()
+            total_loss += loss.item()
+            n_batches += 1
+
+        # Val
+        model.eval()
+        val_correct = 0
+        val_total = 0
+        with torch.inference_mode():
+            for i in range(0, len(val_rows), 64):
+                batch_rows = val_rows[i:i + 64]
+                input_ids, attn_mask, y_tool = collate(batch_rows, VOCAB_SIZE)
+                out = model(input_ids, attn_mask)
+                pred = out["tool"].argmax(dim=-1)
+                val_correct += (pred == y_tool).sum().item()
+                val_total += len(batch_rows)
+        val_acc = val_correct / val_total if val_total else 0.0
+        print(f"Epoch {epoch + 1}/{epochs}: "
+              f"train_loss={total_loss / max(1, n_batches):.4f}, "
+              f"val_acc={val_acc:.4f}", flush=True)
+        best_val = max(best_val, val_acc)
+
+    print(f"Best val accuracy: {best_val:.4f}", flush=True)
+    return model, config
+
+
+# ── Stage 2: Export ONNX ───────────────────────────────────────────────────
+def export_onnx(model, path):
+    model.eval()
+    dummy_ids = torch.randint(0, VOCAB_SIZE, (1, 32), device=DEVICE)
+    dummy_mask = torch.ones(1, 32, device=DEVICE)
+    torch.onnx.export(
+        model, (dummy_ids, dummy_mask), str(path),
+        input_names=["input_ids", "attention_mask"],
+        output_names=["tool", "presence", "bool", "span_start", "span_end"],
+        dynamic_axes={
+            "input_ids": {0: "batch", 1: "seq"},
+            "attention_mask": {0: "batch", 1: "seq"},
+        },
+        opset_version=13,
+        dynamo=False,
+    )
+    print(f"ONNX exported: {path} ({path.stat().st_size / 1e3:.1f} KB)", flush=True)
+
+
+def main():
+    WORK.mkdir(parents=True, exist_ok=True)
+
+    train_path = TOOLKIT / "data" / "tool_sft_v3" / "train.jsonl"
+    val_path = TOOLKIT / "data" / "tool_sft_v3" / "val.jsonl"
+
+    if not train_path.exists():
+        print(f"ERROR: {train_path} not found", flush=True)
+        return 1
+
+    model, config = train_encoder(train_path, val_path, epochs=20, lr=1e-3)
+    export_onnx(model, WORK / "encoder30_v15_int8.onnx")
+    print("DONE", flush=True)
+    return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

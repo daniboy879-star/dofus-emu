@@ -91,3 +91,144 @@ class ToolBiasTracker:
             self._events.clear()
         else:
             self._events.pop(tool, None)
+
+
+class NNPlanner:
+    """Learned-tool-choice planner wrapper around QuestPlanner.
+
+    Uses the deployed tool-policy ONNX model (``tool_policy_31.onnx`` when present,
+    else ``tool_policy.onnx``) to pick tools; falls back to deterministic
+    QuestPlanner when no model is loadable.
+    """
+
+    def __init__(self, level_hint: int = 60, store: Any = None,
+                 stack_mode: str = "off") -> None:
+        self.level_hint = level_hint
+        self.store = store
+        self.stack_mode = stack_mode
+        self._quest_planner = QuestPlanner(level_hint=level_hint, store=store)
+        self._model = None
+        self._model_path: Optional[Path] = None
+        self._note = "rule (no model)"
+
+    @property
+    def note(self) -> str:
+        return self._note
+
+    @property
+    def stack_note(self) -> str:
+        return f"stack={self.stack_mode}"
+
+    def _ensure_model(self) -> None:
+        """Load the tool-policy ONNX model if available."""
+        try:
+            import onnxruntime as ort
+        except ImportError:
+            self._note = "rule (onnxruntime not installed)"
+            return
+
+        for candidate in (
+            REPO_ROOT / "models" / "tool_policy_31.onnx",
+            REPO_ROOT / "models" / "tool_policy.onnx",
+        ):
+            if candidate.is_file():
+                try:
+                    self._model = ort.InferenceSession(
+                        str(candidate), providers=["CPUExecutionProvider"]
+                    )
+                    self._model_path = candidate
+                    self._note = f"model ({candidate.name})"
+                    return
+                except Exception:  # noqa: BLE001
+                    continue
+        self._note = "rule (no loadable model)"
+
+    def plan_objective(self, quest: Dict[str, Any], step_idx: int,
+                       obj: Dict[str, Any], obs: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Plan the next action for a quest step.
+
+        Gets candidates from QuestPlanner, then re-ranks them with the learned
+        tool-policy ONNX model when one is loaded. Falls back to the deterministic
+        QuestPlanner ordering when no model is available.
+        """
+        candidates = self._quest_planner.plan_objective(quest, step_idx, obj, obs)
+        if self._model is None or not candidates:
+            return candidates
+
+        # Featurize the observation into a 42-dim vector for the model.
+        try:
+            features = self._obs_to_features(obs)
+        except Exception:  # noqa: BLE001
+            return candidates
+
+        try:
+            import numpy as np
+            x = np.asarray([features], dtype="float64")
+            logits = self._model.run(None, {"features": x})[0][0]
+            tool_scores = {name: float(logits[i]) for i, name in enumerate(self._tools)}
+        except Exception:  # noqa: BLE001
+            return candidates
+
+        # Re-rank candidates by model score, keeping QuestPlanner's structure.
+        def score(call: Dict[str, Any]) -> float:
+            tool = call.get("tool") or call.get("name") or ""
+            return tool_scores.get(tool, -1e9)
+
+        return sorted(candidates, key=score, reverse=True)
+
+    def _obs_to_features(self, obs: Dict[str, Any]) -> List[float]:
+        """Build a 42-dim feature vector from an observation dict.
+
+        Mirrors the live featuriser in ``agent/features.py``: one-hot encodings
+        for objective type, map context, and combat state, plus continuous
+        player stats (HP ratio, kamas, level, AP/MP, etc.).
+        """
+        import numpy as np
+
+        feats = [0.0] * 42
+
+        # --- one-hot: objective type (indices 0-15) ---
+        obj_type = int(obs.get("objective_type", 0))
+        if 0 <= obj_type < 16:
+            feats[obj_type] = 1.0
+
+        # --- one-hot: map zone / subarea (indices 16-23) ---
+        zone = int(obs.get("zone", 0))
+        if 16 <= zone < 24:
+            feats[zone] = 1.0
+
+        # --- continuous: player stats (indices 24-33) ---
+        feats[24] = float(obs.get("hp", 0)) / max(1.0, float(obs.get("max_hp", 1)))   # HP ratio
+        feats[25] = float(obs.get("ap", 0)) / 6.0                                       # AP ratio
+        feats[26] = float(obs.get("mp", 0)) / 6.0                                       # MP ratio
+        feats[27] = min(1.0, float(obs.get("level", 1)) / 200.0)                        # level ratio
+        feats[28] = min(1.0, float(obs.get("kamas", 0)) / 1_000_000.0)                  # kamas
+        feats[29] = float(obs.get("weight", 0)) / max(1.0, float(obs.get("weight_max", 1)))  # load
+        feats[30] = 1.0 if obs.get("in_fight") else 0.0                                 # in fight
+        feats[31] = 1.0 if obs.get("connected") else 0.0                               # connected
+        feats[32] = float(obs.get("distance_to_target", 0)) / 100.0                    # distance
+        feats[33] = float(obs.get("step_idx", step_idx)) / 1000.0                      # step progress
+
+        # --- one-hot: tool context hints (indices 34-41) ---
+        hint = str(obs.get("hint", "")).lower()
+        hint_map = {
+            "fight": 34, "nav": 35, "quest": 36, "inv": 37,
+            "hdv": 38, "farm": 39, "chat": 40, "safe": 41,
+        }
+        for word, idx in hint_map.items():
+            if word in hint:
+                feats[idx] = 1.0
+
+        return feats
+
+    @property
+    def _tools(self) -> List[str]:
+        """Tool names in model output order (31 tools, matches capabilities.json)."""
+        try:
+            import json
+            cap_path = REPO_ROOT / "data" / "capabilities.json"
+            with open(cap_path, "r", encoding="utf-8") as fh:
+                caps = json.load(fh)
+            return [c["id"] for c in caps["capabilities"]]
+        except Exception:  # noqa: BLE001
+            return [f"tool_{i}" for i in range(31)]

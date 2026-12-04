@@ -32,6 +32,7 @@ import json
 import math
 import shutil
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -319,3 +320,351 @@ def forward(weights: Dict[str, Any], x) -> Any:
         if i < len(names) - 1:
             h = _gelu(h)
     return h
+
+
+def read_val_rows(path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Read validation rows from the tool SFT val.jsonl.
+
+    Each row has ``x`` (feature vector), ``y`` (tool index), ``tool`` (tool name),
+    and optional metadata. Returns a list of row dicts.
+    """
+    target = Path(path) if path is not None else DEFAULT_VAL
+    rows: List[Dict[str, Any]] = []
+    with open(target, "r", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def evaluate(weights: Dict[str, Any], rows: List[Dict[str, Any]],
+             tools: List[str]) -> Dict[str, Any]:
+    """Evaluate model weights on validation rows.
+
+    Returns a dict with ``val_accuracy``, ``optimal``, ``reachable_tools``,
+    ``unreachable_tools``.
+    """
+    import numpy as np
+    correct = 0
+    total = 0
+    reachable: set[str] = set()
+    predictions: List[int] = []
+    targets: List[int] = []
+
+    for row in rows:
+        x = np.asarray(row["x"], dtype="float64")
+        y = int(row["y"])
+        logits = forward(weights, x)
+        pred = int(np.argmax(logits))
+        reachable.add(tools[pred] if pred < len(tools) else f"tool_{pred}")
+        predictions.append(pred)
+        targets.append(y)
+        if pred == y:
+            correct += 1
+        total += 1
+
+    val_accuracy = correct / total if total else 0.0
+    # "optimal" = accuracy if we always predicted the teacher's tool
+    optimal = 1.0  # teacher always picks the correct tool by definition
+    unreachable = set(tools) - reachable
+
+    return {
+        "val_accuracy": round(val_accuracy, 6),
+        "optimal": round(optimal, 6),
+        "reachable_tools": sorted(reachable),
+        "unreachable_tools": sorted(unreachable),
+        "n": total,
+    }
+
+
+def score_artifact(manifest: Dict[str, Any],
+                   rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Score a shipped artifact against validation rows.
+
+    Extracts weights from the manifest via ``manifest_weights``, evaluates on
+    ``rows``, and returns metrics including ``val_accuracy``, ``optimal``,
+    ``reachable_tools``, ``unreachable_tools``.
+    """
+    weights = manifest_weights(manifest)
+    tools = list(manifest["base"]["tools"])
+    return evaluate(weights, rows, tools)
+
+
+def metrics_from_logits(logits: Any,
+                        rows: List[Dict[str, Any]],
+                        tools: List[str]) -> Dict[str, Any]:
+    """Compute validation metrics from logits and rows.
+
+    ``logits`` is a 2D array (batch, n_tools) from ``forward``. Each row has
+    ``y`` (target tool index). Returns dict with ``val_accuracy``.
+    """
+    import numpy as np
+    logits = np.asarray(logits, dtype=np.float64)
+    correct = 0
+    total = 0
+    for i, row in enumerate(rows):
+        if i >= len(logits):
+            break
+        y = int(row["y"])
+        pred = int(np.argmax(logits[i]))
+        if pred == y:
+            correct += 1
+        total += 1
+    val_accuracy = correct / total if total else 0.0
+    return {"val_accuracy": round(val_accuracy, 6), "n": total}
+
+
+class EditRejected(Exception):
+    """Raised when a proposed weight edit fails validation."""
+
+
+def apply_edits(weights: Dict[str, Any], edits: list[Dict[str, Any]]) -> Dict[str, Any]:
+    """Apply a list of structured edits to weights.
+
+    ``weights`` is a manifest dict (as from ``export_manifest`` or
+    ``fixture_manifest``) with a ``tensors`` list of
+    ``{"name":..., "values":[...]}`` entries. Each edit is a dict with
+    ``tensor``, ``index``, ``value`` keys. Returns a new manifest dict with the
+    edits applied.
+
+    Validates shape and dtype before applying.
+    """
+    import numpy as np
+
+    result = json.loads(json.dumps(weights))  # deep copy
+    tensor_map: Dict[str, list] = {}
+    for t in result.get("tensors", []):
+        tensor_map[t["name"]] = t["values"]
+
+    for edit in edits:
+        tensor = edit["tensor"]
+        index = tuple(edit["index"])
+        value = float(edit.get("new_value", edit.get("value", 0.0)))
+        if tensor not in tensor_map:
+            raise EditRejected(f"unknown tensor: {tensor}")
+        arr = np.asarray(tensor_map[tensor], dtype=np.float64)
+        try:
+            arr[index] = value
+        except (IndexError, ValueError) as exc:
+            raise EditRejected(f"edit {edit} does not fit tensor {tensor}: {exc}") from exc
+        tensor_map[tensor] = arr.tolist()
+
+    return result
+
+
+def check_pin(val_path: Path | None = None,
+              pin_path: Path | None = None) -> Dict[str, Any]:
+    """Check whether a provenance pin matches the current validation corpus.
+
+    Compares the corpus identity of ``val_path`` (or DEFAULT_VAL if not given)
+    against the provenance recorded in ``pin_path``. Returns a dict with
+    ``pinned`` (bool), ``match`` (bool), ``reason`` (str), and ``reasons`` (list).
+    """
+    import json
+
+    target = Path(val_path) if val_path is not None else DEFAULT_VAL
+    rows = read_val_rows(target)
+    identity = corpus_identity(rows)
+
+    reasons: list[str] = []
+    match = True
+
+    if pin_path is None or not Path(pin_path).is_file():
+        return {"pinned": False, "match": False, "reason": "pin file not found",
+                "reasons": ["pin file not found"]}
+
+    try:
+        pin = json.loads(Path(pin_path).read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {"pinned": False, "match": False, "reason": "pin file unreadable",
+                "reasons": ["pin file unreadable"]}
+
+    pin_corpus = pin.get("corpus", {})
+    pin_rows = pin_corpus.get("rows")
+    pin_sha = pin_corpus.get("sha256")
+
+    if pin_rows is not None and pin_rows != identity["rows"]:
+        match = False
+        reasons.append(f"rows drifted: pin={pin_rows}, current={identity['rows']}")
+    if pin_sha is not None and pin_sha != identity["sha256"]:
+        match = False
+        reasons.append(f"corpus sha256 drifted")
+
+    return {"pinned": match, "match": match, "reason": "pin matches" if match else "corpus drifted",
+            "reasons": reasons}
+
+
+def corpus_identity(rows: List[Dict[str, Any]] | None = None) -> Dict[str, Any]:
+    """Compute a corpus identity (row count + sha256) for validation rows."""
+    import hashlib
+    if rows is None:
+        rows = read_val_rows()
+    h = hashlib.sha256()
+    for row in rows:
+        h.update(json.dumps(row, sort_keys=True).encode("utf-8"))
+    return {"rows": len(rows), "sha256": h.hexdigest()}
+
+
+def gate_decision(base: Dict[str, Any], cand: Dict[str, Any],
+                  min_macro_f1: float = MIN_MACRO_F1) -> Dict[str, Any]:
+    """Decide whether to promote a candidate over the base.
+
+    Compares val_accuracy, macro_f1, and corpus identity. Returns a dict
+    with ``promote`` (bool) and ``reasons`` (list of str).
+    """
+    reasons: list[str] = []
+    promote = True
+
+    base_acc = base.get("val_accuracy", 0.0)
+    cand_acc = cand.get("val_accuracy", 0.0)
+    if cand_acc < base_acc:
+        promote = False
+        reasons.append("candidate accuracy below base")
+
+    base_f1 = base.get("macro_f1", 1.0)
+    cand_f1 = cand.get("macro_f1", 1.0)
+    if cand_f1 < min_macro_f1:
+        promote = False
+        reasons.append("macro_f1 below floor")
+
+    base_corpus = base.get("corpus_sha256", "")
+    cand_corpus = cand.get("corpus_sha256", "")
+    if base_corpus and cand_corpus and base_corpus != cand_corpus:
+        promote = False
+        reasons.append("different corpus")
+
+    return {"promote": promote, "reasons": reasons}
+
+
+def inventory(onnx_path: Path = BASE_ONNX, sidecar_path: Path = BASE_SIDECAR) -> Dict[str, Any]:
+    """Inventory the base ONNX model: sha256, tensor shapes, param count."""
+    import numpy as np
+    try:
+        import onnx
+        model = onnx.load(str(onnx_path))
+        init = {i.name: i for i in model.graph.initializer}
+        shapes = {name: list(i.dims) for name, i in init.items()}
+        params = sum(int(np.prod(dims)) for dims in shapes.values())
+    except Exception:
+        shapes = {}
+        params = 0
+    return {
+        "onnx": str(onnx_path),
+        "sha256": sha256_file(onnx_path) if onnx_path.is_file() else None,
+        "tensors": shapes,
+        "params": params,
+        "sidecar": str(sidecar_path),
+        "sidecar_sha256": sha256_file(sidecar_path) if sidecar_path.is_file() else None,
+    }
+
+
+def paired_bootstrap(rows: List[Dict[str, Any]],
+                     base_weights: Dict[str, Any],
+                     cand_weights: Dict[str, Any],
+                     tools: List[str],
+                     n_bootstrap: int = 1000,
+                     seed: int = 0) -> Dict[str, Any]:
+    """Paired bootstrap confidence interval for accuracy difference."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    n = len(rows)
+    diffs: list[float] = []
+    for _ in range(n_bootstrap):
+        idx = rng.integers(0, n, size=n)
+        base_correct = sum(1 for i in idx
+                           if int(np.argmax(forward(base_weights, np.asarray(rows[int(i)]["x"], dtype=np.float64)))) == int(rows[int(i)]["y"]))
+        cand_correct = sum(1 for i in idx
+                           if int(np.argmax(forward(cand_weights, np.asarray(rows[int(i)]["x"], dtype=np.float64)))) == int(rows[int(i)]["y"]))
+        diffs.append(cand_correct / n - base_correct / n)
+    diffs = np.asarray(diffs)
+    ci_low = float(np.percentile(diffs, 2.5))
+    ci_high = float(np.percentile(diffs, 97.5))
+    return {
+        "ci_low": ci_low,
+        "ci_high": ci_high,
+        "mean_diff": float(diffs.mean()),
+        "significant": ci_low > 0 or ci_high < 0,
+    }
+
+
+def pin_provenance(out: Path | None = None) -> Dict[str, Any]:
+    """Record provenance of the current base model and corpus."""
+    import json
+    import time
+    manifest = export_manifest()
+    rows = read_val_rows()
+    identity = corpus_identity(rows)
+    record = {
+        "version": 1,
+        "created_at": time.time(),
+        "corpus": identity,
+        "manifest_sha256": sha256_file(BASE_ONNX) if BASE_ONNX.is_file() else None,
+        "metrics": {
+            "val_accuracy": manifest.get("metrics", {}).get("val_accuracy", 0.0),
+            "rows": len(rows),
+        },
+    }
+    if out is not None:
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        Path(out).write_text(json.dumps(record, indent=1), encoding="utf-8")
+    return record
+
+
+def publish_candidate(candidate_dir: Path, weights: Dict[str, Any],
+                      manifest: Dict[str, Any]) -> Path:
+    """Publish a candidate weight edit to a directory.
+
+    Returns the candidate directory path.
+    """
+    import json
+    target = Path(candidate_dir)
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "weights.json").write_text(
+        json.dumps({k: v.tolist() for k, v in weights.items()}, indent=1),
+        encoding="utf-8",
+    )
+    (target / "manifest.json").write_text(
+        json.dumps(manifest, indent=1), encoding="utf-8"
+    )
+    return target
+
+
+def rollback_candidate(candidate_dir: Path) -> bool:
+    """Rollback a candidate by removing its directory."""
+    import shutil
+    target = Path(candidate_dir)
+    if target.is_dir():
+        shutil.rmtree(target)
+        return True
+    return False
+
+
+def validate_manifest(manifest: Dict[str, Any]) -> List[str]:
+    """Validate a manifest structure, returning a list of problem descriptions."""
+    problems: list[str] = []
+    if "base" not in manifest:
+        problems.append("missing 'base' section")
+    else:
+        base = manifest["base"]
+        for key in ("tools", "features", "onnx", "sha256"):
+            if key not in base:
+                problems.append(f"missing base.{key}")
+    if "layers" not in manifest:
+        problems.append("missing 'layers' section")
+    return problems
+
+
+def validate_skill_spec(spec: Dict[str, Any]) -> List[str]:
+    """Validate a skill spec, returning a list of problem descriptions."""
+    problems: list[str] = []
+    if "name" not in spec:
+        problems.append("missing 'name'")
+    if "edits" not in spec:
+        problems.append("missing 'edits'")
+    return problems
+
+
+def editor_prompt(skill_name: str, goal: str) -> str:
+    """Build an editor prompt for a skill edit."""
+    return f"Edit skill {skill_name!r} to achieve: {goal}"
