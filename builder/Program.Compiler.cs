@@ -442,7 +442,10 @@ namespace DofusBuild
             }
         }
 
-        static string JsonQuoteText(string text) => DofusFarm.JsonQuoteUtil.Quote(text, nullAsEmpty: true);
+        static string JsonQuoteText(string text)
+        {
+            return DofusFarm.JsonQuoteUtil.Quote(text, nullAsEmpty: true);
+        }
 
         // -- schema codegen ----------------------------------------------------
 
@@ -482,3 +485,4 @@ namespace DofusBuild
         }
     }
 }
+

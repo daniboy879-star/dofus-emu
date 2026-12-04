@@ -35,7 +35,7 @@ if errorlevel 1 (
 ) else (
     echo [1/3] Building dofus-net-proxy.exe from scripts\cmd\dofus-net-proxy...
     pushd scripts
-    go build -ldflags "-s -w" -o ..\dofus-net-proxy.exe ./cmd/dofus-net-proxy
+    go build -trimpath -ldflags "-s -w" -o ..\dofus-net-proxy.exe ./cmd/dofus-net-proxy
     REM `if errorlevel` is evaluated at run time; `%ERRORLEVEL%` inside a block is expanded when
     REM the block is parsed, so it would test the value from before go ran.
     if errorlevel 1 (
