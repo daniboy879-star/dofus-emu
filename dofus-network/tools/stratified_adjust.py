@@ -18,14 +18,12 @@ Usage: python tools/stratified_adjust.py [--model models/tool_policy.onnx]
 from __future__ import annotations
 
 import argparse
-import json
-import sys
 from collections import Counter
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+from _probe_common import add_common_args, bootstrap, load_common, load_jsonl
+
+bootstrap()
 
 import numpy as np  # noqa: E402
 
@@ -37,8 +35,7 @@ TAUS = (0.0, 0.15, 0.25, 0.35, 0.5)
 
 
 def load(path: Path):
-    return [json.loads(line) for line in
-            path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return load_jsonl(path)
 
 
 def stratum(row) -> int:
@@ -64,16 +61,10 @@ def evaluate(rows, tools, pred):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="models/tool_policy.onnx")
-    ap.add_argument("--sidecar", default="models/tool_policy.json")
-    ap.add_argument("--train", default="data/tool_sft_v3/train.jsonl")
-    ap.add_argument("--val", default="data/tool_sft_v3/val.jsonl")
+    add_common_args(ap)
     args = ap.parse_args()
 
-    sidecar = json.loads(Path(args.sidecar).read_text(encoding="utf-8"))
-    tools = list(sidecar["tools"])
-    train = load(Path(args.train))
-    val = load(Path(args.val))
+    sidecar, tools, train, val = load_common(args)
 
     # One prior per stratum, floored at 1/n so an unseen tool cannot get an infinite
     # bonus and be emitted on every row of that stratum.
