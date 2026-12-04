@@ -40,6 +40,8 @@ namespace DofusFarm.Engine
 
         public void Start()
         {
+            try { ClientBundle.EnsureUpToDate(_options.ProxyPort, _log); }
+            catch (Exception ex) { Log("[UPDATER] EnsureUpToDate error: " + ex.Message); }
 #if LINUX
             PhotinoUiLoop.Post(ThreadMain, FailWindow);
 #else
