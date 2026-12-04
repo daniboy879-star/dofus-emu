@@ -933,10 +933,6 @@ class QuestPlanner:
         """NPCs an open quest objective names, by template id."""
         from agent.equipment_utils import quest_target_npcs as _quest_target_npcs_impl
         return _quest_target_npcs_impl(obs)
-        if isinstance(obs.get("current_objective"), dict):
-            add(obs["current_objective"])
-            check_text(obs["current_objective"])
-        return out
 
     def _npc_talk_calls(self, quest: Dict[str, Any], obj: Dict[str, Any],
                         obs: Dict[str, Any], type_id: Any,
@@ -1089,17 +1085,6 @@ class QuestPlanner:
         """Borders the cached geometry says this map has no cell to cross from."""
         from agent.map_utils import sealed_borders as _sealed_borders_impl
         return _sealed_borders_impl(here, neighbours)
-        if not walk or len(walk) < 4 * 14 or len(walk) % 14:
-            return set()
-        out = set()
-        for direction, dest in (neighbours or {}).items():
-            if direction not in ("left", "right", "top", "bottom"):
-                continue
-            try:
-                dest_i = int(dest)
-            except (TypeError, ValueError):
-                continue
-            if not walkable_border_cells(walk, str(direction)):
                 out.add((str(direction), dest_i))
         return out
 

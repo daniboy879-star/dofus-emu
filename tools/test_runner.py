@@ -37,7 +37,7 @@ from typing import List, Optional
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
 
-import test_base  # noqa: E402
+# test_base is imported by discovered tests as needed; keep sys.path setup above.
 
 DISCOVER_DIRS = [REPO / "tools", REPO / "dofus-network"]
 TIMEOUT_S = 120

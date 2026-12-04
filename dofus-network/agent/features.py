@@ -313,6 +313,23 @@ _NEIGHBOUR_FIELDS = (
 _MAP_GRAPH: Optional[tuple] = None
 
 
+def _load_map_index_entries() -> list:
+    """Raw `(key, entry)` rows from `data/maps/_index.json` (one read)."""
+    path = REPO_ROOT / "data" / "maps" / "_index.json"
+    if not path.exists():
+        return []
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    if isinstance(raw, dict):
+        return list(raw.items())
+    if isinstance(raw, list):
+        return [(entry.get("id"), entry) for entry in raw if isinstance(entry, dict)]
+    return []
+
+
 def map_graph() -> tuple[set, Dict[int, Dict[str, int]]]:
     """(ids, id -> {direction: neighbour}) from `data/maps/_index.json`.
 
@@ -328,39 +345,26 @@ def map_graph() -> tuple[set, Dict[int, Dict[str, int]]]:
     if _MAP_GRAPH is None:
         ids: set = set()
         edges: Dict[int, Dict[str, int]] = {}
-        path = REPO_ROOT / "data" / "maps" / "_index.json"
-        if path.exists():
+        for key, entry in _load_map_index_entries():
             try:
-                with path.open("r", encoding="utf-8") as fh:
-                    raw = json.load(fh)
-            except (OSError, ValueError):
-                raw = None
-            entries = []
-            if isinstance(raw, dict):
-                entries = list(raw.items())
-            elif isinstance(raw, list):
-                entries = [(entry.get("id"), entry) for entry in raw
-                           if isinstance(entry, dict)]
-            for key, entry in entries:
+                mid = int(key)
+            except (TypeError, ValueError):
+                continue
+            ids.add(mid)
+            neighbours = entry.get("neighbours") if isinstance(entry, dict) else None
+            if not isinstance(neighbours, dict):
+                continue
+            row: Dict[str, int] = {}
+            for direction, field in _NEIGHBOUR_FIELDS:
                 try:
-                    mid = int(key)
+                    dest = int(neighbours.get(field))
                 except (TypeError, ValueError):
                     continue
-                ids.add(mid)
-                neighbours = entry.get("neighbours") if isinstance(entry, dict) else None
-                if not isinstance(neighbours, dict):
-                    continue
-                row: Dict[str, int] = {}
-                for direction, field in _NEIGHBOUR_FIELDS:
-                    try:
-                        dest = int(neighbours.get(field))
-                    except (TypeError, ValueError):
-                        continue
-                    # A self-edge is not a crossing, and 0/-1 mean "no border".
-                    if dest > 0 and dest != mid:
-                        row[direction] = dest
-                if row:
-                    edges[mid] = row
+                # A self-edge is not a crossing, and 0/-1 mean "no border".
+                if dest > 0 and dest != mid:
+                    row[direction] = dest
+            if row:
+                edges[mid] = row
         _MAP_GRAPH = (ids, edges)
     return _MAP_GRAPH
 
@@ -381,29 +385,16 @@ def _map_walk_table() -> Dict[int, str]:
     global _MAP_WALK
     if _MAP_WALK is None:
         table: Dict[int, str] = {}
-        path = REPO_ROOT / "data" / "maps" / "_index.json"
-        if path.exists():
+        for key, entry in _load_map_index_entries():
+            if not isinstance(entry, dict):
+                continue
+            walk = entry.get("walk")
+            if not isinstance(walk, str) or not walk:
+                continue
             try:
-                with path.open("r", encoding="utf-8") as fh:
-                    raw = json.load(fh)
-            except (OSError, ValueError):
-                raw = None
-            entries = []
-            if isinstance(raw, dict):
-                entries = list(raw.items())
-            elif isinstance(raw, list):
-                entries = [(entry.get("id"), entry) for entry in raw
-                           if isinstance(entry, dict)]
-            for key, entry in entries:
-                if not isinstance(entry, dict):
-                    continue
-                walk = entry.get("walk")
-                if not isinstance(walk, str) or not walk:
-                    continue
-                try:
-                    table[int(key)] = walk
-                except (TypeError, ValueError):
-                    continue
+                table[int(key)] = walk
+            except (TypeError, ValueError):
+                continue
         _MAP_WALK = table
     return _MAP_WALK
 

@@ -36,8 +36,6 @@ def _deps() -> Optional[Dict[str, Any]]:
     ``grid_model`` now works on the numpy backend, so importing it never raises
     ImportError for a missing jax wheel. ``grid_dataset`` is numpy-only already.
     """
-    if _CACHE and False:  # placeholder; cache keyed by path in load_model
-        pass
     try:
         from combat import grid_dataset, grid_model
     except ImportError:  # Kaggle standalone

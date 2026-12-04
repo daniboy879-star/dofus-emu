@@ -1528,13 +1528,6 @@ class Autopilot:
     def _record_observation(self, observation: Any) -> None:
         from agent.autopilot_utils import _record_observation as _record_observation_impl
         return _record_observation_impl(observation)
-        writer = getattr(getattr(self, "runtime", None), "observe", None)
-        if callable(writer) and isinstance(observation, dict) and observation:
-            try:
-                writer(observation, source="live")
-            except Exception as exc:
-                # a log failure must not fail a step
-                logger.debug("[autopilot] observation writer failed: %s", exc)
 
     def _sync_evidence_credit(self) -> None:
         drain = getattr(self.runtime, "drain_evidence_revisions", None)

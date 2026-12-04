@@ -29,7 +29,6 @@ def network_veto(port):
 
 
 def protect(port):
-    import socks
     import requests
 
     proxy = "socks5h://127.0.0.1:%d" % port

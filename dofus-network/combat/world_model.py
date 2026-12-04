@@ -244,40 +244,6 @@ def _clone_state(state: CombatState, **changes: Any) -> CombatState:
         obj.__dict__.update(changes)
     return obj
 
-    @classmethod
-    def from_entities(
-        cls,
-        char: CharacterStats,
-        target: TargetStats,
-        char_hp: int = 1000,
-        char_max_hp: int = 1000,
-        distance: int = 3,
-    ) -> CombatState:
-        return cls(
-            char_level=char.level,
-            char_hp=char_hp,
-            char_max_hp=char_max_hp,
-            action_points=char.action_points,
-            movement_points=char.movement_points,
-            strength=char.strength,
-            intelligence=char.intelligence,
-            chance=char.chance,
-            agility=char.agility,
-            power=char.power,
-            flat_damage=char.damage,
-            target_name=target.name,
-            target_hp=target.current_hp,
-            target_max_hp=target.max_hp,
-            target_resists={
-                "neutral": target.res_percent_neutral,
-                "earth": target.res_percent_earth,
-                "fire": target.res_percent_fire,
-                "water": target.res_percent_water,
-                "air": target.res_percent_air,
-            },
-            distance_cells=distance,
-        )
-
 
 @dataclass
 class StepResult:

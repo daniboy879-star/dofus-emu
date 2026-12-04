@@ -2308,20 +2308,6 @@ def test_patch_rules_are_idempotent() -> None:
         # run, so skip it rather than asserting against an already-patched copy.
         logger.debug("SKIP: no unpatched vendor bundle in %s", build)
         return
-        text = vendor.read_text(encoding="utf-8", errors="surrogateescape")
-        effect_present = (r10.get("new") or r10.get("replacement", "")) in text
-        anchor_present = r10["old"] in text if r10["kind"] != "boundary" else True
-        check("a rule whose effect text already exists but is not self-embedding still applies",
-              (not effect_present) or (r10["old"] not in r10["new"]) and anchor_present,
-              str((r10["id"], effect_present, r10["old"] in r10["new"])))
-        once_all, matched_all, skipped_all = apr.apply(text, rules)
-        check("and the whole rule set still takes 23/23 on the vendor bundle",
-              len(matched_all) == 23, str((len(matched_all), skipped_all[:3])))
-        twice_all, matched_again, _ = apr.apply(once_all, rules)
-        check("with nothing re-applied on a second adoption",
-              matched_again == [], str(matched_again))
-        check("and the patched bundle is a fixed point", once_all == twice_all,
-              str(len(once_all) - len(twice_all)))
 
 def test_cleanroom_harness_is_falsifiable() -> None:
     """The clean-room decompilation harness must be able to report failure.
@@ -13933,7 +13919,7 @@ def test_brain_readiness() -> None:
             shutil.rmtree(tmp, ignore_errors=True)
 
     def board(fight_id=7, max_hp=None, ap=None, initiative="absent",
-               contract=None, fighters_extra=2):
+               contract=None, _fighters_extra=2):
         me = {"id": 1, "is_me": True, "hp": 185, "level": 12,
               "max_hp": max_hp, "ap": ap, "max_ap": None, "mp": None, "max_mp": None}
         if initiative != "absent":
