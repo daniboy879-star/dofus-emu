@@ -1064,19 +1064,7 @@ func (p *ProxyServer) validateExitAtStartup() {
 		p.exitURL = nil
 		return
 	}
-	if exitHostLower := strings.ToLower(strings.TrimSpace(exit.Hostname())); exitHostLower == "localhost" || exitHostLower == "::1" || exitHostLower == "0.0.0.0" || (func() bool { addr, err := netip.ParseAddr(exitHostLower); return err == nil && addr.IsLoopback() }()) {
-		// exit is loopback
-	} else if slices.ContainsFunc(hops, func(h *url.URL) bool {
-		if h == nil {
-			return false
-		}
-		hh := strings.ToLower(strings.TrimSpace(h.Hostname()))
-		if hh == "localhost" || hh == "::1" || hh == "0.0.0.0" {
-			return false
-		}
-		addr, err := netip.ParseAddr(hh)
-		return err == nil && addr.IsLoopback()
-	}) {
+	if isLoopbackHost(exit.Hostname()) && slices.ContainsFunc(hops, func(h *url.URL) bool { return h != nil && !isLoopbackHost(h.Hostname()) }) {
 		log.Printf("[UPSTREAM] fixed exit %s is local; a remote hop cannot reach it (it would dial its own localhost). Use it as the plain upstream instead of an exit.", exit.Redacted())
 		p.exitURL = nil
 		return
@@ -2359,17 +2347,15 @@ func isAllowedAssetURL(raw string) bool {
 	if u.Scheme != "https" && u.Scheme != "http" {
 		return false
 	}
-	return isCdnAssetHost(u.Hostname()) || isStaticAnkamaHost(u.Hostname())
-}
-
-func constantTimeTokenMatch(supplied, token string) bool {
-	if token == "" || supplied == "" {
-		return false
+	host := u.Hostname()
+	if h, _, ok := strings.Cut(host, ":"); ok {
+		host = h
 	}
-	if subtle.ConstantTimeCompare([]byte(supplied), []byte("Bearer "+token)) == 1 {
-		return true
-	}
-	return subtle.ConstantTimeCompare([]byte(supplied), []byte(token)) == 1
+	host = strings.ToLower(host)
+	cdn := host == "cdn.ankama.com" || host == "cdn.ankama-games.com" ||
+		strings.HasSuffix(host, ".cdn.ankama.com") || strings.HasSuffix(host, ".cdn.ankama-games.com")
+	static := strings.EqualFold(host, "static.ankama.com")
+	return cdn || static
 }
 
 func (p *ProxyServer) adminAuthorized(r *http.Request) bool {
@@ -2384,36 +2370,33 @@ func (p *ProxyServer) adminAuthorized(r *http.Request) bool {
 		r.Header.Get("Authorization"),
 		r.Header.Get("X-Proxy-Token"),
 	)
-	return constantTimeTokenMatch(supplied, p.authToken)
-}
-
-func appDataDir() string {
-	if v := strings.TrimSpace(os.Getenv("DOFUS_APP_DATA_ROOT")); v != "" {
-		return v
+	if p.authToken == "" || supplied == "" {
+		return false
 	}
-	if v := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); v != "" {
-		return filepath.Join(v, "DofusFarm")
+	if subtle.ConstantTimeCompare([]byte(supplied), []byte("Bearer "+p.authToken)) == 1 {
+		return true
 	}
-	if runtime.GOOS == "windows" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			return filepath.Join(home, "AppData", "Local", "DofusFarm")
-		}
-		return ""
-	}
-	if v := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); v != "" {
-		return filepath.Join(v, "DofusFarm")
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".local", "share", "DofusFarm")
-	}
-	return ""
+	return subtle.ConstantTimeCompare([]byte(supplied), []byte(p.authToken)) == 1
 }
 
 func readLocalSecret() string {
 	if v := strings.TrimSpace(os.Getenv("DOFUS_RUN_TOKEN")); v != "" {
 		return v
 	}
-	dir := appDataDir()
+	dir := ""
+	if v := strings.TrimSpace(os.Getenv("DOFUS_APP_DATA_ROOT")); v != "" {
+		dir = v
+	} else if v := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); v != "" {
+		dir = filepath.Join(v, "DofusFarm")
+	} else if runtime.GOOS == "windows" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			dir = filepath.Join(home, "AppData", "Local", "DofusFarm")
+		}
+	} else if v := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); v != "" {
+		dir = filepath.Join(v, "DofusFarm")
+	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dir = filepath.Join(home, ".local", "share", "DofusFarm")
+	}
 	if dir == "" {
 		return ""
 	}
@@ -2422,22 +2405,6 @@ func readLocalSecret() string {
 		return ""
 	}
 	return strings.TrimSpace(string(data))
-}
-
-func isCdnAssetHost(host string) bool {
-	if h, _, ok := strings.Cut(host, ":"); ok {
-		host = h
-	}
-	host = strings.ToLower(host)
-	return host == "cdn.ankama.com" || host == "cdn.ankama-games.com" ||
-		strings.HasSuffix(host, ".cdn.ankama.com") || strings.HasSuffix(host, ".cdn.ankama-games.com")
-}
-
-func isStaticAnkamaHost(host string) bool {
-	if h, _, ok := strings.Cut(host, ":"); ok {
-		host = h
-	}
-	return strings.EqualFold(host, "static.ankama.com")
 }
 
 func isVolatileCacheURL(u string) bool {
@@ -2456,9 +2423,12 @@ func isEmulatorOrigin(v string) bool {
 		strings.Contains(l, "127.0.0.1") || strings.HasPrefix(l, "file:")
 }
 
-func (p *ProxyServer) applyHotlinkHeaders(h http.Header, host string) {
-	if !isCdnAssetHost(host) {
-		return
+func (p *ProxyServer) applyHotlinkHeaders(h http.Header, host string) bool {
+	hostLower := strings.ToLower(host)
+	cdn := hostLower == "cdn.ankama.com" || hostLower == "cdn.ankama-games.com" ||
+		strings.HasSuffix(hostLower, ".cdn.ankama.com") || strings.HasSuffix(hostLower, ".cdn.ankama-games.com")
+	if !cdn {
+		return false
 	}
 	if ref := h.Get("Referer"); ref != "" && isEmulatorOrigin(ref) {
 		h.Set("Referer", p.referer)
@@ -2466,29 +2436,26 @@ func (p *ProxyServer) applyHotlinkHeaders(h http.Header, host string) {
 	if org := h.Get("Origin"); org != "" && isEmulatorOrigin(org) {
 		h.Set("Origin", p.refererRoot)
 	}
+	return true
 }
 
 func (p *ProxyServer) assetCachePath(target string) string {
 	return AssetPath(p.cacheDir, target)
 }
 
-func setLongAssetCacheHeaders(h http.Header) {
-	h.Set("Cache-Control", "public, max-age=604800, immutable")
-}
-
-func isJSONAssetURL(u string) bool {
-	if i := strings.IndexAny(u, "?#"); i != -1 {
-		u = u[:i]
-	}
-	return strings.HasSuffix(strings.ToLower(u), ".json")
-}
-
 func setAssetCacheHeaders(h http.Header, targetStr string, contentLength int64) {
-	if contentLength == 0 || isJSONAssetURL(targetStr) {
+	if contentLength == 0 {
 		h.Set("Cache-Control", "no-store")
 		return
 	}
-	setLongAssetCacheHeaders(h)
+	if i := strings.IndexAny(targetStr, "?#"); i != -1 {
+		targetStr = targetStr[:i]
+	}
+	if strings.HasSuffix(strings.ToLower(targetStr), ".json") {
+		h.Set("Cache-Control", "no-store")
+		return
+	}
+	h.Set("Cache-Control", "public, max-age=604800, immutable")
 }
 
 func setCORSHeaders(h http.Header, r *http.Request, methods string) {
@@ -2513,44 +2480,6 @@ func setCORSHeaders(h http.Header, r *http.Request, methods string) {
 	h.Set("Access-Control-Allow-Methods", methods)
 }
 
-func (p *ProxyServer) serveCachedAsset(w http.ResponseWriter, r *http.Request, cacheFilePath, fallbackPath string) (served bool) {
-	defer func() {
-		if served {
-			atomic.AddUint64(&p.cacheHits, 1)
-		} else {
-			atomic.AddUint64(&p.cacheMisses, 1)
-		}
-	}()
-	fi, err := os.Stat(cacheFilePath)
-	if err != nil {
-		return false
-	}
-	if fi.Size() <= 0 {
-		_ = os.Remove(cacheFilePath)
-		_ = os.Remove(cacheFilePath + ".meta")
-		return false
-	}
-	if time.Since(fi.ModTime()) > assetCacheTTL {
-		_ = os.Remove(cacheFilePath)
-		_ = os.Remove(cacheFilePath + ".meta")
-		return false
-	}
-	f, err := os.Open(cacheFilePath)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	h := w.Header()
-	setCORSHeaders(h, r, "GET, POST, OPTIONS, HEAD")
-	setAssetCacheHeaders(h, fallbackPath, fi.Size())
-	metaBytes, _ := os.ReadFile(cacheFilePath + ".meta")
-	if mimeType := cmp.Or(strings.TrimSpace(string(metaBytes)), DetectMimeType(fallbackPath)); mimeType != "" {
-		h.Set("Content-Type", mimeType)
-	}
-	http.ServeContent(w, r, fallbackPath, fi.ModTime(), f)
-	return true
-}
-
 type bestEffortTee struct {
 	client io.Writer
 	cache  io.Writer
@@ -2567,23 +2496,21 @@ func (t *bestEffortTee) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (p *ProxyServer) openCacheTemp(targetStr, cacheFilePath string, expectedLen int64) (*os.File, string) {
+func (p *ProxyServer) storeCacheEntry(targetStr, assetPath, cacheFilePath, ct string, r io.Reader, expectedLen int64, dst io.Writer) error {
+	var tf *os.File
+	var tmpPath string
 	if p.cacheBudget != nil && p.cacheBudget.ShedOrBypass(expectedLen) {
 		p.prefetchLog("[BUDGET] high watermark crossed (%d/%d bytes); bypassing cache for %s",
 			p.cacheBudget.Used(), p.cacheBudget.Max(), targetStr)
-		return nil, ""
+	} else {
+		tmpPath = fmt.Sprintf("%s.%d.%d.tmp", cacheFilePath, os.Getpid(), time.Now().UnixNano())
+		var err error
+		tf, err = os.Create(tmpPath)
+		if err != nil {
+			p.prefetchLog("[CACHE] temp create failed for %s: %v", targetStr, err)
+			tf = nil
+		}
 	}
-	tmpPath := fmt.Sprintf("%s.%d.%d.tmp", cacheFilePath, os.Getpid(), time.Now().UnixNano())
-	f, err := os.Create(tmpPath)
-	if err != nil {
-		p.prefetchLog("[CACHE] temp create failed for %s: %v", targetStr, err)
-		return nil, ""
-	}
-	return f, tmpPath
-}
-
-func (p *ProxyServer) storeCacheEntry(targetStr, assetPath, cacheFilePath, ct string, r io.Reader, expectedLen int64, dst io.Writer) error {
-	tf, tmpPath := p.openCacheTemp(targetStr, cacheFilePath, expectedLen)
 	if tf == nil && dst == nil {
 		return fmt.Errorf("no cache writer and no client writer for %s", targetStr)
 	}
@@ -2635,14 +2562,18 @@ func (p *ProxyServer) storeCacheEntry(targetStr, assetPath, cacheFilePath, ct st
 	return nil
 }
 
-func mirrorRelPath(target string) string { return MirrorRelPath(target) }
-
-func (p *ProxyServer) mirrorPathFor(target string) string {
-	return MirrorPathFor(p.cacheDir, target)
-}
-
 func (p *ProxyServer) mirrorCachedFile(target, cacheFilePath string) {
-	mirror := p.mirrorPathFor(target)
+	u, err := url.Parse(target)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || strings.ContainsAny(host, `<>:"|?*\`) || u.Path == "" || u.Path == "/" ||
+		strings.Contains(u.Path, "..") || strings.ContainsAny(u.Path, `<>:"|*\`) {
+		return
+	}
+	rel := host + u.Path
+	mirror := filepath.Join(p.cacheDir, "files", filepath.FromSlash(rel))
 	if mirror == "" {
 		return
 	}
@@ -2652,7 +2583,6 @@ func (p *ProxyServer) mirrorCachedFile(target, cacheFilePath string) {
 	if os.MkdirAll(filepath.Dir(mirror), 0755) != nil {
 		return
 	}
-	rel := mirrorRelPath(target)
 	if os.Link(cacheFilePath, mirror) == nil {
 		p.mirrorIndexAdd(rel)
 		return
@@ -2847,218 +2777,6 @@ func loadRules(path string) (*Loaded, error) {
 	return &Loaded{Rules: rules, Regex: res, Mod: fi.ModTime()}, nil
 }
 
-func safeModFile(modsDir, rel string) (string, bool) {
-	rel = strings.TrimSpace(rel)
-	if rel == "" || filepath.IsAbs(rel) || strings.Contains(rel, "..") {
-		return "", false
-	}
-	return filepath.Join(modsDir, filepath.FromSlash(rel)), true
-}
-
-func applyJSONPatch(raw []byte, ops []PatchOp) ([]byte, error) {
-	var doc any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, err
-	}
-	for _, op := range ops {
-		switch strings.ToLower(strings.TrimSpace(op.Op)) {
-		case "set":
-			doc, _ = jsonPointerSet(doc, op.Path, op.Value)
-		case "remove", "delete":
-			doc, _ = jsonPointerRemove(doc, op.Path)
-		}
-	}
-	return json.Marshal(doc)
-}
-
-var streamPool = sync.Pool{New: func() any { return make([]byte, 64 << 10) }}
-
-func streamReplace(dst io.Writer, src io.Reader, find, repl string, maxBytes int64) (int64, error) {
-	if find == "" {
-		if maxBytes > 0 {
-			src = io.LimitReader(src, maxBytes)
-		}
-		buf := streamPool.Get().([]byte)
-		defer streamPool.Put(buf)
-		return io.CopyBuffer(dst, src, buf)
-	}
-	if maxBytes > 0 {
-		src = io.LimitReader(src, maxBytes)
-	}
-	br := bufio.NewReaderSize(src, 64<<10)
-	carry := make([]byte, 0, len(find)-1)
-	var written int64
-	for {
-		chunk := streamPool.Get().([]byte)
-		n, err := br.Read(chunk)
-		if n > 0 {
-			combined := make([]byte, 0, len(carry)+n)
-			combined = append(combined, carry...)
-			combined = append(combined, chunk[:n]...)
-			cut := len(combined)
-			if last := bytes.LastIndex(combined, []byte(find)); last >= 0 {
-				cut = last + len(find)
-			} else if keep := len(find) - 1; cut > keep {
-				cut -= keep
-			} else {
-				cut = 0
-			}
-			out := bytes.ReplaceAll(combined[:cut], []byte(find), []byte(repl))
-			if len(out) > 0 {
-				m, werr := dst.Write(out)
-				written += int64(m)
-				if werr != nil {
-					streamPool.Put(chunk)
-					return written, werr
-				}
-			}
-			carry = append(carry[:0], combined[cut:]...)
-		}
-		streamPool.Put(chunk)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return written, err
-		}
-	}
-	if len(carry) > 0 {
-		out := bytes.ReplaceAll(carry, []byte(find), []byte(repl))
-		m, err := dst.Write(out)
-		written += int64(m)
-		if err != nil {
-			return written, err
-		}
-	}
-	return written, nil
-}
-
-func jsonPointerTokens(pointer string) []string {
-	pointer = strings.TrimPrefix(pointer, "/")
-	if pointer == "" {
-		return nil
-	}
-	parts := strings.Split(pointer, "/")
-	for i, s := range parts {
-		parts[i] = strings.ReplaceAll(strings.ReplaceAll(s, "~1", "/"), "~0", "~")
-	}
-	return parts
-}
-
-func jsonPointerSet(doc any, pointer string, value any) (any, bool) {
-	tokens := jsonPointerTokens(pointer)
-	if len(tokens) == 0 {
-		return value, true
-	}
-	return pointerSetWalk(doc, tokens, value, 0)
-}
-
-func pointerSetWalk(node any, tokens []string, value any, idx int) (any, bool) {
-	tok, last := tokens[idx], idx == len(tokens)-1
-	switch cur := node.(type) {
-	case map[string]any:
-		if last {
-			cur[tok] = value
-			return cur, true
-		}
-		child := cur[tok]
-		if child == nil {
-			child = map[string]any{}
-		}
-		v, ok := pointerSetWalk(child, tokens, value, idx+1)
-		if ok {
-			cur[tok] = v
-		}
-		return cur, ok
-	case []any:
-		if last && tok == "-" {
-			return append(cur, value), true
-		}
-		n, err := strconv.Atoi(tok)
-		if err != nil || n < 0 || n >= len(cur) {
-			return cur, false
-		}
-		if last {
-			cur[n] = value
-			return cur, true
-		}
-		v, ok := pointerSetWalk(cur[n], tokens, value, idx+1)
-		if ok {
-			cur[n] = v
-		}
-		return cur, ok
-	}
-	return node, false
-}
-
-func jsonPointerRemove(doc any, pointer string) (any, bool) {
-	tokens := jsonPointerTokens(pointer)
-	if len(tokens) == 0 {
-		return doc, false
-	}
-	return pointerRemoveWalk(doc, tokens, 0)
-}
-
-func pointerRemoveWalk(node any, tokens []string, idx int) (any, bool) {
-	tok, last := tokens[idx], idx == len(tokens)-1
-	switch cur := node.(type) {
-	case map[string]any:
-		child, ok := cur[tok]
-		if !ok {
-			return cur, false
-		}
-		if last {
-			delete(cur, tok)
-			return cur, true
-		}
-		v, ok := pointerRemoveWalk(child, tokens, idx+1)
-		if ok {
-			cur[tok] = v
-		}
-		return cur, ok
-	case []any:
-		n, err := strconv.Atoi(tok)
-		if err != nil || n < 0 || n >= len(cur) {
-			return cur, false
-		}
-		if last {
-			return slices.Delete(cur, n, n+1), true
-		}
-		v, ok := pointerRemoveWalk(cur[n], tokens, idx+1)
-		if ok {
-			cur[n] = v
-		}
-		return cur, ok
-	}
-	return node, false
-}
-
-const MaxJSONPatchBytes int64 = 8 << 20
-
-func (r Rule) Validate() error {
-	switch r.Action {
-	case "block":
-		return nil
-	case "override":
-		if strings.TrimSpace(r.File) == "" {
-			return fmt.Errorf("override rule needs file")
-		}
-		return nil
-	case "patch":
-		if len(r.Patch) == 0 {
-			return fmt.Errorf("patch rule needs patch ops")
-		}
-		return nil
-	case "replace":
-		if r.Find == "" {
-			return fmt.Errorf("replace rule needs find")
-		}
-		return nil
-	default:
-		return fmt.Errorf("unknown action %q", r.Action)
-	}
-}
-
 func (p *ProxyServer) applyModRules(w http.ResponseWriter, r *http.Request, targetStr string) bool {
 	if p.modsDir == "" {
 		return false
@@ -3094,11 +2812,12 @@ func (p *ProxyServer) applyModRules(w http.ResponseWriter, r *http.Request, targ
 }
 
 func (p *ProxyServer) serveModOverride(w http.ResponseWriter, r *http.Request, rule Rule, targetStr string) bool {
-	full, ok := safeModFile(p.modsDir, rule.File)
-	if !ok {
+	rel := strings.TrimSpace(rule.File)
+	if rel == "" || filepath.IsAbs(rel) || strings.Contains(rel, "..") {
 		p.prefetchLog("[MODS] override rule for %s has invalid file %q", targetStr, rule.File)
 		return false
 	}
+	full := filepath.Join(p.modsDir, filepath.FromSlash(rel))
 	f, err := os.Open(full)
 	if err != nil {
 		p.prefetchLog("[MODS] override file missing: %s", full)
@@ -3146,9 +2865,57 @@ func (p *ProxyServer) serveModPatched(w http.ResponseWriter, r *http.Request, ru
 			return false
 		}
 		defer f.Close()
-		n, err := streamReplace(w, f, rule.Find, rule.Replace, MaxJSONPatchBytes)
-		p.prefetchLog("[MODREPLACE] %s wrote=%d bytes err=%v", targetStr, n, err)
-		return err == nil
+		var streamBuf [64 << 10]byte
+		br := bufio.NewReaderSize(f, 64<<10)
+		findBytes := []byte(rule.Find)
+		replBytes := []byte(rule.Replace)
+		carry := make([]byte, 0, len(findBytes)-1)
+		var written int64
+		for {
+			chunk := streamBuf[:]
+			n, err := br.Read(chunk)
+			if n > 0 {
+				combined := make([]byte, 0, len(carry)+n)
+				combined = append(combined, carry...)
+				combined = append(combined, chunk[:n]...)
+				cut := len(combined)
+				if last := bytes.LastIndex(combined, findBytes); last >= 0 {
+					cut = last + len(findBytes)
+				} else if keep := len(findBytes) - 1; cut > keep {
+					cut -= keep
+				} else {
+					cut = 0
+				}
+				out := bytes.ReplaceAll(combined[:cut], findBytes, replBytes)
+				if len(out) > 0 {
+					m, werr := w.Write(out)
+					written += int64(m)
+					if werr != nil {
+						p.prefetchLog("[MODREPLACE] %s wrote=%d bytes err=%v", targetStr, written, werr)
+						return false
+					}
+				}
+				carry = append(carry[:0], combined[cut:]...)
+			}
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				p.prefetchLog("[MODREPLACE] %s wrote=%d bytes err=%v", targetStr, written, err)
+				return false
+			}
+		}
+		if len(carry) > 0 {
+			out := bytes.ReplaceAll(carry, findBytes, replBytes)
+			m, err := w.Write(out)
+			written += int64(m)
+			if err != nil {
+				p.prefetchLog("[MODREPLACE] %s wrote=%d bytes err=%v", targetStr, written, err)
+				return false
+			}
+		}
+		p.prefetchLog("[MODREPLACE] %s wrote=%d bytes err=nil", targetStr, written)
+		return true
 	}
 
 	body, ct, ok := p.patchedAssetBody(r.Context(), targetStr, rule)
@@ -3165,6 +2932,8 @@ func (p *ProxyServer) serveModPatched(w http.ResponseWriter, r *http.Request, ru
 	return true
 }
 
+const MaxJSONPatchBytes int64 = 8 << 20
+
 func (p *ProxyServer) patchedAssetBody(ctx context.Context, targetStr string, rule Rule) ([]byte, string, bool) {
 	cacheFilePath := p.assetCachePath(targetStr)
 	if _, err := os.Stat(cacheFilePath); err != nil {
@@ -3179,12 +2948,187 @@ func (p *ProxyServer) patchedAssetBody(ctx context.Context, targetStr string, ru
 	}
 	metaBytes, _ := os.ReadFile(cacheFilePath + ".meta")
 	ct := strings.TrimSpace(string(metaBytes))
-	out, err := applyJSONPatch(raw, rule.Patch)
+	var doc any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		p.prefetchLog("[MODS] patch apply failed %s: %v", targetStr, err)
+		return nil, "", false
+	}
+	for _, op := range rule.Patch {
+		switch strings.ToLower(strings.TrimSpace(op.Op)) {
+		case "set":
+			// JSON Pointer set: walk tokens, create missing maps as needed
+			tok := strings.TrimPrefix(op.Path, "/")
+			if tok == "" {
+				doc = op.Value
+			} else {
+				parts := strings.Split(tok, "/")
+				for i, s := range parts {
+					parts[i] = strings.ReplaceAll(strings.ReplaceAll(s, "~1", "/"), "~0", "~")
+				}
+				cur := doc
+				for i, tok := range parts {
+					last := i == len(parts)-1
+					switch node := cur.(type) {
+					case map[string]any:
+						if last {
+							node[tok] = op.Value
+						} else {
+							child := node[tok]
+							if child == nil {
+								child = map[string]any{}
+							}
+							v, ok := setWalk(child, parts, op.Value, i+1)
+							if ok {
+								node[tok] = v
+							}
+						}
+					case []any:
+						if last && tok == "-" {
+							cur = append(node, op.Value)
+						} else {
+							n, err := strconv.Atoi(tok)
+							if err != nil || n < 0 || n >= len(node) {
+								cur = node
+							} else {
+								if last {
+									node[n] = op.Value
+								} else {
+									v, ok := setWalk(node[n], parts, op.Value, i+1)
+									if ok {
+										node[n] = v
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		case "remove", "delete":
+			tok := strings.TrimPrefix(op.Path, "/")
+			if tok == "" {
+				continue
+			}
+			parts := strings.Split(tok, "/")
+			for i, s := range parts {
+				parts[i] = strings.ReplaceAll(strings.ReplaceAll(s, "~1", "/"), "~0", "~")
+			}
+			cur := doc
+			for i, tok := range parts {
+				last := i == len(parts)-1
+				switch node := cur.(type) {
+				case map[string]any:
+					child, ok := node[tok]
+					if !ok {
+						cur = nil
+						break
+					}
+					if last {
+						delete(node, tok)
+					} else {
+						v, ok := removeWalk(child, parts, i+1)
+					if ok {
+						node[tok] = v
+					}
+					}
+				case []any:
+					n, err := strconv.Atoi(tok)
+					if err != nil || n < 0 || n >= len(node) {
+						cur = nil
+						break
+					}
+					if last {
+						cur = slices.Delete(node, n, n+1)
+					} else {
+						v, ok := removeWalk(node[n], parts, i+1)
+					if ok {
+						node[n] = v
+					}
+					}
+				}
+				if cur == nil {
+					break
+				}
+			}
+		}
+	}
+	out, err := json.Marshal(doc)
 	if err != nil {
 		p.prefetchLog("[MODS] patch apply failed %s: %v", targetStr, err)
 		return nil, "", false
 	}
 	return out, ct, true
+}
+
+func setWalk(node any, parts []string, value any, idx int) (any, bool) {
+	tok, last := parts[idx], idx == len(parts)-1
+	switch cur := node.(type) {
+	case map[string]any:
+		if last {
+			cur[tok] = value
+			return cur, true
+		}
+		child := cur[tok]
+		if child == nil {
+			child = map[string]any{}
+		}
+		v, ok := setWalk(child, parts, value, idx+1)
+		if ok {
+			cur[tok] = v
+		}
+		return cur, ok
+	case []any:
+		if last && tok == "-" {
+			return append(cur, value), true
+		}
+		n, err := strconv.Atoi(tok)
+		if err != nil || n < 0 || n >= len(cur) {
+			return cur, false
+		}
+		if last {
+			cur[n] = value
+			return cur, true
+		}
+		v, ok := setWalk(cur[n], parts, value, idx+1)
+		if ok {
+			cur[n] = v
+		}
+		return cur, ok
+	}
+	return node, false
+}
+
+func removeWalk(node any, parts []string, idx int) (any, bool) {
+	tok, last := parts[idx], idx == len(parts)-1
+	switch cur := node.(type) {
+	case map[string]any:
+		child, ok := cur[tok]
+		if !ok {
+			return cur, false
+		}
+		if last {
+			delete(cur, tok)
+			return cur, true
+		}
+		v, ok := removeWalk(child, parts, idx+1)
+		if ok {
+			cur[tok] = v
+		}
+		return cur, ok
+	case []any:
+		n, err := strconv.Atoi(tok)
+		if err != nil || n < 0 || n >= len(cur) {
+			return cur, false
+		}
+		if last {
+			return slices.Delete(cur, n, n+1), true
+		}
+		v, ok := removeWalk(cur[n], parts, idx+1)
+		if ok {
+			cur[n] = v
+		}
+		return cur, ok
+	}
+	return node, false
 }
 
 func (p *ProxyServer) prefetchLog(format string, args ...any) {
@@ -3380,9 +3324,42 @@ func (p *ProxyServer) newCDNRequest(ctx context.Context, method, targetStr strin
 }
 
 func (p *ProxyServer) tryServeCached(w http.ResponseWriter, r *http.Request, targetStr, assetPath, cacheFilePath string) bool {
-	if !p.serveCachedAsset(w, r, cacheFilePath, assetPath) {
+	served := false
+	defer func() {
+		if served {
+			atomic.AddUint64(&p.cacheHits, 1)
+		} else {
+			atomic.AddUint64(&p.cacheMisses, 1)
+		}
+	}()
+	fi, err := os.Stat(cacheFilePath)
+	if err != nil {
 		return false
 	}
+	if fi.Size() <= 0 {
+		_ = os.Remove(cacheFilePath)
+		_ = os.Remove(cacheFilePath + ".meta")
+		return false
+	}
+	if time.Since(fi.ModTime()) > assetCacheTTL {
+		_ = os.Remove(cacheFilePath)
+		_ = os.Remove(cacheFilePath + ".meta")
+		return false
+	}
+	f, err := os.Open(cacheFilePath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := w.Header()
+	setCORSHeaders(h, r, "GET, POST, OPTIONS, HEAD")
+	setAssetCacheHeaders(h, assetPath, fi.Size())
+	metaBytes, _ := os.ReadFile(cacheFilePath + ".meta")
+	if mimeType := cmp.Or(strings.TrimSpace(string(metaBytes)), DetectMimeType(assetPath)); mimeType != "" {
+		h.Set("Content-Type", mimeType)
+	}
+	http.ServeContent(w, r, assetPath, fi.ModTime(), f)
+	served = true
 	p.mirrorCachedFile(targetStr, cacheFilePath)
 	if id := mapJSONID(assetPath); id > 0 {
 		p.scheduleMapPrefetch(targetStr, id)
@@ -3426,7 +3403,11 @@ func (p *ProxyServer) handleCDNRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	host, assetPath := rest[:slash], rest[slash:]
-	if !isCdnAssetHost(host) && !isStaticAnkamaHost(host) {
+	hostLower := strings.ToLower(host)
+	cdn := hostLower == "cdn.ankama.com" || hostLower == "cdn.ankama-games.com" ||
+		strings.HasSuffix(hostLower, ".cdn.ankama.com") || strings.HasSuffix(hostLower, ".cdn.ankama-games.com")
+	static := strings.EqualFold(hostLower, "static.ankama.com")
+	if !cdn && !static {
 		http.Error(w, "Host not allowed", http.StatusForbidden)
 		return
 	}
