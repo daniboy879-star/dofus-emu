@@ -35,10 +35,15 @@ from typing import Any, Dict, Tuple
 from combat.encounter.backend import (Array, XP, log_softmax, random, relu, rsqrt,
                                       softmax)
 from combat.encounter.env import Config
-from combat.encounter.nn_common import dense
 
 Params = Dict[str, Any]
 NEG = XP.float32(-1.0e9)
+
+
+def dense(key: Array, fan_in: int, fan_out: int,
+          scale: float = 2.0) -> Tuple[Array, Array]:
+    w = random.normal(key, (fan_in, fan_out)) * XP.sqrt(XP.float32(scale / max(1, fan_in)))
+    return w, XP.zeros((fan_out,), dtype=XP.float32)
 
 
 def init_params(key: Array, actor_dim: int, spell_dim: int, global_dim: int,

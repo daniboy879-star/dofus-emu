@@ -22,17 +22,44 @@ from __future__ import annotations
 import argparse
 import glob
 import json
+import os
 import sys
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from agent.command_shadow import DEFAULT_MODEL, load_command_model, shadow_row  # noqa: E402
-from tools.command_log_utils import default_command_logs, iter_jsonl_dicts  # noqa: E402
+
+
+def default_command_logs() -> List[Path]:
+    patterns = []
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        patterns.append(str(Path(local) / "DofusFarm" / "autopilot*.jsonl"))
+    patterns.append(str(ROOT / "trajectories" / "autopilot*.jsonl"))
+    paths: List[Path] = []
+    for pattern in patterns:
+        paths.extend(Path(match) for match in glob.glob(pattern))
+    return sorted({path for path in paths if path.is_file()})
+
+
+def iter_jsonl_dicts(path: Path) -> Iterator[Dict[str, Any]]:
+    """Yield dict rows from a JSONL file. Malformed lines and OSError are skipped."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(row, dict):
+            yield row
 
 READ_TOOLS = {"state.snapshot", "quest.list", "inv.list", "hdv.scan",
               "knowledge.search"}

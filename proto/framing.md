@@ -77,7 +77,7 @@ wire/<instance>/client.bin         concatenated binary records (direction=client
 
 Not about `kind + u32BE + payload` — that part is correct for `wire/`. Its
 docstring says name inside payload (correct). Two refinements needed (see
-`next.md` / patch): (a) `read_frame` should return `kind`, (b) don't infer
+`../notes/next.md` / patch): (a) `read_frame` should return `kind`, (b) don't infer
 text/binary solely from `index.jsonl`. It was never wrong about layout; it was
 **unproven against real `wire/` because no `wire/` existed**, now satisfied by
 `wire/fixtures/` (synthetic) — **not** by real production bytes.

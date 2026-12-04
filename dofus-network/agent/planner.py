@@ -591,16 +591,59 @@ class QuestPlanner:
     @staticmethod
     def _observed_exits(obs: Optional[Dict[str, Any]],
                         include_blocked: bool = False) -> List[Dict[str, Any]]:
-        """The exits the client reports for the map it is standing on."""
-        from agent.navigation_utils import observed_exits as _observed_exits_impl
-        return _observed_exits_impl(obs, include_blocked)
+        """The exits the client reports for the map it is standing on.
+
+        An exit the tutorial marks `blocked` is not an exit this agent can take:
+        the client's tap gate refuses the crossing, and walking to the border cell
+        just parks the character there. Filtering here means every caller — explore,
+        travel, a learned tool choice — sees only crossings that can happen.
+        """
+        if not isinstance(obs, dict):
+            return []
+        block = obs.get("map")
+        rows = block.get("exits") if isinstance(block, dict) else None
+        try:
+            here = int(map_id_of(obs) or (block or {}).get("map_id")
+                       or (obs.get("position") or {}).get("map_id") or 0)
+        except (TypeError, ValueError):
+            here = 0
+        exits: List[Dict[str, Any]] = []
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            direction = row.get("direction")
+            try:
+                dest = int(row.get("map_id"))
+            except (TypeError, ValueError):
+                continue
+            # A self-edge is not a crossing. The live tutorial map reported
+            # right -> its own map id; the client refused every attempt with
+            # "needs ... a map_id different from <here>".
+            if here and dest == here:
+                continue
+            blocked = bool(row.get("blocked"))
+            if blocked and not include_blocked:
+                continue
+            if direction and dest > 0:
+                exits.append({"direction": direction, "map_id": dest,
+                              "blocked": blocked})
+        return exits
 
     @classmethod
     def _open_exits(cls, obs: Optional[Dict[str, Any]],
                    spent: Optional[Iterable[int]] = None) -> List[Dict[str, Any]]:
-        """The crossings this map reports, minus borders already walked and refused."""
-        from agent.navigation_utils import open_exits as _open_exits_impl
-        return _open_exits_impl(obs, spent)
+        """The crossings this map reports, minus borders already walked and refused.
+
+        `spent` names maps an edge has been walked towards without delivering them.
+        They are removed before the "all exits lead back" fallback, because that
+        fallback exists for a lap, not for a broken exit: re-listing a refused
+        border is how a bounded bounce came back as an unbounded one.
+        """
+        exits = cls._observed_exits(obs)
+        if spent:
+            spent_ids = {int(m) for m in spent}
+            exits = [e for e in exits if e["map_id"] not in spent_ids]
+        return exits
 
     @classmethod
     def _explore_call(cls, obj: Dict[str, Any],
@@ -608,9 +651,39 @@ class QuestPlanner:
                       avoid: Optional[int] = None,
                       spent: Optional[Iterable[int]] = None
                       ) -> Optional[Dict[str, Any]]:
-        """Walk an exit of the current map when the destination is not nameable."""
-        from agent.navigation_utils import explore_call as _explore_call_impl
-        return _explore_call_impl(obj, obs, avoid, spent)
+        """Walk an exit of the current map when the destination is not nameable.
+
+        A DiscoverMap objective with no `map_id` is a generic discovery: the
+        client says "discover a map" and names none, so the only action that can
+        satisfy it is entering a map. Prefer the edge the objective's own text
+        names ("click the right edge"); without a hint, prefer a neighbour the
+        routing graph does not have, since that is the crossing that also extends
+        what the agent knows. None when the observation reports no usable exits.
+
+        Picking `exits[0]` here is what walked a live tutorial character left when
+        the tutorial wanted the right edge: the list is ordered left/right/top/
+        bottom, which is the client's layout, not a preference. `direction_hint`
+        reads the instruction in four languages and knows no quest id.
+        """
+        exits = cls._open_exits(obs, spent)
+        if not exits:
+            return None
+        hint = direction_hint(obj)
+        probe = None
+        if hint:
+            probe = next((e for e in exits if e["direction"] == hint), None)
+        if probe is None:
+            candidates = [e for e in exits if avoid is None or e["map_id"] != avoid]
+            if not candidates:
+                candidates = exits  # all exits lead back; walking back beats stalling
+            probe = next((e for e in candidates if not known_map(e["map_id"])),
+                         candidates[0])
+        return {
+            "tool": "nav.goto",
+            "args": {"direction": probe["direction"]},
+            "why": ("objective %s: discover a map by walking the %s edge (-> %s)"
+                    % (obj.get("type_id"), probe["direction"], probe["map_id"])),
+        }
 
     def _explore_with_memory(self, obj: Dict[str, Any],
                              obs: Optional[Dict[str, Any]],
@@ -816,9 +889,19 @@ class QuestPlanner:
 
     @staticmethod
     def _element_usable(row: Dict[str, Any]) -> bool:
-        """Whether the page can send a use for this element at all."""
-        from agent.equipment_utils import element_usable as _element_usable_impl
-        return _element_usable_impl(row)
+        """Whether the page can send a use for this element at all.
+
+        The client's own interactive entry carries the skill instance uid; when
+        both it and the enabled list are empty there is nothing to send, and the
+        page's refusal is a fact about the element, not about the plan.
+        """
+        try:
+            if row.get("skill_uid") is not None:
+                return True
+        except AttributeError:
+            return False
+        skills = row.get("enabled_skills")
+        return isinstance(skills, list) and bool(skills)
 
     def _next_equip_uid(self, quest: Dict[str, Any], obj: Dict[str, Any],
                         obs: Dict[str, Any]) -> Optional[int]:
@@ -918,21 +1001,156 @@ class QuestPlanner:
 
     @staticmethod
     def _worn_slot_for(obs: Dict[str, Any], uid: Any) -> Optional[str]:
-        """The slot a copy of the same template already occupies, when visible."""
-        from agent.equipment_utils import worn_slot_for as _worn_slot_for_impl
-        return _worn_slot_for_impl(obs, uid)
+        """The slot a copy of the same template already occupies, when visible.
+
+        The page publishes the bag as `{gid, qty, object_uid}` and what is worn as
+        `{slot, gid}`, so a second copy of a worn item names its own slot without
+        guessing a type table. Live 2026-10-29: 76 refused `inv.equip` calls came
+        from item types that declare no positions, and every refusal asked for a
+        slot; the worn copy's gid is the client's own answer for where that
+        template goes.
+
+        When no worn sibling is visible, fall back to the item's own
+        `possible_positions` (G99.3): the template names the slot even when nothing
+        of that type is worn yet, and the planner can pass it instead of relying on
+        the client's fallback chain.
+
+        Returns the wire form, not the number: `inv.equip.slot` is declared `str`
+        ("'weapon' or 0-16") and `validate_call` rejects an int, so a producer that
+        returned an int was refused at the executor no matter how right the slot
+        was. The conversion lives here, at the source, so a new caller cannot
+        reintroduce it by forgetting a `str()`.
+        """
+        bag = obs.get("inventory") if isinstance(obs, dict) else None
+        if not isinstance(bag, dict):
+            return None
+        gid = None
+        possible_positions: List[Any] = []
+        for row in bag.get("items") or []:
+            if not isinstance(row, dict):
+                continue
+            try:
+                if int(row.get("object_uid") or row.get("uid")) != int(uid):
+                    continue
+            except (TypeError, ValueError):
+                continue
+            gid = row.get("gid")
+            raw_positions = row.get("possible_positions")
+            if isinstance(raw_positions, list):
+                possible_positions = list(raw_positions)
+            break
+        if gid is None:
+            return None
+        block = obs.get("map") if isinstance(obs.get("map"), dict) else {}
+        # The page publishes what is worn *inside the bag*: `snap.inventory.equipped`
+        # (`scripts/mobile-disguise.js`, built from the client's `equippedItems`). The
+        # map block and the observation root carry no `equipped` list, so reading
+        # those two alone found nothing and every equip call went out slotless --
+        # the refusal this function exists to prevent.
+        equipped = (bag.get("equipped") or block.get("equipped")
+                    or obs.get("equipped") or [])
+        worn_slot = None
+        for row in equipped:
+            if not isinstance(row, dict):
+                continue
+            try:
+                if int(row.get("gid")) == int(gid):
+                    worn_slot = row.get("slot")
+                    break
+            except (TypeError, ValueError):
+                continue
+        if worn_slot is not None:
+            return str(worn_slot)
+        for pos in possible_positions:
+            try:
+                return str(int(pos))
+            except (TypeError, ValueError):
+                continue
+        return None
 
     @staticmethod
     def _element_named_by(obj: Dict[str, Any], row: Dict[str, Any]) -> bool:
         """Whether the objective's parameter is this element's type."""
-        from agent.equipment_utils import element_named_by as _element_named_by_impl
-        return _element_named_by_impl(obj, row)
+        param = _params(obj).get("parameter0")
+        etype = row.get("element_type_id")
+        try:
+            return param is not None and etype is not None and int(param) == int(etype)
+        except (TypeError, ValueError):
+            return False
 
     @staticmethod
     def _quest_target_npcs(obs: Dict[str, Any]) -> Dict[int, List[int]]:
-        """NPCs an open quest objective names, by template id."""
-        from agent.equipment_utils import quest_target_npcs as _quest_target_npcs_impl
-        return _quest_target_npcs_impl(obs)
+        """NPCs an open quest objective names, by template id.
+
+        The client's quest marker over an NPC is paint, not data: the served
+        bundle has no indicator field. The graph behind it does carry the fact --
+        a talk/go-to-NPC objective's `parameter0` is the NPC's template id -- so
+        this reads the source the paint is drawn from. Keys are npc ids, values
+        are the objective ids that name them.
+        """
+        out: Dict[int, List[int]] = {}
+
+        def add(item: Any) -> None:
+            if not isinstance(item, dict):
+                return
+            try:
+                type_id = int(item.get("type_id"))
+            except (TypeError, ValueError):
+                type_id = None
+            name = item.get("type")
+            looks_like_npc = type_id in TALK_TYPES or (
+                isinstance(name, str) and name.lower().startswith("questobjectivegoto"))
+            if not looks_like_npc:
+                return
+            try:
+                npc = int(_params(item).get("parameter0"))
+            except (TypeError, ValueError):
+                return
+            if npc <= 0:
+                return
+            try:
+                oid = int(item.get("id", item.get("objective_id")))
+            except (TypeError, ValueError):
+                oid = 0
+            bucket = out.setdefault(npc, [])
+            if oid and oid not in bucket:
+                bucket.append(oid)
+
+        def check_text(item: Any) -> None:
+            if not isinstance(item, dict):
+                return
+            text = str(item.get("text") or "").lower()
+            if not text:
+                return
+            for kw, nid in KNOWN_NPC_NAMES.items():
+                if kw in text:
+                    try:
+                        oid = int(item.get("id", item.get("objective_id")))
+                    except (TypeError, ValueError):
+                        oid = 0
+                    bucket = out.setdefault(nid, [])
+                    if oid and oid not in bucket:
+                        bucket.append(oid)
+
+        for quest in obs.get("quests_catalog") or []:
+            if not isinstance(quest, dict):
+                continue
+            for step in quest.get("steps") or []:
+                if not isinstance(step, dict):
+                    continue
+                for objective in step.get("objectives") or []:
+                    add(objective)
+
+        for item in obs.get("ready_objectives") or []:
+            add(item)
+            check_text(item)
+        for item in obs.get("step_objectives") or []:
+            add(item)
+            check_text(item)
+        if isinstance(obs.get("current_objective"), dict):
+            add(obs["current_objective"])
+            check_text(obs["current_objective"])
+        return out
 
     def _npc_talk_calls(self, quest: Dict[str, Any], obj: Dict[str, Any],
                         obs: Dict[str, Any], type_id: Any,
@@ -1685,19 +1903,29 @@ class QuestPlanner:
     # which is what keeps this generic for every scripted sequence.
 
     @staticmethod
-    @staticmethod
     def _tutorial(obs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """Tutorial block from observation, if active."""
-        from agent.equipment_utils import _tutorial as _tutorial_impl
-        return _tutorial_impl(obs)
+        """The scripted tutorial block, when the client says a step is running.
 
-    @staticmethod
+        The page publishes this block itself (`scripts/mobile-disguise.js` builds
+        `active`, `quest_id`, `step_id`, `special_step_id`, `hint_target`,
+        `interactive_hint`, `tap_anywhere`, `unblocked_cells`, ...). The planner
+        reads the step's own gates from it instead of deriving a plan the client
+        would refuse, so this is an accessor, not a heuristic.
+        """
+        block = obs.get("tutorial") if isinstance(obs, dict) else None
+        if not isinstance(block, dict) or not block.get("active"):
+            return None
+        return block
+
     @staticmethod
     def _tutorial_quest(obs: Dict[str, Any],
                         tutorial: Dict[str, Any]) -> Optional[int]:
-        """The quest the scenario is driving, without guessing from the list order."""
-        from agent.equipment_utils import _tutorial_quest as _tutorial_quest_impl
-        return _tutorial_quest_impl(obs, tutorial)
+        """The quest the scenario is driving, from the block's own quest id."""
+        try:
+            qid = int((tutorial or {}).get("quest_id"))
+        except (TypeError, ValueError):
+            return None
+        return qid if qid > 0 else None
     _UI_WINDOWS_SEED = {
         "Bag": "equipment",
     }
@@ -2201,15 +2429,50 @@ class QuestPlanner:
 
     @staticmethod
     def _level_gate_target(obj: Dict[str, Any]) -> Optional[int]:
-        """The level a free-form objective demands, when it is a bare gate."""
-        from agent.objective_utils import level_gate_target as _level_gate_target_impl
-        return _level_gate_target_impl(obj)
+        """The level a free-form objective demands, when it is a bare gate.
+
+        Only `QuestObjectiveFreeForm` (type 0) with no monster target can be a
+        gate: a kill objective's text can mention a level and must not be turned
+        into "grind until level N".
+        """
+        if not isinstance(obj, dict):
+            return None
+        if declares_monster_target(obj) is False:
+            return None
+        try:
+            if int(obj.get("type_id")) != 0:
+                return None
+        except (TypeError, ValueError):
+            return None
+        match = LEVEL_GATE_RE.search(str(obj.get("text") or ""))
+        if not match:
+            return None
+        try:
+            return int(match.group(1))
+        except (TypeError, ValueError):
+            return None
 
     @staticmethod
     def _kill_objective_target(obj: Dict[str, Any]) -> Tuple[Optional[int], Optional[int]]:
         """(monster id, map id) a kill objective names, or (None, None)."""
-        from agent.objective_utils import kill_objective_target as _kill_objective_target_impl
-        return _kill_objective_target_impl(obj)
+        if not isinstance(obj, dict):
+            return None, None
+        if declares_monster_target(obj) is False:
+            return None, None
+        try:
+            if int(obj.get("type_id")) not in KILL_TYPES:
+                return None, None
+        except (TypeError, ValueError):
+            return None, None
+        try:
+            monster = int(_params(obj).get("parameter0"))
+        except (TypeError, ValueError):
+            return None, None
+        try:
+            need = int(obj.get("map_id")) if obj.get("map_id") else None
+        except (TypeError, ValueError):
+            need = None
+        return monster, need
 
     def _open_objectives(self, obs: Dict[str, Any]) -> List[Tuple[int, int, Dict[str, Any]]]:
         """Every objective the snapshot names, ready or currently tracked.
@@ -2252,32 +2515,75 @@ class QuestPlanner:
     @staticmethod
     def _map_groups(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
         """The monster groups the snapshot shows on the current map."""
-        from agent.combat_utils import map_groups as _map_groups_impl
-        return _map_groups_impl(obs)
+        block = obs.get("map") if isinstance(obs, dict) else None
+        raw = None
+        if isinstance(block, dict) and isinstance(block.get("groups"), list):
+            raw = block["groups"]
+        elif isinstance(obs, dict) and isinstance(obs.get("groups"), list):
+            raw = obs["groups"]
+        if raw is None:
+            return []
+        return [row for row in raw if isinstance(row, dict)]
 
     @staticmethod
     def _group_members(group: Dict[str, Any]) -> int:
         """The number of members in a monster group, at least 1."""
-        from agent.combat_utils import group_members as _group_members_impl
-        return _group_members_impl(group)
+        try:
+            return max(1, int(group.get("member_count")
+                                or len(group.get("members") or []) or 1))
+        except (TypeError, ValueError):
+            return 1
 
     @staticmethod
     def _group_has(group: Dict[str, Any], monster: int) -> bool:
         """Whether a group contains a monster with the given id."""
-        from agent.combat_utils import group_has as _group_has_impl
-        return _group_has_impl(group, monster)
+        for raw in group.get("monster_ids") or []:
+            try:
+                if int(raw) == monster:
+                    return True
+            except (TypeError, ValueError):
+                continue
+        for member in group.get("members") or []:
+            if not isinstance(member, dict):
+                continue
+            try:
+                if int(member.get("monster_id")) == monster:
+                    return True
+            except (TypeError, ValueError):
+                continue
+        return False
 
-    @staticmethod
-    def _group_allowed(group: Dict[str, Any], estimates: Any) -> bool:
-        """Whether this group may be attacked."""
-        from agent.combat_utils import group_allowed as _group_allowed_impl
-        return _group_allowed_impl(group, estimates)
+    @classmethod
+    def _group_allowed(cls, group: Dict[str, Any], estimates: Any) -> bool:
+        """Whether this group may be attacked.
+
+        The brain's own estimator is the authority when it has spoken for the
+        group; without one, a group of at most two is the envelope every
+        tutorial fight on this account has been accepted in, and anything larger
+        stays for the estimator rather than being walked into blind.
+        """
+        gid = group.get("group_id")
+        if isinstance(estimates, list) and estimates:
+            for row in estimates:
+                if not isinstance(row, dict):
+                    continue
+                try:
+                    if row.get("group_id") is not None and int(row["group_id"]) == int(gid):
+                        return bool(row.get("allowed"))
+                except (TypeError, ValueError):
+                    continue
+        return cls._group_members(group) <= 2
 
     @staticmethod
     def _travel_allowed(obs: Dict[str, Any]) -> bool:
         """Whether the tutorial permits changing map right now."""
-        from agent.combat_utils import travel_allowed as _travel_allowed_impl
-        return _travel_allowed_impl(obs)
+        tutorial = obs.get("tutorial")
+        if not isinstance(tutorial, dict) or not tutorial.get("active"):
+            return True
+        gates = tutorial.get("can_change_map")
+        if isinstance(gates, dict) and gates:
+            return any(bool(value) for value in gates.values())
+        return True
 
     def _note_claim(self, key: Tuple[int, int], tool: str,
                     here: Any) -> None:
@@ -2519,14 +2825,47 @@ class QuestPlanner:
     @staticmethod
     def _tracker_step(obs: Dict[str, Any], quest_id: int) -> Any:
         """The current step value for a quest from the client's quests_active."""
-        from agent.tracking_utils import tracker_step as _tracker_step_impl
-        return _tracker_step_impl(obs, quest_id)
+        active = obs.get("quests_active") or {}
+        for key in (str(quest_id), quest_id):
+            try:
+                if key in active:
+                    return active[key]
+            except TypeError:
+                continue
+        return None
 
     @classmethod
     def _situation_sig(cls, obs: Dict[str, Any], quest_id: int) -> Tuple[Any, ...]:
-        """What the world looked like when a quest was given up on."""
-        from agent.tracking_utils import situation_sig as _situation_sig_impl
-        return _situation_sig_impl(obs, quest_id, cls._tutorial(obs))
+        """What the world looked like when a quest was given up on.
+
+        A quest retired because the tutorial blocked a crossing is not a quest that
+        cannot be done. Remembering the situation lets the next plan reopen it when
+        the step changes, the map changes, or the tutorial ends -- which is exactly
+        what "I advanced the quest myself but the AI still ignored it" was.
+
+        The map is deliberately not part of the signature. It was, and a live
+        session (2026-10-29) retired quest 4262 on map 145490432, walked to
+        145490946 for its sibling, and the crossing alone "changed the situation"
+        and reopened 4262 -- so the next step walked back. A quest retired for
+        having nothing to do on a map is a question about the map visit
+        (`_exhausted_at` answers it); it is not a different quest on the next
+        crossing.
+        """
+        tracker = obs.get("current_objective") or {}
+        try:
+            if int(tracker.get("quest_id") or 0) != int(quest_id):
+                tracker = {}
+        except (TypeError, ValueError):
+            tracker = {}
+        tutorial = cls._tutorial(obs) or {}
+        gate = tutorial.get("can_change_map") or {}
+        return (
+            cls._tracker_step(obs, quest_id),
+            tracker.get("step"),
+            tracker.get("objective_id"),
+            bool(tutorial),
+            tuple(sorted((str(k), bool(v)) for k, v in gate.items())),
+        )
 
     def _skip(self, quest_id: Any, reason: str) -> None:
         """Retire a quest permanently, saying why.
@@ -2611,9 +2950,44 @@ class QuestPlanner:
                 self._skip_reasons.pop(qid, None)
 
     def _market_listing(self, obs: Dict[str, Any], gid: Any) -> Optional[Dict[str, Any]]:
-        """The cheapest cached listing for a gid, or None."""
-        from agent.market_utils import market_listing as _market_listing_impl
-        return _market_listing_impl(obs, gid)
+        """The cheapest cached listing for a gid, or None.
+
+        `state.snapshot.prices` only contains rows the page built from server
+        messages. A row without a listing uid is not buyable, so it is not
+        returned; the caller falls back to farming.
+        """
+        try:
+            wanted = int(gid)
+        except (TypeError, ValueError):
+            return None
+        rows = obs.get("prices")
+        if not isinstance(rows, list):
+            rows = flatten(obs or {}).get("prices")
+        if not isinstance(rows, list):
+            return None
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                if int(row.get("gid")) != wanted:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            candidates: List[Dict[str, Any]] = []
+            for listing in row.get("listings") or []:
+                if not isinstance(listing, dict):
+                    continue
+                try:
+                    price = int(listing.get("price"))
+                    uid = int(listing.get("uid"))
+                except (TypeError, ValueError):
+                    continue
+                if uid > 0 and price > 0:
+                    candidates.append({"uid": uid, "price": price,
+                                       "quantity": int(listing.get("quantity") or 1)})
+            if candidates:
+                return min(candidates, key=lambda item: item["price"])
+        return None
 
     def plan_objective(self, quest: Dict[str, Any], step_idx: int,
                        obj: Dict[str, Any], obs: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -3299,11 +3673,31 @@ class QuestPlanner:
     # -- objectives the knowledge base does not contain --------------------
 
     @staticmethod
-    @staticmethod
     def _objective_from_observation(entry: Any) -> Optional[Dict[str, Any]]:
         """One observation objective in the shape `plan_objective` reads."""
-        from agent.objective_utils import objective_from_observation as _objective_from_observation_impl
-        return _objective_from_observation_impl(entry)
+        if not isinstance(entry, dict):
+            return None
+        oid = entry.get("id", entry.get("objective_id"))
+        if oid is None:
+            return None
+        obj: Dict[str, Any] = {"id": oid}
+        if entry.get("type_id") is not None:
+            obj["type_id"] = entry["type_id"]
+        # The client's class name has to travel with the entry, or the parameter table
+        # is never consulted on the path live quests actually take: the KB holds no live
+        # quest id, so this fallback is *every* live quest, and without the name
+        # `declares_monster_target` can only answer "unknown" and the invented monster
+        # route stays in force (G27).
+        if isinstance(entry.get("type"), str) and entry.get("type"):
+            obj["type"] = entry["type"]
+        if entry.get("map_id"):
+            obj["map_id"] = entry["map_id"]
+        params = entry.get("params")
+        if isinstance(params, dict) and params:
+            obj["params"] = params
+        if entry.get("text"):
+            obj["text"] = entry["text"]
+        return obj
 
     def _lookup_objective(self, quest_id: int, objective_id: Any,
                           fallback: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:

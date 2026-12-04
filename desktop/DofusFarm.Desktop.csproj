@@ -44,7 +44,6 @@
     <Compile Include="GlobalUsings.cs" />
     <Compile Include="AppConfig.cs" />
     <Compile Include="IClientBackend.cs" />
-    <Compile Include="IAgentBridgeHost.cs" />
     <Compile Include="agentbridge.cs" />
     <Compile Include="..\builder\Program.JsonQuoteUtil.cs" Link="JsonText.cs" />
     <Compile Include="jsontext.cs" />
@@ -108,7 +107,6 @@
     <Compile Include="InstanceModel.cs" />
     <Compile Include="FarmEngine.cs" />
     <Compile Include="hardware.cs" />
-    <Compile Include="IAgentBridgeHost.cs" />
     <Compile Include="IClientBackend.cs" />
     <Compile Include="Ini.cs" />
     <Compile Include="jsontext.cs" />

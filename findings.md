@@ -26,7 +26,7 @@
    only .NET Core 10 runtime + new `primus`/`primus-client`.)
 
 Under the verdict taxonomy every test remains **UNSUPPORTED**, not FAIL, not
-PASS. See `matrix.md`. What IS verified is the persistence policy core (M3)
+PASS. See `notes/matrix.md`. What IS verified is the persistence policy core (M3)
 and M0 identity — not any T1–T6 path.
 
 ## Verdict table
@@ -106,7 +106,7 @@ they do not prove server-side ordering and are not used as evidence of a dupe.
   client, different evidence base.** Nothing in my Touch-1.75 testbed, in
   `client/beautified`, in `proto/messages.json`, or in recorded Touch `PLAY_LOG`
   touches that. Keep them separate; do not cite DOFUS-PC dupe as Touch evidence.
-  (Community brisage-rate signal noted only as a *passive oracle idea* in `next.md`.)
+  (Community brisage-rate signal noted only as a *passive oracle idea* in `notes/next.md`.)
 
 ## Ordering correction + my honest gate rework (added 2026-12-03)
 

@@ -1,4 +1,4 @@
-"""Pre-dispatch predicate gate for all registered tools (obs_spec.md)."""
+"""Pre-dispatch predicate gate for all registered tools (notes/obs_spec.md)."""
 from typing import Any, Dict, Optional, Tuple
 
 

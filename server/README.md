@@ -65,4 +65,4 @@ policy** — hardening is a policy, not an improvement.
   **no numeric id table**; only .NET Core 10 runtime is installed. It does not
   give a working 1.75 base and its ids must not be inherited. `msgids.json`
   (this build, wire-name ids) is authoritative.
-- **M4 paths not implemented. M5 matrix not run.** See `matrix.md`.
+- **M4 paths not implemented. M5 matrix not run.** See `../notes/matrix.md`.

@@ -24,6 +24,16 @@ namespace DofusFarm.Engine
     // returned. Implemented on a raw TcpListener on purpose: HttpListener on
     // the bridge URL needs an http.sys URL ACL (netsh http add urlacl,
     // admin) for a standard user account, a plain socket does not.
+    /// <summary>
+    /// Minimal surface AgentDirectiveBridge needs to target and execute scripts on
+    /// client instances. Implemented by WebView2Backend (Windows) and Linux backends.
+    /// </summary>
+    public interface IAgentBridgeHost
+    {
+        ICollection<string> GetActiveInstanceIds();
+        Task<string> ExecuteAgentScriptAsync(string instanceId, string script, int timeoutMs);
+    }
+
     public class AgentDirectiveBridge : IDisposable
     {
         private readonly IAgentBridgeHost _backend;

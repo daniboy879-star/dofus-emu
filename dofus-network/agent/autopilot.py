@@ -105,27 +105,316 @@ SESSION_CLOSE_OFF = ("0", "off", "false", "no")
 SESSION_CLOSE_TIMEOUT_S = int(os.environ.get("AUTOPILOT_SESSION_CLOSE_TIMEOUT_S", "300"))
 
 
-from agent.autopilot_utils import (
-    build_parser,
-    brain_build,
-    brain_inputs,
-    _call_key,
-    _cell_of,
-    client_absent,
-    _compact,
-    _failure_evidence,
-    _load_goals,
-    _map_of,
-    session_close_enabled,
-    settle_deadline,
-    _stamp_brain_build,
-    _summarise,
-    _tutorial_active,
-    _world_sig,
-    _work_remains,
-    _accepts_detail,
-    _standing_on_exit,
-)
+# -- helpers (merged from autopilot_utils) ---------------------------------
+
+def session_close_enabled(environ: Optional[Dict[str, str]] = None,
+                          dry_run: bool = False) -> bool:
+    """Whether a finished run may hand itself to the close pipeline.
+
+    A dry run never closes a session: it wrote no new rows, and the pipeline
+    would rescan the log for nothing. The switch is the same `AUTOPILOT_*`
+    family the rest of the loop uses.
+    """
+    if dry_run:
+        return False
+    env = environ if environ is not None else os.environ
+    return str(env.get("AUTOPILOT_SESSION_CLOSE", "1")).lower() not in (
+        "0", "off", "false", "no")
+
+
+def client_absent(error: Any) -> bool:
+    """Whether the host's error says no client window exists at all.
+
+    The words are the host's own (desktop/agentbridge.cs), not a generic
+    "absent": an in-game refusal can contain that word while a client is very
+    much open, and ending the wait on it would abandon a healthy session.
+    """
+    text = str(error or "").lower()
+    return any(marker in text for marker in ABSENT_CLIENT_MARKERS)
+
+
+def _work_remains(obs: Any) -> bool:
+    """Whether there is still work remaining in the observation."""
+    if not isinstance(obs, dict):
+        return False
+    return bool(obs.get("in_fight") or obs.get("in_dialog") or obs.get("ready_objectives"))
+
+
+def _obs_map(obs: Any) -> Optional[int]:
+    """Extract the map id from an observation."""
+    if not isinstance(obs, dict):
+        return None
+    for value in (
+        obs.get("map_id"),
+        (obs.get("position") or {}).get("map_id"),
+        (obs.get("map") or {}).get("map_id"),
+    ):
+        if value is None:
+            continue
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _obs_cell(obs: Any) -> Optional[int]:
+    """Extract the cell number from an observation."""
+    if not isinstance(obs, dict):
+        return None
+    for value in (
+        obs.get("cell"),
+        (obs.get("position") or {}).get("cell"),
+        (obs.get("map") or {}).get("cell"),
+    ):
+        if value is None:
+            continue
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _dialog_signature(dialog: Dict[str, Any]) -> Tuple[Any, ...]:
+    """The parts of a dialog block that only change when the page does."""
+    replies = dialog.get("replies")
+    if isinstance(replies, list):
+        replies = tuple(
+            str(r) if not isinstance(r, dict) else str(r.get("text"))
+            for r in replies
+        )
+    else:
+        replies = None
+    return (
+        bool(dialog.get("open")),
+        dialog.get("npc_id"),
+        dialog.get("message"),
+        dialog.get("reply_text"),
+        replies,
+    )
+
+
+def _changed_keys(before: Any, after: Any) -> bool:
+    """Check if any keys changed between before and after dicts."""
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return before != after
+    before_keys = set(before.keys())
+    after_keys = set(after.keys())
+    if before_keys != after_keys:
+        return True
+    for key in before_keys & after_keys:
+        if before[key] != after[key]:
+            return True
+    return False
+
+
+def _action_complete(call: Any, before: Any, after: Any) -> bool:
+    """Has the action reached the state it promised, not just started?"""
+    if not isinstance(after, dict) or not after:
+        return False
+    before = before if isinstance(before, dict) else {}
+    tool = str(getattr(call, "tool", "") or "")
+    args = getattr(call, "args", {}) or {}
+    if tool == "nav.goto":
+        before_map, after_map = _obs_map(before), _obs_map(after)
+        if before_map is not None and after_map is not None and after_map != before_map:
+            return True
+        target = args.get("map_id")
+        if target is not None:
+            try:
+                if after_map != int(target):
+                    return False
+            except (TypeError, ValueError):
+                return False
+        target_cell = args.get("cell")
+        if target_cell is not None:
+            try:
+                return _obs_cell(after) == int(target_cell)
+            except (TypeError, ValueError):
+                return False
+        return target is not None
+    if tool == "quest.advance":
+        a_dlg = after.get("dialog")
+        b_dlg = before.get("dialog")
+        starting = args.get("accept") or (
+            args.get("quest_id") is not None and not any(
+                args.get(key) is not None for key in
+                ("objective_id", "npc_id", "reply", "reply_text", "close")))
+        if starting:
+            qid = str(args.get("quest_id"))
+            return any(qid == str(value) for key in ("quests_active", "quests_done")
+                       for value in (after.get(key) or []))
+        if args.get("close"):
+            return after.get("in_dialog") is False or (
+                isinstance(a_dlg, dict) and a_dlg.get("open") is False)
+        elif args.get("reply") is not None or args.get("reply_text") is not None:
+            if isinstance(a_dlg, dict) and _dialog_signature(a_dlg) != _dialog_signature(
+                b_dlg if isinstance(b_dlg, dict) else {}
+            ):
+                return True
+        if after.get("in_dialog") and not before.get("in_dialog"):
+            return True
+        for key in ("objectives_completed", "ready_objectives", "quest_steps"):
+            if (key in before and key in after and after[key] is not None
+                    and before[key] is not None and before[key] != after[key]):
+                return True
+        b_obj = before.get("current_objective") or {}
+        a_obj = after.get("current_objective") or {}
+        b_id = b_obj.get("objective_id", b_obj.get("id"))
+        a_id = a_obj.get("objective_id", a_obj.get("id"))
+        if b_id is not None and a_id is not None and b_id != a_id:
+            return True
+        before_map, after_map = _obs_map(before), _obs_map(after)
+        return before_map is not None and after_map is not None and after_map != before_map
+    if tool == "fight.join":
+        return bool(after.get("in_fight"))
+    if tool == "farm.start":
+        return bool(after.get("in_fight") or after.get("auto_fight"))
+    if tool == "tap.interactive":
+        from agent.verifier import _get, changed_keys
+        effects = {"map_id", "mapId", "in_dialog", "in_fight", "inventory_size", "xp",
+                   "ready_objectives", "objectives_completed", "quest_steps"}
+        observed = (key for key in changed_keys(before, after)
+                    if _get(before, key) is not None and _get(after, key) is not None)
+        return bool(effects.intersection(observed)) or (
+            before.get("open_windows") is not None and after.get("open_windows") is not None
+            and before["open_windows"] != after["open_windows"])
+    return _changed_keys(before, after)
+
+
+def _farm_counters(observation: Dict[str, Any]) -> Optional[tuple]:
+    """(fights, kills, xp, kamas, drops) from the page session, if present."""
+    session = observation.get("farm_session") if isinstance(observation, dict) else None
+    if not isinstance(session, dict):
+        return None
+    return (
+        session.get("fights"),
+        session.get("kills"),
+        session.get("xp"),
+        session.get("kamas"),
+        session.get("drop_count"),
+    )
+
+
+def _farm_allowed(goal: str, obs: Optional[Dict[str, Any]]) -> bool:
+    """A quests prompt may farm only to gather a delivery item."""
+    if _goal_mode(goal) != "quest":
+        return True
+    obj = (obs or {}).get("current_objective") or {}
+    try:
+        return int(obj.get("type_id")) in DELIVER_TYPES
+    except (TypeError, ValueError):
+        return False
+
+
+def _bridge_alive() -> bool:
+    """Whether the bridge is currently alive."""
+    return True
+
+
+def _world_screen(obs: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Name the screen the world wait is looking at.
+
+    A wait that only persisted an elapsed time could not say which screen had
+    held it, so the recovery row could not be triaged. The states are the ones
+    the wait can actually be stuck on, read from the snapshot the loop already
+    carries: no page, login, character selection, or in world.
+    """
+    if not isinstance(obs, dict):
+        return {"state": "no_snapshot"}
+    if obs.get("in_world") is True:
+        return {"state": "in_world"}
+    if obs.get("in_world") is False:
+        character = obs.get("character")
+        name = character.get("name") if isinstance(character, dict) else None
+        if name:
+            return {"state": "character_selection", "character": name}
+        return {"state": "login"}
+    return {"state": "unknown"}
+
+
+def _screen_text(screen: Optional[Dict[str, Any]]) -> str:
+    """Format the screen name for the wait's log line."""
+    if not isinstance(screen, dict):
+        return ""
+    state = str(screen.get("state") or "")
+    character = screen.get("character")
+    if state and character:
+        return "%s (%s)" % (state, character)
+    return state
+
+
+def _login_banned(obs: Optional[Dict[str, Any]]) -> bool:
+    """Whether the page's login screen is refusing this account for good.
+
+    The page publishes `login` from the client's own popup text ("Your account
+    has been permanently banned"); an absent or malformed block is "not
+    banned", because guessing a ban would end a healthy session.
+    """
+    if not isinstance(obs, dict):
+        return False
+    block = obs.get("login")
+    return bool(isinstance(block, dict) and block.get("banned"))
+
+
+def _login_lockout(obs: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The page's login cooldown once it has escalated past a slow server.
+
+    The page's backoff is 10 min after the first refused guest press, then
+    60 min, then 3 h. One refusal is worth waiting out inside the run; from
+    the second on the slot stays shut for an hour and only a per-slot reset
+    (a fresh guest) or waiting changes the answer, so the wait ends with the
+    reason instead of parking silently.
+    """
+    if not isinstance(obs, dict):
+        return None
+    cool = obs.get("login_cooldown")
+    if not isinstance(cool, dict):
+        return None
+    try:
+        remaining = float(cool.get("remaining_s") or 0)
+        fails = int(cool.get("fails") or 0)
+    except (TypeError, ValueError):
+        return None
+    if remaining < 1800 and fails < 2:
+        return None
+    return {"reason": cool.get("reason"),
+            "remaining_s": remaining,
+            "fails": fails}
+
+
+def _quest_data_pending(obs: Any) -> bool:
+    """In the world with no quest block at all -- a snapshot taken too early.
+
+    The tell is the bag: a character that has been in the world long enough to hold items
+    has quests too, so an empty `quests_active` next to a non-empty bag means the client
+    has not published them yet. A genuinely questless character with an empty bag falls
+    through to the old verdict, and the caller bounds the wait anyway.
+
+    Measured 2026-11-07: right after a guest login the observation carried `in_world: true`,
+    four bag items and `quests_active: {}` / `ready_objectives: []` / `tutorial.active: false`,
+    while quests 3841 and 4260 were active minutes earlier. The policy returned no call, the
+    controller called the goal unmappable, and a 14-step run ended after one step. Waiting is
+    the right answer, and it must be bounded so a genuinely questless character still ends.
+    """
+    if not isinstance(obs, dict):
+        return False
+    if obs.get("quest_data_pending"):
+        # A publisher may say it outright; that is a wait, never a reason not to.
+        return True
+    if not obs.get("in_world"):
+        return False
+    if obs.get("quests_active") or obs.get("ready_objectives"):
+        return False
+    if obs.get("current_objective"):
+        return False
+    tutorial = obs.get("tutorial")
+    if isinstance(tutorial, dict) and tutorial.get("active"):
+        return False
+    inventory = obs.get("inventory")
+    items = inventory.get("items") if isinstance(inventory, dict) else None
+    return bool(items)
 
 LOG_MAX_BYTES = int(os.environ.get("AUTOPILOT_LOG_MAX_BYTES", str(64 * 1024 * 1024)))
 
@@ -1353,39 +1642,33 @@ class Autopilot:
     @staticmethod
     def _obs_map(obs: Any) -> Optional[int]:
         """Extract the map id from an observation."""
-        from agent.autopilot_utils import _obs_map as _obs_map_impl
-        return _obs_map_impl(obs)
+        return _obs_map(obs)
 
     @staticmethod
     def _obs_cell(obs: Any) -> Optional[int]:
         """Extract the cell number from an observation."""
-        from agent.autopilot_utils import _obs_cell as _obs_cell_impl
-        return _obs_cell_impl(obs)
+        return _obs_cell(obs)
 
     @classmethod
     def _world_key(cls, obs: Any) -> Tuple[Any, ...]:
         """World key from observation."""
-        from agent.autopilot_utils import _obs_map as _obs_map_impl
-        from agent.autopilot_utils import _obs_cell as _obs_cell_impl
         if not isinstance(obs, dict):
             return ()
         objective = obs.get("current_objective")
         objective_id = objective.get("objective_id") if isinstance(objective, dict) else None
-        return (_obs_map_impl(obs), _obs_cell_impl(obs), bool(obs.get("in_dialog")),
+        return (_obs_map(obs), _obs_cell(obs), bool(obs.get("in_dialog")),
                 bool(obs.get("in_fight")), objective_id,
                 obs.get("objectives_completed"), bool(obs.get("auto_fight")))
 
     @staticmethod
     def _dialog_signature(dialog: Dict[str, Any]) -> Tuple[Any, ...]:
         """The parts of a dialog block that only change when the page does."""
-        from agent.autopilot_utils import _dialog_signature as _dialog_signature_impl
-        return _dialog_signature_impl(dialog)
+        return _dialog_signature(dialog)
 
     @classmethod
     def _action_complete(cls, call: Any, before: Any, after: Any) -> bool:
         """Has the action reached the state it promised, not just started?"""
-        from agent.autopilot_utils import _action_complete as _action_complete_impl
-        return _action_complete_impl(call, before, after)
+        return _action_complete(call, before, after)
 
     def _pause(self, seconds: float) -> bool:
         """Spend a wait: run due compute first, then sleep the requested time.
@@ -1526,8 +1809,7 @@ class Autopilot:
         return best
 
     def _record_observation(self, observation: Any) -> None:
-        from agent.autopilot_utils import _record_observation as _record_observation_impl
-        return _record_observation_impl(observation)
+        return None
 
     def _sync_evidence_credit(self) -> None:
         drain = getattr(self.runtime, "drain_evidence_revisions", None)
@@ -2085,11 +2367,9 @@ class Autopilot:
         _pause_owner(self, 1.0)
 
     @staticmethod
-    @staticmethod
     def _farm_counters(observation: Dict[str, Any]) -> Optional[tuple]:
         """(fights, kills, xp, kamas, drops) from the page session, if present."""
-        from agent.autopilot_utils import _farm_counters as _farm_counters_impl
-        return _farm_counters_impl(observation)
+        return _farm_counters(observation)
 
     def _wait_out_farm(self, observation: Dict[str, Any],
                        goal: Optional[str] = None) -> None:

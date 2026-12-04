@@ -24,7 +24,19 @@
 
 const fs = require('fs');
 const path = require('path');
-const quarantine = require('./quarantine.js').state();
+
+const quarantineFile = path.resolve(__dirname, '..', 'client-patches.quarantine');
+const quarantine = (function () {
+  let reason = '';
+  let active = false;
+  try {
+    reason = fs.readFileSync(quarantineFile, 'utf8').trim().replace(/\s*\n\s*/g, ' ');
+    active = true;
+  } catch (e) {
+    active = false;
+  }
+  return { active: active, reason: reason, file: quarantineFile };
+})();
 
 const targetFile = path.resolve(__dirname, '../desktop/client/www/build/script.js');
 
