@@ -6,7 +6,10 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -14,6 +17,7 @@ import (
 	"io"
 	"log"
 	"maps"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -23,8 +27,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	_ "net/http/pprof"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,28 +39,21 @@ import (
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/time/rate"
-
-	npcache "github.com/dofus-emu/dofus-net-proxy/netproxy/cache"
-	npdns "github.com/dofus-emu/dofus-net-proxy/netproxy/dns"
-	nppatch "github.com/dofus-emu/dofus-net-proxy/netproxy/patcher"
-	npprefetch "github.com/dofus-emu/dofus-net-proxy/netproxy/prefetch"
-	nptunnel "github.com/dofus-emu/dofus-net-proxy/netproxy/tunnel"
 )
 
 var (
-	bufPool                = sync.Pool{New: func() any { return make([]byte, 32*1024) }}
-	upstreamFallbackOnce   sync.Once
+	bufPool              = sync.Pool{New: func() any { return make([]byte, 32*1024) }}
+	upstreamFallbackOnce sync.Once
 	virtualHostRewriteOnce sync.Once
-	loginHost              = func() string { if v := os.Getenv("DOFUS_LOGIN_HOST"); v != "" { return v }; return "dt-proxy-production-login.ankama-games.com" }()
-	ipLookupURL            = func() string { if v := os.Getenv("DOFUS_IP_LOOKUP_URL"); v != "" { return v }; return "http://ip-api.com/json/?fields=status,message,country,city,isp,org,as,query,mobile,proxy,hosting" }()
-	reHeadOpen             = regexp.MustCompile(`(?i)<head[^>]*>`)
-	reHeadClose            = regexp.MustCompile(`(?i)</head>`)
-	reHtmlOpen             = regexp.MustCompile(`(?i)<html[^>]*>`)
-	reOsVer                = regexp.MustCompile(`Android\s+([0-9.]+)`)
-	reBuildId              = regexp.MustCompile(`Build/([^\s;)]+)`)
-	tunnelEstablished      = []byte("HTTP/1.1 200 Connection Established\r\n\r\n")
-	upstreamHealthy        atomic.Bool
-	assetProxyCursor       uint32
+	loginHost            = func() string { if v := os.Getenv("DOFUS_LOGIN_HOST"); v != "" { return v }; return "dt-proxy-production-login.ankama-games.com" }()
+	ipLookupURL          = func() string { if v := os.Getenv("DOFUS_IP_LOOKUP_URL"); v != "" { return v }; return "http://ip-api.com/json/?fields=status,message,country,city,isp,org,as,query,mobile,proxy,hosting" }()
+	reHeadOpen           = regexp.MustCompile(`(?i)<head[^>]*>`)
+	reHeadClose          = regexp.MustCompile(`(?i)</head>`)
+	reHtmlOpen           = regexp.MustCompile(`(?i)<html[^>]*>`)
+	reOsVer              = regexp.MustCompile(`Android\s+([0-9.]+)`)
+	reBuildId            = regexp.MustCompile(`Build/([^\s;)]+)`)
+	tunnelEstablished    = []byte("HTTP/1.1 200 Connection Established\r\n\r\n")
+	assetProxyCursor     uint32
 
 	stripReqHeaders = []string{
 		"Proxy-Connection", "Proxy-Authenticate", "Proxy-Authorization",
@@ -84,18 +79,18 @@ var (
 )
 
 const (
-	warmMaxDests           = 6
+	warmMaxDests         = 6
 	prefetchMapJSONReadMax int64 = 4 << 20
-	prefetchNegativeTTL    = 10 * time.Minute
-)
-
-var (
-	hopIndexEvery          = 10 * time.Second
-	exitCooldown           = 90 * time.Second
-	assetCacheTTL          = 7 * 24 * time.Hour
-	prefetchCooldown       = 20 * time.Second
-	prefetchQueueSize      = 1024
-	prefetchMaxTilesPerMap = 600
+	prefetchNegativeTTL       = 10 * time.Minute
+	exitCooldown              = 90 * time.Second
+	assetCacheTTL             = 7 * 24 * time.Hour
+	prefetchCooldown          = 20 * time.Second
+	prefetchQueueSize         = 1024
+	prefetchMaxTilesPerMap    = 600
+	gameIdleWindow            = 60 * time.Second
+	firstByteProveTimeout     = 5 * time.Second
+	firstClientPayloadWait    = 3 * time.Second
+	pinDeadCooldown           = 30 * time.Second
 )
 
 func headerSet(keys ...string) map[string]struct{} {
@@ -106,17 +101,557 @@ func headerSet(keys ...string) map[string]struct{} {
 	return m
 }
 
-type closeWriter = nptunnel.CloseWriter
+type closeWriter interface{ CloseWrite() error }
 
-type bufferedConn = nptunnel.BufferedConn
+type BufferedConn struct {
+	io.Reader
+	net.Conn
+}
 
-type connDialer = nptunnel.ConnDialer
+func (b *BufferedConn) Read(p []byte) (int, error) { return b.Reader.Read(p) }
 
-type DNSCacheEntry = npdns.CacheEntry
+type ConnDialer struct{ net.Conn }
 
-type FastDNSResolver = npdns.Resolver
+func (d ConnDialer) Dial(_, _ string) (net.Conn, error) { return d.Conn, nil }
 
-var NewFastDNSResolver = npdns.NewResolver
+type GameTunnel struct {
+	LastActivity atomic.Int64
+	LastReceived atomic.Int64
+}
+
+func (g *GameTunnel) Touch() { g.LastActivity.Store(time.Now().UnixNano()) }
+
+func (g *GameTunnel) TouchReceived() {
+	now := time.Now().UnixNano()
+	g.LastActivity.Store(now)
+	g.LastReceived.Store(now)
+}
+
+func (g *GameTunnel) ReceivedSince(cutoff int64) bool {
+	return g.LastReceived.Load() >= cutoff
+}
+
+type ActivityWriter struct {
+	W     io.Writer
+	Touch func()
+}
+
+func (a ActivityWriter) Write(b []byte) (int, error) {
+	n, err := a.W.Write(b)
+	if n > 0 && a.Touch != nil {
+		a.Touch()
+	}
+	return n, err
+}
+
+type Prelude struct {
+	ToServer []byte
+	ToClient []byte
+}
+
+type ProxyTelemetry struct {
+	mu            sync.RWMutex
+	lastRTTMs     float64
+	lastRTTTime   time.Time
+	rttHistory    [32]float64
+	rttCount      int
+	rttPos        int
+	connsTotal    uint64
+	connsFailed   uint64
+	bytesSent     uint64
+	bytesRecv     uint64
+	connsActive   int64
+}
+
+func (t *ProxyTelemetry) recordDial(rttMs float64, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.connsTotal++
+	if err != nil {
+		t.connsFailed++
+		return
+	}
+	t.connsActive++
+	t.lastRTTMs, t.lastRTTTime = rttMs, time.Now()
+	t.rttHistory[t.rttPos] = rttMs
+	t.rttPos = (t.rttPos + 1) % len(t.rttHistory)
+	if t.rttCount < len(t.rttHistory) {
+		t.rttCount++
+	}
+}
+
+func (t *ProxyTelemetry) recordClose(sent, recv int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.connsActive > 0 {
+		t.connsActive--
+	}
+	if sent > 0 {
+		t.bytesSent += uint64(sent)
+	}
+	if recv > 0 {
+		t.bytesRecv += uint64(recv)
+	}
+}
+
+type TelemetrySnapshot struct {
+	lastRTTMs   float64
+	avgRTTMs    float64
+	connsTotal  uint64
+	connsFailed uint64
+	bytesSent   uint64
+	bytesRecv   uint64
+	connsActive int64
+}
+
+func (t *ProxyTelemetry) snapshot() TelemetrySnapshot {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	avg := 0.0
+	if t.rttCount > 0 {
+		sum := 0.0
+		for i := 1; i <= t.rttCount; i++ {
+			sum += t.rttHistory[(t.rttPos-i+len(t.rttHistory))%len(t.rttHistory)]
+		}
+		avg = sum / float64(t.rttCount)
+	}
+	return TelemetrySnapshot{
+		lastRTTMs: t.lastRTTMs, avgRTTMs: avg,
+		connsTotal: t.connsTotal, connsActive: t.connsActive, connsFailed: t.connsFailed,
+		bytesSent: t.bytesSent, bytesRecv: t.bytesRecv,
+	}
+}
+
+type hopProbe struct {
+	ok      bool
+	latency time.Duration
+	checked time.Time
+}
+
+type PatchOp struct {
+	Op    string `json:"op"`
+	Path  string `json:"path"`
+	Value any    `json:"value"`
+}
+
+type Rule struct {
+	Match       string    `json:"match"`
+	Action      string    `json:"action"`
+	Status      int       `json:"status"`
+	File        string    `json:"file"`
+	ContentType string    `json:"contentType"`
+	Patch       []PatchOp `json:"patch"`
+	Find        string    `json:"find"`
+	Replace     string    `json:"replace"`
+}
+
+type Loaded struct {
+	Rules []Rule
+	Regex []*regexp.Regexp
+	Mod   time.Time
+}
+
+type ProxyServer struct {
+	resolver                *Resolver
+	upstreamURL, lastGood, exitURL *url.URL
+	upstreams               []*url.URL
+	upstreamMu, exitMu, hopMu, destMu sync.Mutex
+	pinMu                   sync.Mutex
+	pinDeadMu               sync.Mutex
+	pinDead                 map[string]time.Time
+	gameMu                  sync.Mutex
+	gameConns               map[*GameTunnel]struct{}
+	prefetchMu, prefetchLogMu, modsMu sync.Mutex
+	exitBlockedUntil, modsChecked, modsRulesMod time.Time
+	cacheHits, cacheMisses uint64
+	ticks, port             int
+	prefetchRadius, prefetchTilesDepth, prefetchWorkers int
+	hopIdx                  map[string]hopProbe
+	hopIdxPath, cacheDir, authToken, modsDir string
+	serial, uuid, model, manufacturer, ua, dalvikUA string
+	osVer, buildId, glVendor, glRenderer string
+	maxTextureSize, referer, refererRoot string
+	hopDirty, quiet, allowDirect, prefetch, mirrorBuilt bool
+	dests []string
+	disguiseOnce sync.Once
+	cachedDisguise string
+	disguiseBytes []byte
+	client       *http.Client
+	telemetry    ProxyTelemetry
+	prefetchPool *PrefetchPool
+	prefetchSeen map[int64]time.Time
+	reqLogFile, prefetchLogFile *os.File
+	reqLogSize, reqLogRotateAt, clientInflight int64
+	mirrorIndex map[string]struct{}
+	warmSF singleflight.Group
+	neg *NegativeCache
+	modsRules []Rule
+	modsRes []*regexp.Regexp
+}
+
+type NegativeCache struct {
+	mu    sync.Mutex
+	ttl   time.Duration
+	items map[string]entry
+}
+
+type entry struct {
+	status int
+	at     time.Time
+}
+
+func NewNegativeCache(ttl time.Duration) *NegativeCache {
+	if ttl <= 0 {
+		ttl = 10 * time.Minute
+	}
+	return &NegativeCache{ttl: ttl, items: make(map[string]entry)}
+}
+
+func (n *NegativeCache) Hit(target string) (int, bool) {
+	if n == nil {
+		return 0, false
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	e, ok := n.items[target]
+	if !ok {
+		return 0, false
+	}
+	if time.Since(e.at) > n.ttl {
+		delete(n.items, target)
+		return 0, false
+	}
+	return e.status, true
+}
+
+func (n *NegativeCache) Store(target string, status int) {
+	if n == nil || (status != 403 && status != 404) {
+		return
+	}
+	now := time.Now()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.items) > 4096 {
+		for k, v := range n.items {
+			if now.Sub(v.at) > n.ttl {
+				delete(n.items, k)
+			}
+		}
+		if len(n.items) > 4096 {
+			clear(n.items)
+		}
+	}
+	n.items[target] = entry{status: status, at: now}
+}
+
+func (n *NegativeCache) Clear(target string) {
+	if n == nil {
+		return
+	}
+	n.mu.Lock()
+	delete(n.items, target)
+	n.mu.Unlock()
+}
+
+type Job struct {
+	Target string
+	ID     int64
+	Depth  int
+}
+
+type PrefetchPool struct {
+	highQ    chan Job
+	specQ    chan Job
+	workers  int
+	limit    *rate.Limiter
+	fn       func(context.Context, Job)
+	ctx      context.Context
+	cancel   context.CancelFunc
+	started  sync.Once
+	closed   sync.Once
+	wg       sync.WaitGroup
+	mu      sync.Mutex
+	inflight map[[2]interface{}]struct{}
+}
+
+func NewPrefetchPool(workers, queue int, perSecond float64, fn func(context.Context, Job)) *PrefetchPool {
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > 4 {
+		workers = 4
+	}
+	if queue < 1 {
+		queue = 256
+	}
+	if perSecond <= 0 {
+		perSecond = 8
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &PrefetchPool{
+		highQ:    make(chan Job, queue),
+		specQ:    make(chan Job, queue),
+		workers:  workers,
+		limit:    rate.NewLimiter(rate.Limit(perSecond), 1),
+		fn:       fn,
+		ctx:      ctx,
+		cancel:   cancel,
+		inflight: make(map[[2]interface{}]struct{}),
+	}
+}
+
+func (p *PrefetchPool) Start() {
+	p.started.Do(func() {
+		for i := 0; i < p.workers; i++ {
+			go p.worker()
+		}
+	})
+}
+
+func (p *PrefetchPool) key(j Job) [2]interface{} {
+	return [2]interface{}{j.Target, j.ID}
+}
+
+func (p *PrefetchPool) Submit(j Job) bool {
+	if p == nil || p.fn == nil {
+		return false
+	}
+	p.Start()
+	p.mu.Lock()
+	if _, seen := p.inflight[p.key(j)]; seen {
+		p.mu.Unlock()
+		return false
+	}
+	p.inflight[p.key(j)] = struct{}{}
+	p.mu.Unlock()
+	select {
+	case p.highQ <- j:
+		return true
+	default:
+	}
+	select {
+	case p.specQ <- j:
+		return true
+	default:
+	}
+	p.mu.Lock()
+	delete(p.inflight, p.key(j))
+	p.mu.Unlock()
+	return false
+}
+
+func (p *PrefetchPool) worker() {
+	for {
+		select {
+		case <-p.ctx.Done():
+			return
+		default:
+		}
+		var j Job
+		var ok bool
+		select {
+		case j, ok = <-p.highQ:
+		default:
+			select {
+			case j, ok = <-p.specQ:
+			default:
+				select {
+				case <-p.ctx.Done():
+					return
+				case j, ok = <-p.highQ:
+				case j, ok = <-p.specQ:
+				}
+			}
+		}
+		if !ok {
+			return
+		}
+		p.mu.Lock()
+		delete(p.inflight, p.key(j))
+		p.mu.Unlock()
+		p.wg.Add(1)
+		runtime.Gosched()
+		if err := p.limit.Wait(p.ctx); err != nil {
+			p.wg.Done()
+			return
+		}
+		p.fn(p.ctx, j)
+		p.wg.Done()
+	}
+}
+
+func (p *PrefetchPool) Close() {
+	if p == nil {
+		return
+	}
+	p.closed.Do(func() {
+		p.cancel()
+		close(p.highQ)
+		close(p.specQ)
+		p.wg.Wait()
+	})
+}
+
+func (p *PrefetchPool) Wait(d time.Duration) {
+	if p == nil {
+		return
+	}
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		p.mu.Lock()
+		remaining := len(p.inflight)
+		p.mu.Unlock()
+		if remaining == 0 && len(p.highQ) == 0 && len(p.specQ) == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+type Resolver struct {
+	mu          sync.RWMutex
+	cache       map[string]CacheEntry
+	inflight    map[string]*lookupCall
+	sf          singleflight.Group
+	rr          uint64
+	ttl         time.Duration
+	negativeTTL time.Duration
+	customDNS   string
+	netResolve  *net.Resolver
+}
+
+type CacheEntry struct {
+	IPs       []net.IP
+	ExpiresAt time.Time
+	StaleAt   time.Time
+	Negative  bool
+}
+
+type lookupCall struct {
+	wg  sync.WaitGroup
+	ips []net.IP
+	err error
+}
+
+func NewResolver(customDNS string, ttl time.Duration) *Resolver {
+	return NewResolverWithNegTTL(customDNS, ttl, 30*time.Second)
+}
+
+func NewResolverWithNegTTL(customDNS string, ttl, negativeTTL time.Duration) *Resolver {
+	r := &Resolver{
+		cache:       make(map[string]CacheEntry, 128),
+		inflight:    make(map[string]*lookupCall),
+		ttl:         ttl,
+		negativeTTL: negativeTTL,
+		customDNS:   customDNS,
+		netResolve:  net.DefaultResolver,
+	}
+	if customDNS != "" {
+		customDNS = ensureHostPort(customDNS, "53")
+		d := net.Dialer{Timeout: 3 * time.Second}
+		r.netResolve = &net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return d.DialContext(ctx, "udp", customDNS)
+			},
+		}
+	}
+	return r
+}
+
+func (r *Resolver) pickIP(ips []net.IP) []net.IP {
+	if len(ips) <= 1 {
+		return slices.Clone(ips)
+	}
+	r.mu.Lock()
+	idx := r.rr % uint64(len(ips))
+	r.rr++
+	r.mu.Unlock()
+	return []net.IP{ips[idx]}
+}
+
+func (r *Resolver) Lookup(ctx context.Context, host string) ([]net.IP, error) {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return []net.IP{ip}, nil
+	}
+	now := time.Now()
+	r.mu.RLock()
+	entry, found := r.cache[host]
+	r.mu.RUnlock()
+	if found && now.Before(entry.ExpiresAt) {
+		if now.Before(entry.StaleAt) {
+			return r.pickIP(entry.IPs), nil
+		}
+		if !entry.Negative {
+			go r.refreshInBackground(ctx, host)
+		}
+		return r.pickIP(entry.IPs), nil
+	}
+	v, err, _ := r.sf.Do(host, func() (any, error) {
+		ips, err := r.netResolve.LookupIP(ctx, "ip4", host)
+		if err != nil && r.netResolve != net.DefaultResolver {
+			ips, err = net.DefaultResolver.LookupIP(ctx, "ip4", host)
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if len(r.cache) >= 1024 {
+			maps.DeleteFunc(r.cache, func(_ string, e CacheEntry) bool { return now.After(e.ExpiresAt) })
+			if len(r.cache) >= 1024 {
+				clear(r.cache)
+			}
+		}
+		if err == nil {
+			staleAt := time.Duration(float64(r.ttl) * 0.8)
+			r.cache[host] = CacheEntry{IPs: ips, ExpiresAt: now.Add(r.ttl), StaleAt: now.Add(staleAt)}
+		} else {
+			r.cache[host] = CacheEntry{Negative: true, ExpiresAt: now.Add(r.negativeTTL), StaleAt: now.Add(r.negativeTTL)}
+		}
+		return ips, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return r.pickIP(v.([]net.IP)), nil
+}
+
+func (r *Resolver) refreshInBackground(ctx context.Context, host string) {
+	ips, err := r.netResolve.LookupIP(ctx, "ip4", host)
+	if err != nil && r.netResolve != net.DefaultResolver {
+		ips, err = net.DefaultResolver.LookupIP(ctx, "ip4", host)
+	}
+	now := time.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err == nil {
+		staleAt := time.Duration(float64(r.ttl) * 0.8)
+		r.cache[host] = CacheEntry{IPs: ips, ExpiresAt: now.Add(r.ttl), StaleAt: now.Add(staleAt)}
+	} else {
+		r.cache[host] = CacheEntry{Negative: true, ExpiresAt: now.Add(r.negativeTTL), StaleAt: now.Add(r.negativeTTL)}
+	}
+}
+
+func (r *Resolver) ResolveAddr(ctx context.Context, addr, defPort string) string {
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		host, portStr = addr, defPort
+	}
+	if r != nil {
+		if ips, err := r.Lookup(ctx, host); err == nil && len(ips) > 0 {
+			return net.JoinHostPort(ips[0].String(), portStr)
+		}
+	}
+	return addr
+}
+
+func ensureHostPort(addr, defPort string) string {
+	if !strings.Contains(addr, ":") {
+		return addr + ":" + defPort
+	}
+	return addr
+}
 
 func stripWebViewTokens(ua string) string {
 	var b strings.Builder
@@ -193,13 +728,6 @@ func parseUpstreamProxy(raw string) *url.URL {
 	return u
 }
 
-func ensureHostPort(addr, defPort string) string {
-	if !strings.Contains(addr, ":") {
-		return addr + ":" + defPort
-	}
-	return addr
-}
-
 func upstreamReachable(u *url.URL, timeout time.Duration) (bool, error) {
 	conn, err := net.DialTimeout("tcp", ensureHostPort(u.Host, "1080"), timeout)
 	if err != nil {
@@ -209,463 +737,269 @@ func upstreamReachable(u *url.URL, timeout time.Duration) (bool, error) {
 	return true, nil
 }
 
-func watchUpstream(u *url.URL, raw string) {
-	for {
-		time.Sleep(5 * time.Second)
-		if ok, err := upstreamReachable(u, 1500*time.Millisecond); ok && !upstreamHealthy.Swap(true) {
-			log.Printf("[UPSTREAM] %s is reachable again; dials resume", raw)
-		} else if !ok && upstreamHealthy.Swap(false) {
-			log.Printf("[UPSTREAM] %s went away (%v); failing closed until it returns", raw, err)
-		}
+type Budget struct {
+	mu   sync.Mutex
+	max  int64
+	used int64
+}
+
+func NewBudget(max int64) *Budget {
+	if max <= 0 {
+		max = 200 << 20
 	}
+	return &Budget{max: max}
 }
 
-func socksAuth(u *url.URL) *xproxy.Auth { return nptunnel.SocksAuth(u) }
-
-func dialUpstreamSocks5(proxyURL *url.URL, targetHostPort string, timeout time.Duration) (net.Conn, error) {
-	return nptunnel.DialSocks5(proxyURL, targetHostPort, timeout)
+func (b *Budget) Max() int64 {
+	if b == nil {
+		return 200 << 20
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.max
 }
 
-type ProxyTelemetry struct {
-	mu                                            sync.RWMutex
-	lastRTTMs                                     float64
-	lastRTTTime                                   time.Time
-	rttHistory                                    [32]float64
-	rttCount, rttPos                              int
-	connsTotal, connsFailed, bytesSent, bytesRecv uint64
-	connsActive                                   int64
+func (b *Budget) Used() int64 {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.used
 }
 
-func (t *ProxyTelemetry) recordDial(rttMs float64, err error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.connsTotal++
-	if err != nil {
-		t.connsFailed++
+func (b *Budget) Reserve(n int64) int64 {
+	if b == nil || n <= 0 {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	left := b.max - b.used
+	if left <= 0 {
+		return 0
+	}
+	if n > left {
+		n = left
+	}
+	b.used += n
+	return n
+}
+
+func (b *Budget) Release(n int64) {
+	if b == nil || n <= 0 {
 		return
 	}
-	t.connsActive++
-	t.lastRTTMs, t.lastRTTTime = rttMs, time.Now()
-	t.rttHistory[t.rttPos] = rttMs
-	t.rttPos = (t.rttPos + 1) % len(t.rttHistory)
-	if t.rttCount < len(t.rttHistory) {
-		t.rttCount++
+	b.mu.Lock()
+	b.used -= n
+	if b.used < 0 {
+		b.used = 0
+	}
+	b.mu.Unlock()
+}
+
+func (b *Budget) HighWatermark() int64 {
+	return int64(float64(b.Max()) * 0.85)
+}
+
+func (b *Budget) ShedOrBypass(requested int64) bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	high := int64(float64(b.max) * 0.85)
+	return b.used >= high || (requested > 0 && b.used+requested > b.max)
+}
+
+func (b *Budget) ReserveWithCleanup(n int64) (int64, func()) {
+	granted := b.Reserve(n)
+	if granted <= 0 {
+		return 0, func() {}
+	}
+	var once sync.Once
+	return granted, func() {
+		once.Do(func() {
+			b.Release(granted)
+		})
 	}
 }
 
-func (t *ProxyTelemetry) recordClose(sent, recv int64) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.connsActive > 0 {
-		t.connsActive--
+func (b *Budget) ReserveExact(n int64) (func(), bool) {
+	if b == nil || n <= 0 {
+		return func() {}, false
 	}
-	if sent > 0 {
-		t.bytesSent += uint64(sent)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.used+n > b.max {
+		return func() {}, false
 	}
-	if recv > 0 {
-		t.bytesRecv += uint64(recv)
+	b.used += n
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			b.Release(n)
+		})
+	}, true
+}
+
+func (b *Budget) Track(n int64) func() {
+	if b == nil {
+		return func() {}
+	}
+	if n <= 0 {
+		n = 1 << 20
+	}
+	b.mu.Lock()
+	b.used += n
+	b.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() { b.Release(n) })
 	}
 }
 
-type TelemetrySnapshot struct {
-	lastRTTMs, avgRTTMs                           float64
-	connsTotal, connsFailed, bytesSent, bytesRecv uint64
-	connsActive                                   int64
+type BufferPool struct {
+	pool sync.Pool
+	size int
 }
 
-func (t *ProxyTelemetry) snapshot() TelemetrySnapshot {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	avg := 0.0
-	if t.rttCount > 0 {
-		sum := 0.0
-		for i := 1; i <= t.rttCount; i++ {
-			sum += t.rttHistory[(t.rttPos-i+len(t.rttHistory))%len(t.rttHistory)]
-		}
-		avg = sum / float64(t.rttCount)
+func NewBufferPool(size int) *BufferPool {
+	if size <= 0 {
+		size = 64 << 10
 	}
-	return TelemetrySnapshot{
-		lastRTTMs: t.lastRTTMs, avgRTTMs: avg,
-		connsTotal: t.connsTotal, connsActive: t.connsActive, connsFailed: t.connsFailed,
-		bytesSent: t.bytesSent, bytesRecv: t.bytesRecv,
+	return &BufferPool{
+		size: size,
+		pool: sync.Pool{New: func() any { return make([]byte, size) }},
 	}
 }
 
-type hopProbe struct {
-	ok      bool
-	latency time.Duration
-	checked time.Time
+func (p *BufferPool) Get() []byte {
+	if p == nil {
+		return make([]byte, 64<<10)
+	}
+	b := p.pool.Get().([]byte)
+	if cap(b) < p.size {
+		return make([]byte, p.size)
+	}
+	return b[:p.size]
 }
 
-type modPatchOp = nppatch.PatchOp
-
-type modRule = nppatch.Rule
-
-type ProxyServer struct {
-	resolver                                    *FastDNSResolver
-	upstreamURL, lastGood, exitURL, cdnUpstream *url.URL
-	upstreams                                   []*url.URL
-	upstreamMu, exitMu, hopMu, destMu           sync.Mutex
-	// Held only while the session's egress is being chosen.
-	//
-	// A client opens several game sockets at once. Before any of them has succeeded lastGood is
-	// nil, so each one races the whole pool independently — and two winners can be two different
-	// proxies, which means the server sees one account arrive from two addresses in the same
-	// second. That is a stronger kick signal than a reconnect from a new IP. The first game dial
-	// picks; the rest wait and use what it picked.
-	pinMu sync.Mutex
-	// Addresses that just failed as the session pin, and may not be chosen again until the
-	// cooldown expires. Without this, a pinned proxy that flaps every ~10 s was re-pinned on
-	// the very next dial, so every login fetch kept landing in the same down window instead of
-	// moving to a hop that was actually carrying traffic.
-	pinDeadMu sync.Mutex
-	pinDead   map[string]time.Time
-	// Game tunnels that are still moving bytes. The pin may not move while one exists; it must
-	// move when none does, or a dead egress leaves the client on a login screen forever.
-	gameMu                                              sync.Mutex
-	gameConns                                           map[*gameTunnel]struct{}
-	prefetchMu, prefetchLogMu, mirrorMu, modsMu  sync.Mutex
-	exitBlockedUntil, modsChecked, modsRulesMod         time.Time
-	cacheHits, cacheMisses                              uint64
-	ticks, port                                         int
-	prefetchRadius, prefetchTilesDepth, prefetchWorkers int
-	hopIdx                                              map[string]hopProbe
-	hopIdxPath, cacheDir, authToken, modsDir            string
-	serial, uuid, model, manufacturer, ua, dalvikUA     string
-	osVer, buildId, glVendor, glRenderer                string
-	maxTextureSize, referer, refererRoot                string
-	hopDirty, quiet, allowDirect, prefetch, mirrorBuilt bool
-	dests                                               []string
-	disguiseOnce                                        sync.Once
-	cachedDisguise                                      string
-	disguiseBytes                                       []byte
-	client                                              *http.Client
-	telemetry                                           ProxyTelemetry
-	prefetchPool                                        *npprefetch.Pool
-	prefetchSeen                                        map[int64]time.Time
-	reqLogFile, prefetchLogFile                         *os.File
-	reqLogSize, reqLogRotateAt, clientInflight          int64
-	mirrorIndex                                         map[string]struct{}
-	warmSF                                              singleflight.Group
-	cacheBudget                                         *npcache.Budget
-	cachePool                                           *npcache.BufferPool
-	neg                                                 *npcache.NegativeCache
-	modsRules                                           []modRule
-	modsRes                                             []*regexp.Regexp
+func (p *BufferPool) Put(b []byte) {
+	if p == nil || b == nil || cap(b) < p.size {
+		return
+	}
+	p.pool.Put(b[:p.size])
 }
 
-func NewProxyServer(resolver *FastDNSResolver, upstream, cacheDir string, quiet bool, port int, authToken, serial, uuid, model, manufacturer, ua, glVendor, glRenderer, maxTextureSize, referer string) *ProxyServer {
-	model = cmp.Or(model, "SM-A515F")
-	manufacturer = cmp.Or(manufacturer, "samsung")
-	ua = cmp.Or(ua, "Mozilla/5.0 (Linux; Android 10; SM-A515F Build/QP1A.190711.020) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.5615.137 Mobile Safari/537.36")
-	referer = cmp.Or(referer, "https://www.dofus-touch.com/")
-	refererRoot := referer
-	if u, err := url.Parse(referer); err == nil && u.Scheme != "" && u.Host != "" {
-		refererRoot = u.Scheme + "://" + u.Host
+const UnknownLengthReservation int64 = 1 << 20
+const MaxCopyBytes int64 = 1 << 30
+
+func CopyBounded(dst io.Writer, src io.Reader, budget *Budget, pool *BufferPool, max int64) (int64, error) {
+	limit := max
+	if limit <= 0 || limit > MaxCopyBytes {
+		limit = MaxCopyBytes
 	}
-	osVer, buildId := "10", "QP1A.190711.020"
-	if m := reOsVer.FindStringSubmatch(ua); len(m) > 1 {
-		osVer = m[1]
+	tracked := max
+	if tracked <= 0 {
+		tracked = UnknownLengthReservation
 	}
-	if m := reBuildId.FindStringSubmatch(ua); len(m) > 1 {
-		buildId = m[1]
-	}
-	upstreamChain := parseUpstreamList(upstream)
-	var upstreamPrimary *url.URL
-	if len(upstreamChain) > 0 {
-		upstreamPrimary = upstreamChain[0]
-	}
-	if cacheDir != "" {
-		if err := os.MkdirAll(cacheDir, 0755); err != nil {
-			log.Printf("[PROXY] mkdir cache %s: %v", cacheDir, err)
+	release := budget.Track(tracked)
+	defer release()
+	buf := pool.Get()
+	defer pool.Put(buf)
+	n, err := io.CopyBuffer(dst, io.LimitReader(src, limit), buf)
+	if err == nil && limit == MaxCopyBytes && n == limit {
+		var probe [1]byte
+		if k, _ := src.Read(probe[:]); k > 0 {
+			return n, fmt.Errorf("body exceeded %d-byte copy ceiling", MaxCopyBytes)
 		}
 	}
-	isSocks := upstreamPrimary != nil && strings.HasPrefix(strings.ToLower(upstreamPrimary.Scheme), "socks5")
-	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
-	transport := &http.Transport{
-		MaxIdleConns:        200,
-		MaxIdleConnsPerHost: 50,
-		IdleConnTimeout:     90 * time.Second,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if isSocks {
-				return dialUpstreamSocks5(upstreamPrimary, addr, 6*time.Second)
-			}
-			return dialer.DialContext(ctx, network, resolver.ResolveAddr(ctx, addr, "80"))
-		},
-	}
-	if upstreamPrimary != nil && !isSocks {
-		transport.Proxy = http.ProxyURL(upstreamPrimary)
-	}
-	return &ProxyServer{
-		hopIdx:         make(map[string]hopProbe),
-		resolver:       resolver,
-		cacheDir:       cacheDir,
-		cacheBudget:    npcache.NewBudget(npcache.DefaultBudget),
-		cachePool:      npcache.NewBufferPool(npcache.BufferSize),
-		neg:            npcache.NewNegativeCache(prefetchNegativeTTL),
-		quiet:          quiet,
-		port:           port,
-		authToken:      authToken,
-		serial:         serial,
-		uuid:           uuid,
-		model:          model,
-		manufacturer:   manufacturer,
-		ua:             ua,
-		dalvikUA:       fmt.Sprintf("Dalvik/2.1.0 (Linux; U; Android %s; %s Build/%s)", osVer, model, buildId),
-		osVer:          osVer,
-		buildId:        buildId,
-		glVendor:       glVendor,
-		glRenderer:     glRenderer,
-		maxTextureSize: maxTextureSize,
-		referer:        referer,
-		refererRoot:    refererRoot,
-		upstreamURL:    upstreamPrimary,
-		upstreams:      upstreamChain,
-		client: &http.Client{
-			Transport:     transport,
-			Timeout:       60 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-	}
+	return n, err
 }
 
-func (p *ProxyServer) sanitizeRequestHeaders(h http.Header) {
-	for k := range hopReqHeaders {
-		h.Del(k)
+func AtomicReplaceFile(src, dst string) error {
+	if err := os.Rename(src, dst); err == nil {
+		return nil
 	}
-	switch curUA := h.Get("User-Agent"); {
-	case curUA == "" || strings.HasPrefix(curUA, "Dalvik/") || uaLeaksDesktop(curUA):
-		h.Set("User-Agent", p.ua)
-	default:
-		h.Set("User-Agent", strings.TrimSpace(stripWebViewTokens(curUA)))
-	}
-	for k, v := range map[string]string{
-		"Sec-CH-UA-Arch":     `"arm"`,
-		"Sec-CH-UA-Platform": `"Android"`,
-		"Sec-CH-UA-Mobile":   "?1",
-		"Sec-CH-UA-Model":    `"` + p.model + `"`,
-	} {
-		if h.Get(k) != "" {
-			h.Set(k, v)
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		time.Sleep(20 * time.Millisecond)
+		_ = os.Remove(dst)
+		if err = os.Rename(src, dst); err == nil {
+			return nil
 		}
 	}
-	if h.Get("Accept-Language") == "" {
-		h.Set("Accept-Language", "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7")
-	}
-}
-
-func uaLeaksDesktop(ua string) bool {
-	lower := asciiLower(ua)
-	for _, kw := range []string{"mozilla/", "x86", "sdk", "emulator", "goldfish", "ranchu"} {
-		if strings.Contains(lower, kw) {
-			return true
+	oldPath := dst + ".old." + fmt.Sprint(time.Now().UnixNano())
+	if os.Rename(dst, oldPath) == nil {
+		_ = os.Remove(oldPath)
+		if os.Rename(src, dst) == nil {
+			return nil
 		}
 	}
-	return false
+	return err
 }
 
-func copyHeaderFiltered(dst, src http.Header, skip map[string]struct{}) {
-	for k, vv := range src {
-		if _, drop := skip[k]; !drop {
-			dst[k] = slices.Clone(vv)
-		}
+func DetectMimeType(path string) string {
+	ext := strings.ToLower(filepath.Ext(path))
+	if m, ok := extMimeMap[ext]; ok {
+		return m
 	}
-}
-
-func isBrCoding(tok string) bool {
-	l := asciiLower(tok)
-	return l == "br" || strings.HasPrefix(l, "br;") || strings.HasPrefix(l, "br ")
-}
-
-func buildAcceptEncoding(ae string, dropBr bool) string {
-	var b strings.Builder
-	b.Grow(len(ae))
-	for _, raw := range strings.Split(ae, ",") {
-		if tok := strings.TrimSpace(raw); tok != "" && (!dropBr || !isBrCoding(tok)) {
-			if b.Len() > 0 {
-				b.WriteString(", ")
-			}
-			b.WriteString(tok)
-		}
+	if mt := mime.TypeByExtension(ext); mt != "" {
+		return mt
 	}
-	return cmp.Or(b.String(), "gzip, deflate")
+	return "application/octet-stream"
 }
 
-func filterAcceptEncoding(ae string) string {
-	if !hasBrToken(ae) && ae == joinAcceptEncodingTokens(ae) {
-		return ae
+func ReadFileLimited(path string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
 	}
-	return buildAcceptEncoding(ae, true)
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, maxBytes))
 }
 
-func joinAcceptEncodingTokens(ae string) string { return buildAcceptEncoding(ae, false) }
+func AssetPath(dir, target string) string {
+	sum := sha256.Sum256([]byte(target))
+	return filepath.Join(dir, hex.EncodeToString(sum[:16]))
+}
 
-func hasBrToken(ae string) bool {
-	for _, raw := range strings.Split(ae, ",") {
-		if tok := strings.TrimSpace(raw); tok != "" && isBrCoding(tok) {
-			return true
-		}
+func MirrorRelPath(target string) string {
+	u, err := url.Parse(target)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return ""
 	}
-	return false
-}
-
-func asciiLower(s string) string {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 'A' && s[i] <= 'Z' {
-			b := []byte(s)
-			for ; i < len(b); i++ {
-				if b[i] >= 'A' && b[i] <= 'Z' {
-					b[i] += 'a' - 'A'
-				}
-			}
-			return string(b)
-		}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || strings.ContainsAny(host, `<>:"|?*\`) || u.Path == "" || u.Path == "/" ||
+		strings.Contains(u.Path, "..") || strings.ContainsAny(u.Path, `<>:"|*\`) {
+		return ""
 	}
-	return s
+	return host + u.Path
 }
 
-func newAssetClient(ups []*url.URL, resolver *FastDNSResolver) *http.Client {
-	dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}
-	transport := &http.Transport{
-		MaxIdleConns:        128,
-		MaxIdleConnsPerHost: 32,
-		IdleConnTimeout:     60 * time.Second,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			var u *url.URL
-			if len(ups) == 1 {
-				u = ups[0]
-			} else if len(ups) > 1 {
-				u = ups[int(atomic.AddUint32(&assetProxyCursor, 1))%len(ups)]
-			}
-			if u == nil {
-				return dialer.DialContext(ctx, network, addr)
-			}
-			if strings.HasPrefix(strings.ToLower(u.Scheme), "socks5") {
-				return dialUpstreamSocks5(u, addr, 8*time.Second)
-			}
-			host, portStr, err := net.SplitHostPort(addr)
-			if err != nil {
-				host, portStr = addr, "80"
-			}
-			conn, err := dialer.DialContext(ctx, network, ensureHostPort(u.Host, "80"))
-			if err != nil {
-				return nil, err
-			}
-			if err := conn.SetDeadline(time.Now().Add(8 * time.Second)); err != nil {
-				log.Printf("[PROXY] set deadline: %v", err)
-				_ = conn.Close()
-				return nil, err
-			}
-			if err := connectThrough(conn, u.Scheme, host, portStrInt(portStr), userOf(u), ""); err != nil {
-				_ = conn.Close()
-				return nil, err
-			}
-			if err := conn.SetDeadline(time.Time{}); err != nil {
-				log.Printf("[PROXY] clear deadline: %v", err)
-			}
-			return conn, nil
-		},
+func MirrorPathFor(dir, target string) string {
+	if dir == "" {
+		return ""
 	}
-	return &http.Client{Transport: transport, Timeout: 60 * time.Second}
-}
-
-func portStrInt(s string) int {
-	if n, err := strconv.Atoi(s); err == nil && n > 0 && n <= 65535 {
-		return n
-	}
-	return 80
-}
-
-func userOf(u *url.URL) string {
-	if u != nil && u.User != nil {
-		return u.User.String()
+	if rel := MirrorRelPath(target); rel != "" {
+		return filepath.Join(dir, "files", filepath.FromSlash(rel))
 	}
 	return ""
 }
 
-func parseUpstreamList(raw string) []*url.URL {
-	var out []*url.URL
-	for _, part := range strings.Split(raw, ",") {
-		if u := parseUpstreamProxy(part); u != nil {
-			out = append(out, u)
-		}
+func isLoopbackHost(h string) bool {
+	h = strings.ToLower(strings.TrimSpace(h))
+	if h == "localhost" || h == "::1" || h == "0.0.0.0" {
+		return true
 	}
-	return out
+	addr, err := netip.ParseAddr(h)
+	return err == nil && addr.IsLoopback()
 }
 
-func readConnectResponse(conn net.Conn) error { return nptunnel.ReadConnectResponse(conn) }
-
-func httpConnect(conn net.Conn, dest, userinfo, ua string, timeout time.Duration) error {
-	return nptunnel.HTTPConnect(conn, dest, userinfo, ua, timeout)
-}
-
-func connectThrough(conn net.Conn, scheme, host string, port int, userinfo, ua string) error {
-	return nptunnel.ConnectThrough(conn, scheme, host, port, userinfo, ua)
-}
-
-func (p *ProxyServer) rememberDest(dest string) {
-	p.destMu.Lock()
-	defer p.destMu.Unlock()
-	if slices.Contains(p.dests, dest) {
-		return
-	}
-	if len(p.dests) >= warmMaxDests {
-		p.dests = p.dests[1:]
-	}
-	p.dests = append(p.dests, dest)
-}
-
-func (p *ProxyServer) hopOrder() []*url.URL {
-	exit := p.exitURL
-	p.hopMu.Lock()
-	defer p.hopMu.Unlock()
-	var good, unknown, bad []*url.URL
-	for _, u := range p.upstreams {
-		if u == nil || (exit != nil && u.String() == exit.String()) {
-			continue
-		}
-		switch pr, seen := p.hopIdx[u.String()]; {
-		case !seen:
-			unknown = append(unknown, u)
-		case pr.ok:
-			good = append(good, u)
-		default:
-			bad = append(bad, u)
-		}
-	}
-	slices.SortStableFunc(good, func(a, b *url.URL) int {
-		return cmp.Compare(p.hopIdx[a.String()].latency, p.hopIdx[b.String()].latency)
-	})
-	return slices.Concat(good, unknown, bad)
-}
-
-func (p *ProxyServer) openViaHop(hop, exit *url.URL, dest string, timeout time.Duration) (net.Conn, error) {
-	exitPort := 1080
-	if n, err := strconv.Atoi(exit.Port()); err == nil && n > 0 {
-		exitPort = n
-	}
-	targetHost, targetPortStr, err := net.SplitHostPort(dest)
-	if err != nil {
-		targetHost, targetPortStr = dest, "443"
-	}
-	targetPort := 443
-	if n, err := strconv.Atoi(targetPortStr); err == nil && n > 0 && n <= 65535 {
-		targetPort = n
-	}
-	exitAddr := net.JoinHostPort(exit.Hostname(), strconv.Itoa(exitPort))
-	started := time.Now()
-	conn, err := p.dialOne(hop, exitAddr, exitAddr, timeout)
-	if err != nil {
-		p.recordHop(hop, false, time.Since(started))
-		return nil, err
-	}
-	if err = connectThrough(conn, exit.Scheme, targetHost, targetPort, userOf(exit), p.ua); err != nil {
-		_ = conn.Close()
-		p.recordHop(hop, false, time.Since(started))
-		return nil, err
-	}
-	p.recordHop(hop, true, time.Since(started))
-	return conn, nil
+type hopDiskEntry struct {
+	Ok      bool  `json:"ok"`
+	Latency int64 `json:"latency_ms"`
+	At      int64 `json:"at"`
 }
 
 func hopIndexPath(cacheDir string) string {
@@ -673,12 +1007,6 @@ func hopIndexPath(cacheDir string) string {
 		return ""
 	}
 	return filepath.Join(cacheDir, "hop_index.json")
-}
-
-type hopDiskEntry struct {
-	Ok      bool  `json:"ok"`
-	Latency int64 `json:"latency_ms"`
-	At      int64 `json:"at"`
 }
 
 func (p *ProxyServer) loadHopIndex() {
@@ -729,15 +1057,6 @@ func (p *ProxyServer) saveHopIndex() {
 			}
 		}
 	}
-}
-
-func isLoopbackHost(h string) bool {
-	h = strings.ToLower(strings.TrimSpace(h))
-	if h == "localhost" || h == "::1" || h == "0.0.0.0" {
-		return true
-	}
-	addr, err := netip.ParseAddr(h)
-	return err == nil && addr.IsLoopback()
 }
 
 func (p *ProxyServer) validateExitAtStartup() {
@@ -857,132 +1176,258 @@ func (p *ProxyServer) dialUpstreamHttp(u *url.URL, dest string, timeout time.Dur
 	return conn, nil
 }
 
-// gameIdleWindow is how long a game tunnel may be silent before it stops counting as a live
-// session. An open-but-silent socket is what kept a dead egress pinned forever: the client sat
-// on a login screen while the relay refused to move because one stale connection still counted.
-// Real game traffic sends heartbeats well inside this window.
-const (
-	gameIdleWindow = 60 * time.Second
-	// firstByteProveTimeout is how long a pinned hop has to answer after the client's
-	// first payload. A working hop answers within an RTT; a proxy that accepts CONNECT
-	// and then black-holes the stream answers never.
-	firstByteProveTimeout = 5 * time.Second
-	// firstClientPayloadWait bounds the wait for the client's opening bytes
-	// (a TLS ClientHello, normally already in flight when CONNECT returns).
-	firstClientPayloadWait = 3 * time.Second
-)
+func (p *ProxyServer) dialUpstreamAny(ctx context.Context, dest string, timeout time.Duration) (net.Conn, *url.URL, error) {
+	socksTarget := p.resolver.ResolveAddr(ctx, dest, "443")
+	p.upstreamMu.Lock()
+	preferred := p.lastGood
+	p.upstreamMu.Unlock()
 
-// pinDeadCooldown keeps a pin that just failed from being chosen again immediately. Public
-// proxies on this line flap on a ~10 s cycle, so retrying the same address on the next dial
-// only samples the same dead window again.
-const pinDeadCooldown = 30 * time.Second
+	if preferred == nil && isGameDestination(dest) {
+		p.pinMu.Lock()
+		p.upstreamMu.Lock()
+		preferred = p.lastGood
+		p.upstreamMu.Unlock()
+		if preferred == nil {
+			conn, winner, err := p.establishPin(ctx, dest, socksTarget, timeout, nil, false)
+			p.pinMu.Unlock()
+			return conn, winner, err
+		}
+		p.pinMu.Unlock()
+	}
 
-// markPinDead remembers that an address just failed as the session pin. establishPin skips it
-// until the cooldown expires, which lets a re-pin land on a hop that is actually carrying
-// traffic. A relay started later begins with an empty map and will try the supervisor's pick
-// again: this is a per-process failure memory, not a permanent blacklist.
-func (p *ProxyServer) markPinDead(u *url.URL) {
+	if preferred != nil {
+		started := time.Now()
+		conn, err := p.dialOne(preferred, dest, socksTarget, timeout)
+		p.recordHop(preferred, err == nil, time.Since(started))
+		if err == nil {
+			return conn, preferred, nil
+		}
+		if isGameDestination(dest) {
+			conn, winner, moved, rerr := p.recoverPin(ctx, dest, socksTarget, timeout, preferred)
+			if moved {
+				if rerr == nil {
+					return conn, winner, nil
+				}
+				return nil, nil, rerr
+			}
+			live := p.liveGameSessions(gameIdleWindow)
+			log.Printf("[UPSTREAM] pinned egress %s failed for %s with %d live game connection(s); refusing to move the exit IP mid-session (%v)",
+				preferred.Redacted(), dest, live, err)
+			return nil, nil, err
+		}
+		rest := make([]*url.URL, 0, len(p.upstreams))
+		for _, u := range p.upstreams {
+			if u != nil && u.String() != preferred.String() {
+				rest = append(rest, u)
+			}
+		}
+		if len(rest) == 0 {
+			return nil, nil, err
+		}
+		log.Printf("[UPSTREAM] pinned egress %s failed for background %s; using another hop (the session pin does not move)", preferred.Redacted(), dest)
+		return p.raceUpstreams(ctx, rest, dest, socksTarget, timeout)
+	}
+	return p.raceUpstreams(ctx, p.upstreams, dest, socksTarget, timeout)
+}
+
+func (p *ProxyServer) dialOne(u *url.URL, dest, socksTarget string, timeout time.Duration) (net.Conn, error) {
 	if u == nil {
-		return
+		return nil, fmt.Errorf("nil upstream")
 	}
-	key := u.String()
-	p.pinDeadMu.Lock()
-	if p.pinDead == nil {
-		p.pinDead = make(map[string]time.Time)
+	if strings.HasPrefix(strings.ToLower(u.Scheme), "socks5") {
+		return dialUpstreamSocks5(u, socksTarget, timeout)
 	}
-	p.pinDead[key] = time.Now().Add(pinDeadCooldown)
-	p.pinDeadMu.Unlock()
+	return p.dialUpstreamHttp(u, dest, timeout)
 }
 
-func (p *ProxyServer) pinRecentlyDead(u *url.URL) bool {
-	if u == nil {
-		return false
+func dialUpstreamSocks5(proxyURL *url.URL, targetHostPort string, timeout time.Duration) (net.Conn, error) {
+	base := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
+	dialer, err := xproxy.SOCKS5("tcp", ensureHostPort(proxyURL.Host, "1080"), socksAuth(proxyURL), base)
+	if err != nil {
+		return nil, err
 	}
-	key := u.String()
-	now := time.Now()
-	p.pinDeadMu.Lock()
-	until, ok := p.pinDead[key]
-	if ok && !now.Before(until) {
-		delete(p.pinDead, key)
-		ok = false
+	if cd, ok := dialer.(xproxy.ContextDialer); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		return cd.DialContext(ctx, "tcp", targetHostPort)
 	}
-	p.pinDeadMu.Unlock()
-	return ok
+	return dialer.Dial("tcp", targetHostPort)
 }
 
-// gameTunnel is one game connection's last sign of life.
-type gameTunnel = nptunnel.GameTunnel
-
-// activityWriter marks the session alive only when the peer accepted bytes. Reading from the
-// client into a dead upstream never reaches this, which is exactly the distinction the pin needs:
-// a half-open socket must not look like a session worth preserving.
-type activityWriter = nptunnel.ActivityWriter
-
-// registerGameTunnelFor registers only the actual game socket, not the login
-// page's own HTTPS traffic to Ankama. Both share the pinned exit, but a page
-// fetch to config.json must not keep a dead pin alive: measured 2026-10-27,
-// four clients sat on "Server busy" while eight login-page tunnels made the
-// relay believe game sessions were live and refuse to fail over.
-func (p *ProxyServer) registerGameTunnelFor(dest string) (*gameTunnel, func()) {
-	if !gameSessionDestination(dest) {
-		return nil, func() {}
+func socksAuth(u *url.URL) *xproxy.Auth {
+	if u == nil || u.User == nil {
+		return nil
 	}
-	return p.registerGameTunnel()
+	pass, _ := u.User.Password()
+	return &xproxy.Auth{User: u.User.Username(), Password: pass}
 }
 
-func (p *ProxyServer) registerGameTunnel() (*gameTunnel, func()) {
-	t := &gameTunnel{}
-	// Registration is not activity. A tunnel that has not moved a byte yet must not
-	// count as a live session: the login screen opens one, its exit swallows traffic,
-	// and that "session" used to protect the dead pin for a full idle window while the
-	// client sat on a screen that could never load.
-	p.gameMu.Lock()
-	if p.gameConns == nil {
-		p.gameConns = make(map[*gameTunnel]struct{})
+func userOf(u *url.URL) string {
+	if u != nil && u.User != nil {
+		return u.User.String()
 	}
-	p.gameConns[t] = struct{}{}
-	p.gameMu.Unlock()
-	return t, func() {
-		p.gameMu.Lock()
-		delete(p.gameConns, t)
-		p.gameMu.Unlock()
-	}
+	return ""
 }
 
-// liveGameSessions counts game tunnels that received server bytes within window.
-// Background connections and client-only writes are deliberately excluded: the
-// former are not the session the server binds to an address, and the latter can
-// be a stalled login handshake aimed at a dead exit.
-func (p *ProxyServer) liveGameSessions(window time.Duration) int {
-	cutoff := time.Now().Add(-window).UnixNano()
-	p.gameMu.Lock()
-	defer p.gameMu.Unlock()
-	live := 0
-	for t := range p.gameConns {
-		if t.ReceivedSince(cutoff) {
-			live++
+func httpConnect(conn net.Conn, dest, userinfo, ua string, timeout time.Duration) error {
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return err
+	}
+	defer func() { _ = conn.SetDeadline(time.Time{}) }()
+	auth := ""
+	if userinfo != "" {
+		auth = "Proxy-Authorization: Basic " + encodeBase64([]byte(userinfo)) + "\r\n"
+	}
+	req := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\n%s\r\n", dest, dest, ua, auth)
+	if _, err := io.WriteString(conn, req); err != nil {
+		return err
+	}
+	return readConnectResponse(conn)
+}
+
+func connectThrough(conn net.Conn, scheme, host string, port int, userinfo, ua string) error {
+	dest := net.JoinHostPort(host, strconv.Itoa(port))
+	if strings.HasPrefix(strings.ToLower(scheme), "socks5") {
+		if err := conn.SetDeadline(time.Now().Add(6 * time.Second)); err != nil {
+			return err
+		}
+		defer func() { _ = conn.SetDeadline(time.Time{}) }()
+		var auth *xproxy.Auth
+		if userinfo != "" {
+			user, pass, _ := strings.Cut(userinfo, ":")
+			auth = &xproxy.Auth{User: user, Password: pass}
+		}
+		d, err := xproxy.SOCKS5("tcp", "0.0.0.0:0", auth, ConnDialer{conn})
+		if err != nil {
+			return err
+		}
+		_, err = d.Dial("tcp", dest)
+		return err
+	}
+	return httpConnect(conn, dest, userinfo, ua, 6*time.Second)
+}
+
+func readConnectResponse(conn net.Conn) error {
+	var buf [1]byte
+	var cur []byte
+	for total := 0; total <= 8192; {
+		if _, err := conn.Read(buf[:]); err != nil {
+			return err
+		}
+		total++
+		switch buf[0] {
+		case '\r':
+		case '\n':
+			if len(cur) == 0 {
+				return nil
+			}
+			if s := string(cur); strings.HasPrefix(s, "HTTP/") {
+				if f := strings.Fields(s); len(f) >= 2 && f[1] != "200" {
+					return fmt.Errorf("proxy answered %s", s)
+				}
+			}
+			cur = cur[:0]
+		default:
+			cur = append(cur, buf[0])
 		}
 	}
-	return live
+	return errors.New("CONNECT reply too long")
 }
 
-func (p *ProxyServer) setPinnedUpstream(u *url.URL) {
-	if u == nil {
+func encodeBase64(b []byte) string {
+	const enc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	var sb strings.Builder
+	sb.Grow(len(b) * 4 / 3 * 4)
+	for i := 0; i < len(b); i += 3 {
+		var n uint32
+		n |= uint32(b[i]) << 16
+		if i+1 < len(b) {
+			n |= uint32(b[i+1]) << 8
+		}
+		if i+2 < len(b) {
+			n |= uint32(b[i+2])
+		}
+		sb.WriteByte(enc[n>>18])
+		sb.WriteByte(enc[(n>>12)&0x3F])
+		if i+1 < len(b) {
+			sb.WriteByte(enc[(n>>6)&0x3F])
+		} else {
+			sb.WriteByte('=')
+		}
+		if i+2 < len(b) {
+			sb.WriteByte(enc[n&0x3F])
+		} else {
+			sb.WriteByte('=')
+		}
+	}
+	return sb.String()
+}
+
+func (p *ProxyServer) rememberDest(dest string) {
+	p.destMu.Lock()
+	defer p.destMu.Unlock()
+	if slices.Contains(p.dests, dest) {
 		return
 	}
-	p.upstreamMu.Lock()
-	if p.lastGood == nil {
-		p.lastGood = u
+	if len(p.dests) >= warmMaxDests {
+		p.dests = p.dests[1:]
 	}
-	p.upstreamMu.Unlock()
+	p.dests = append(p.dests, dest)
 }
 
-// establishPin chooses the egress this session will use. Called with pinMu held so that
-// concurrent dials cannot each pick a different exit.
-//
-// `skip` is an address that just died and must not be dialled again. `resume` only changes the
-// log line: a second pin in one process is a new session, and the log has to say so, because the
-// first session's address is gone and cannot be preserved.
+func (p *ProxyServer) hopOrder() []*url.URL {
+	exit := p.exitURL
+	p.hopMu.Lock()
+	defer p.hopMu.Unlock()
+	var good, unknown, bad []*url.URL
+	for _, u := range p.upstreams {
+		if u == nil || (exit != nil && u.String() == exit.String()) {
+			continue
+		}
+		switch pr, seen := p.hopIdx[u.String()]; {
+		case !seen:
+			unknown = append(unknown, u)
+		case pr.ok:
+			good = append(good, u)
+		default:
+			bad = append(bad, u)
+		}
+	}
+	slices.SortStableFunc(good, func(a, b *url.URL) int {
+		return cmp.Compare(p.hopIdx[a.String()].latency, p.hopIdx[b.String()].latency)
+	})
+	return slices.Concat(good, unknown, bad)
+}
+
+func (p *ProxyServer) openViaHop(hop, exit *url.URL, dest string, timeout time.Duration) (net.Conn, error) {
+	exitPort := 1080
+	if n, err := strconv.Atoi(exit.Port()); err == nil && n > 0 {
+		exitPort = n
+	}
+	targetHost, targetPortStr, err := net.SplitHostPort(dest)
+	if err != nil {
+		targetHost, targetPortStr = dest, "443"
+	}
+	targetPort := 443
+	if n, err := strconv.Atoi(targetPortStr); err == nil && n > 0 && n <= 65535 {
+		targetPort = n
+	}
+	exitAddr := net.JoinHostPort(exit.Hostname(), strconv.Itoa(exitPort))
+	started := time.Now()
+	conn, err := p.dialOne(hop, exitAddr, exitAddr, timeout)
+	if err != nil {
+		p.recordHop(hop, false, time.Since(started))
+		return nil, err
+	}
+	if err = connectThrough(conn, exit.Scheme, targetHost, targetPort, userOf(exit), p.ua); err != nil {
+		_ = conn.Close()
+		p.recordHop(hop, false, time.Since(started))
+		return nil, err
+	}
+	p.recordHop(hop, true, time.Since(started))
+	return conn, nil
+}
+
 func (p *ProxyServer) establishPin(ctx context.Context, dest, socksTarget string, timeout time.Duration, skip *url.URL, resume bool) (net.Conn, *url.URL, error) {
 	order, why := p.pinCandidates(skip)
 	if len(order) == 0 {
@@ -1011,13 +1456,6 @@ func (p *ProxyServer) establishPin(ctx context.Context, dest, socksTarget string
 	return conn, winner, nil
 }
 
-// pinCandidates returns the hops worth trying for a new session.
-//
-// A 30-second death cooldown is useful while other hops remain. It must not
-// turn into a terminal state: public exits and local tunnels flap, and once
-// every hop is cooling down this used to return "no upstream configured" even
-// though the supervisor's pick was healthy again. In that case, retry the whole
-// chain rather than guarantee a failed login.
 func (p *ProxyServer) pinCandidates(skip *url.URL) ([]*url.URL, string) {
 	order := make([]*url.URL, 0, len(p.upstreams))
 	for _, u := range p.upstreams {
@@ -1052,14 +1490,35 @@ func (p *ProxyServer) logPin(winner *url.URL, resume bool, why string) {
 	log.Printf("[UPSTREAM] session egress pinned to %s (%s; one address for this session)", winner.Redacted(), why)
 }
 
-// recoverPin decides whether a failed session pin may be replaced.
-//
-// The pin exists to keep one live session on one address. It must not outlive that session: if
-// the pinned egress is dead and no game tunnel has moved bytes for gameIdleWindow, there is
-// nothing left to protect, and refusing only leaves the client on a login screen that can never
-// complete. While game traffic is live the refusal stands — that is the hijacked-session signal.
-//
-// moved=false means the pin was kept and the caller should log the refusal.
+func (p *ProxyServer) markPinDead(u *url.URL) {
+	if u == nil {
+		return
+	}
+	key := u.String()
+	p.pinDeadMu.Lock()
+	if p.pinDead == nil {
+		p.pinDead = make(map[string]time.Time)
+	}
+	p.pinDead[key] = time.Now().Add(pinDeadCooldown)
+	p.pinDeadMu.Unlock()
+}
+
+func (p *ProxyServer) pinRecentlyDead(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	key := u.String()
+	now := time.Now()
+	p.pinDeadMu.Lock()
+	until, ok := p.pinDead[key]
+	if ok && !now.Before(until) {
+		delete(p.pinDead, key)
+		ok = false
+	}
+	p.pinDeadMu.Unlock()
+	return ok
+}
+
 func (p *ProxyServer) recoverPin(ctx context.Context, dest, socksTarget string, timeout time.Duration, dead *url.URL) (net.Conn, *url.URL, bool, error) {
 	p.pinMu.Lock()
 	defer p.pinMu.Unlock()
@@ -1068,8 +1527,6 @@ func (p *ProxyServer) recoverPin(ctx context.Context, dest, socksTarget string, 
 		return nil, nil, false, nil
 	}
 
-	// This address failed as the pin. Do not let the replacement logic choose it again on the
-	// next dial just because it happens to be first in the chain.
 	p.markPinDead(dead)
 
 	p.upstreamMu.Lock()
@@ -1081,8 +1538,6 @@ func (p *ProxyServer) recoverPin(ctx context.Context, dest, socksTarget string, 
 		return conn, winner, true, err
 	}
 	if dead != nil && current.String() != dead.String() {
-		// Another dial already replaced the dead pin while this one was failing. Use the
-		// address the session has now; starting a third one would split it again.
 		started := time.Now()
 		conn, err := p.dialOne(current, dest, socksTarget, timeout)
 		p.recordHop(current, err == nil, time.Since(started))
@@ -1100,83 +1555,52 @@ func (p *ProxyServer) recoverPin(ctx context.Context, dest, socksTarget string, 
 	return conn, winner, true, err
 }
 
-func (p *ProxyServer) dialUpstreamAny(ctx context.Context, dest string, timeout time.Duration) (net.Conn, *url.URL, error) {
-	socksTarget := p.resolver.ResolveAddr(ctx, dest, "443")
-	p.upstreamMu.Lock()
-	preferred := p.lastGood
-	p.upstreamMu.Unlock()
-
-	if preferred == nil && isGameDestination(dest) {
-		p.pinMu.Lock()
-		p.upstreamMu.Lock()
-		preferred = p.lastGood
-		p.upstreamMu.Unlock()
-		if preferred == nil {
-			conn, winner, err := p.establishPin(ctx, dest, socksTarget, timeout, nil, false)
-			p.pinMu.Unlock()
-			return conn, winner, err
-		}
-		p.pinMu.Unlock()
-	}
-
-	if preferred != nil {
-		started := time.Now()
-		conn, err := p.dialOne(preferred, dest, socksTarget, timeout)
-		p.recordHop(preferred, err == nil, time.Since(started))
-		if err == nil {
-			return conn, preferred, nil
-		}
-		if isGameDestination(dest) {
-			// The pin may move only when the session it protects is gone. Live game traffic —
-			// a tunnel that is actually moving bytes, not merely an open socket — keeps the
-			// refusal. With no live traffic there is no session left to keep on this address,
-			// and refusing would strand the client on a login screen that can never complete.
-			conn, winner, moved, rerr := p.recoverPin(ctx, dest, socksTarget, timeout, preferred)
-			if moved {
-				if rerr == nil {
-					return conn, winner, nil
-				}
-				return nil, nil, rerr
-			}
-			live := p.liveGameSessions(gameIdleWindow)
-			log.Printf("[UPSTREAM] pinned egress %s failed for %s with %d live game connection(s); refusing to move the exit IP mid-session (%v)",
-				preferred.Redacted(), dest, live, err)
-			return nil, nil, err
-		}
-		// Background traffic (OS telemetry, the browser's own endpoints) may ride another hop.
-		// The pin is untouched, so the game's sockets keep leaving from one address.
-		rest := make([]*url.URL, 0, len(p.upstreams))
-		for _, u := range p.upstreams {
-			if u != nil && u.String() != preferred.String() {
-				rest = append(rest, u)
-			}
-		}
-		if len(rest) == 0 {
-			return nil, nil, err
-		}
-		log.Printf("[UPSTREAM] pinned egress %s failed for background %s; using another hop (the session pin does not move)", preferred.Redacted(), dest)
-		return p.raceUpstreams(ctx, rest, dest, socksTarget, timeout)
-	}
-	return p.raceUpstreams(ctx, p.upstreams, dest, socksTarget, timeout)
-}
-
-func (p *ProxyServer) dialOne(u *url.URL, dest, socksTarget string, timeout time.Duration) (net.Conn, error) {
+func (p *ProxyServer) setPinnedUpstream(u *url.URL) {
 	if u == nil {
-		return nil, fmt.Errorf("nil upstream")
+		return
 	}
-	if strings.HasPrefix(strings.ToLower(u.Scheme), "socks5") {
-		return dialUpstreamSocks5(u, socksTarget, timeout)
+	p.upstreamMu.Lock()
+	if p.lastGood == nil {
+		p.lastGood = u
 	}
-	return p.dialUpstreamHttp(u, dest, timeout)
+	p.upstreamMu.Unlock()
 }
 
-// isGameDestination reports whether a dial target belongs to the session's own traffic.
-//
-// These may establish the pinned egress, and once it is pinned they must never move it. The
-// relay is the WebView2's proxy for everything, and Windows components inside it reach out on
-// their own — measured: a request to config.edge.skype.com moved the exit to the tunnel, and the
-// game's next connection inherited a new address and was closed as a hijacked session. Background
-// telemetry may use a different hop; it must never be able to change which address Ankama sees.
+func (p *ProxyServer) registerGameTunnelFor(dest string) (*GameTunnel, func()) {
+	if !gameSessionDestination(dest) {
+		return nil, func() {}
+	}
+	return p.registerGameTunnel()
+}
+
+func (p *ProxyServer) registerGameTunnel() (*GameTunnel, func()) {
+	t := &GameTunnel{}
+	p.gameMu.Lock()
+	if p.gameConns == nil {
+		p.gameConns = make(map[*GameTunnel]struct{})
+	}
+	p.gameConns[t] = struct{}{}
+	p.gameMu.Unlock()
+	return t, func() {
+		p.gameMu.Lock()
+		delete(p.gameConns, t)
+		p.gameMu.Unlock()
+	}
+}
+
+func (p *ProxyServer) liveGameSessions(window time.Duration) int {
+	cutoff := time.Now().Add(-window).UnixNano()
+	p.gameMu.Lock()
+	defer p.gameMu.Unlock()
+	live := 0
+	for t := range p.gameConns {
+		if t.ReceivedSince(cutoff) {
+			live++
+		}
+	}
+	return live
+}
+
 func isGameDestination(dest string) bool {
 	host := destinationHost(dest)
 	if host == "dofus.local" || host == "dofus.localhost" {
@@ -1198,11 +1622,6 @@ func destinationHost(dest string) string {
 	return strings.ToLower(strings.TrimSuffix(host, "."))
 }
 
-// gameSessionDestination is the subset of game traffic that is the actual
-// session socket. The client resolves its socket against the page origin, so it
-// arrives as dofus.local; the login page's config/primus requests go directly to
-// the Ankama host even though they share the same pinned exit. Only the former
-// may preserve the pin when a dial fails.
 func gameSessionDestination(dest string) bool {
 	host := destinationHost(dest)
 	return host == "dofus.local" || host == "dofus.localhost"
@@ -1222,10 +1641,6 @@ func (p *ProxyServer) raceUpstreams(ctx context.Context, order []*url.URL, dest,
 	if err != nil {
 		return nil, nil, cmp.Or(err, fmt.Errorf("no upstream configured"))
 	}
-	// Racing never moves the pin. It is used to pick an egress when none exists yet, or to carry
-	// traffic that does not belong to the session. The session's address is decided by
-	// establishPin and changes only through recoverPin, when that address is dead and no game
-	// traffic remains.
 	return conn, order[idx], nil
 }
 
@@ -1257,16 +1672,12 @@ func (p *ProxyServer) doDial(ctx context.Context, dest string) (net.Conn, error)
 		p.exitMu.Unlock()
 		if !blocked {
 			if conn, _, err := p.dialViaExit(ctx, p.exitURL, dest, 6*time.Second); err == nil {
-				upstreamHealthy.Store(true)
 				return conn, nil
 			} else {
 				p.exitMu.Lock()
 				p.exitBlockedUntil = time.Now().Add(exitCooldown)
 				p.exitMu.Unlock()
-				upstreamHealthy.Store(false)
 				if isGameDestination(dest) {
-					// The fixed exit is the session's address. Falling through to the plain chain
-					// would move it, which is the kick this whole path exists to avoid.
 					log.Printf("[UPSTREAM] fixed exit %s unreachable (%v); refusing to dial %s over a different address", p.exitURL.Redacted(), err, dest)
 					return nil, fmt.Errorf("fixed exit %s unavailable; refusing to change the session's exit IP: %w", p.exitURL.Redacted(), err)
 				}
@@ -1285,13 +1696,11 @@ func (p *ProxyServer) doDial(ctx context.Context, dest string) (net.Conn, error)
 					time.Sleep(time.Duration(attempt) * 1500 * time.Millisecond)
 				}
 				if conn, _, dialErr := p.dialUpstreamAny(ctx, dest, 6*time.Second); dialErr == nil {
-					upstreamHealthy.Store(true)
 					return conn, nil
 				} else {
 					err = dialErr
 				}
 			}
-			upstreamHealthy.Store(false)
 			if p.allowDirect {
 				upstreamFallbackOnce.Do(func() {
 					log.Printf("[UPSTREAM] dial to %s via %s failed (%v); -allow-direct is set, so falling back to a DIRECT connection. Ankama will see this machine's real IP.",
@@ -1300,7 +1709,7 @@ func (p *ProxyServer) doDial(ctx context.Context, dest string) (net.Conn, error)
 				return p.dialDirect(ctx, dest)
 			}
 			upstreamFallbackOnce.Do(func() {
-				log.Printf("[UPSTREAM] dial to %s via %s failed (%v); refusing to fall back to a direct connection because that would expose the real IP. Start WARP in proxy mode (warp-cli mode proxy && warp-cli connect) and relaunch.",
+				log.Printf("[UPSTREAM] dial to %s via %s failed (%v); refusing to fall back to a direct connection because that would expose the real IP.",
 					dest, p.upstreamURL.Redacted(), err)
 			})
 			return nil, fmt.Errorf("upstream %s unavailable and direct dial disabled: %w", p.upstreamURL.Redacted(), err)
@@ -1314,8 +1723,6 @@ func (p *ProxyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if isLocalRequestHost(r.Host) {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/__cdn/"):
-			// Data plane: the page's <img> and XHR cannot attach a bearer.
-			// Exact Host + allowed Origin now, destination allowlist inside.
 			if !isLoopbackRequestHost(r.Host, p.port) || !isAllowedOrigin(r.Header.Get("Origin")) {
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
@@ -1323,8 +1730,6 @@ func (p *ProxyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.handleCDNRelay(w, r)
 			return
 		case r.URL.Path == "/__files" || r.URL.Path == "/__warm" || r.URL.Path == "/__delete":
-			// Admin routes: token required BEFORE dispatch. The old order
-			// served these unauthenticated, and /__warm was a full SSRF.
 			if !p.adminAuthorized(r) {
 				http.Error(w, "Proxy Authentication Required", http.StatusProxyAuthRequired)
 				return
@@ -1373,24 +1778,20 @@ func (p *ProxyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			s := p.telemetry.snapshot()
-			// One encoder for the wire document. `model` is user-supplied and used to
-			// be interpolated into a %s inside a JSON template: one quote in a model
-			// name produced an unparseable response. json.Marshal escapes it, and the
-			// schema in schema/proxy_telemetry.schema.json is what every reader checks.
-			document := ProxyTelemetryDocument{
-				Status:      "ok",
-				Port:        int64(p.port),
-				Model:       p.model,
-				RttMs:       s.lastRTTMs,
-				RttAvgMs:    s.avgRTTMs,
-				SentBytes:   int64(s.bytesSent),
-				RecvBytes:   int64(s.bytesRecv),
-				ConnsTotal:  int64(s.connsTotal),
-				ConnsFailed: int64(s.connsFailed),
-				ConnsActive: s.connsActive,
-				Timestamp:   time.Now().Unix(),
+			document := map[string]any{
+				"status":      "ok",
+				"port":        int64(p.port),
+				"model":       p.model,
+				"rtt_ms":      s.lastRTTMs,
+				"rtt_avg_ms":  s.avgRTTMs,
+				"sent_bytes":  int64(s.bytesSent),
+				"recv_bytes":  int64(s.bytesRecv),
+				"conns_total": int64(s.connsTotal),
+				"conns_failed": int64(s.connsFailed),
+				"conns_active": s.connsActive,
+				"timestamp":   time.Now().Unix(),
 			}
-			encoded, err := EncodeProxyTelemetryDocument(&document)
+			encoded, err := json.Marshal(document)
 			if err != nil {
 				http.Error(w, "telemetry encode failed", http.StatusInternalServerError)
 				return
@@ -1408,8 +1809,6 @@ func (p *ProxyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, `<!DOCTYPE html><html><head><title>Authorization Success</title></head><body><script>if(window.opener&&window.opener.__onDeepLinkCallback){window.opener.__onDeepLinkCallback(window.location.href);}window.location.href="dofustouch://authorized%s";</script><h2>Authorization Successful</h2><p>Redirecting back to Dofus Touch...</p></body></html>`, qs)
 		return
 	}
-	// Data plane. WebView2 cannot send Proxy-Authorization on CONNECT or an
-	// extra header on <img>, so the lock is the destination, not the token.
 	switch {
 	case r.Method == http.MethodConnect:
 		if !isAllowedDestination(r.Host) {
@@ -1431,7 +1830,7 @@ func (p *ProxyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (p *ProxyServer) auditOutboundIP() []byte {
 	errResp := func(msg, verdict string) []byte {
 		res, _ := json.Marshal(map[string]any{
-			"status": "error", "port": p.port, "model": p.model,
+			"status":  "error", "port": p.port, "model": p.model,
 			"message": msg, "verdict": verdict, "risk_score": 50,
 		})
 		return res
@@ -1469,7 +1868,7 @@ func (p *ProxyServer) auditOutboundIP() []byte {
 		riskScore, verdict = 45, "SUSPICIOUS_PUBLIC_PROXY"
 	}
 	res, _ := json.Marshal(map[string]any{
-		"status": "ok", "port": p.port, "model": p.model, "outbound_ip": info.Query,
+		"status":    "ok", "port": p.port, "model": p.model, "outbound_ip": info.Query,
 		"isp": info.ISP, "org": info.Org, "asn": info.AS, "country": info.Country, "city": info.City,
 		"is_cellular": info.Mobile, "is_hosting": info.Hosting, "is_proxy": info.Proxy,
 		"risk_score": riskScore, "verdict": verdict,
@@ -1477,15 +1876,24 @@ func (p *ProxyServer) auditOutboundIP() []byte {
 	return res
 }
 
-func tuneTCPConn(c net.Conn) { nptunnel.TuneTCPConn(c) }
+func tuneTCPConn(c net.Conn) {
+	_ = c.SetDeadline(time.Time{})
+	if tc, ok := c.(*net.TCPConn); ok {
+		_ = tc.SetKeepAlive(true)
+		_ = tc.SetKeepAlivePeriod(30 * time.Second)
+		_ = tc.SetNoDelay(true)
+	}
+}
 
-func halfCloseOrClose(c net.Conn) { nptunnel.HalfCloseOrClose(c) }
+func halfCloseOrClose(c net.Conn) {
+	if cw, ok := c.(closeWriter); ok {
+		_ = cw.CloseWrite()
+	} else {
+		_ = c.Close()
+	}
+}
 
-// tunnelPrelude carries the bytes the first-byte proof moved before full piping began.
-// They are written to their destinations first so no byte of the stream is lost.
-type tunnelPrelude = nptunnel.Prelude
-
-func (p *ProxyServer) pipeTunnel(clientConn net.Conn, clientBuf *bufio.ReadWriter, destConn net.Conn, tunnel *gameTunnel, pre *tunnelPrelude) {
+func (p *ProxyServer) pipeTunnel(clientConn net.Conn, clientBuf *bufio.ReadWriter, destConn net.Conn, tunnel *GameTunnel, pre *Prelude) {
 	tuneTCPConn(clientConn)
 	tuneTCPConn(destConn)
 	var sentBytes, recvBytes int64
@@ -1493,7 +1901,7 @@ func (p *ProxyServer) pipeTunnel(clientConn net.Conn, clientBuf *bufio.ReadWrite
 	copyDir := func(dst, src net.Conn, counter *int64, lead []byte, buffered *bufio.ReadWriter, touch func()) {
 		out := io.Writer(dst)
 		if tunnel != nil && touch != nil {
-			out = activityWriter{W: dst, Touch: touch}
+			out = ActivityWriter{W: dst, Touch: touch}
 		}
 		if len(lead) > 0 {
 			n, _ := out.Write(lead)
@@ -1528,63 +1936,61 @@ func (p *ProxyServer) pipeTunnel(clientConn net.Conn, clientBuf *bufio.ReadWrite
 	p.telemetry.recordClose(atomic.LoadInt64(&sentBytes), atomic.LoadInt64(&recvBytes))
 }
 
-// chainEgressIsFailoverable reports whether this relay chooses the session's exit from
-// the upstream chain. A fixed exit is the session's address by definition and is never
-// swapped; a direct path has no pin to move.
-func (p *ProxyServer) chainEgressIsFailoverable() bool {
-	return p.exitURL == nil && !p.allowDirect && p.upstreamURL != nil && len(p.upstreams) > 0
+func readClientPrelude(c net.Conn, clientBuf *bufio.ReadWriter) []byte {
+	return readClientPreludeRaw(c, clientBuf, firstClientPayloadWait)
 }
 
-// dialChainRoute mirrors the chain branch of doDial but reports the hop that carried the
-// CONNECT, so a tunnel that never answers can be re-pinned knowingly.
-func (p *ProxyServer) dialChainRoute(ctx context.Context, dest string) (net.Conn, *url.URL, error) {
-	var err error
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * 1500 * time.Millisecond)
-		}
-		var conn net.Conn
-		var hop *url.URL
-		if conn, hop, err = p.dialUpstreamAny(ctx, dest, 6*time.Second); err == nil {
-			upstreamHealthy.Store(true)
-			return conn, hop, nil
+func readClientPreludeRaw(c net.Conn, clientBuf *bufio.ReadWriter, firstWait time.Duration) []byte {
+	var out []byte
+	if clientBuf != nil && clientBuf.Reader.Buffered() > 0 {
+		n := clientBuf.Reader.Buffered()
+		b := make([]byte, n)
+		if _, err := io.ReadFull(clientBuf, b); err == nil {
+			out = b
 		}
 	}
-	upstreamHealthy.Store(false)
-	upstreamFallbackOnce.Do(func() {
-		log.Printf("[UPSTREAM] dial to %s via the chain failed (%v); refusing to fall back to a direct connection because that would expose the real IP.", dest, err)
-	})
-	return nil, nil, fmt.Errorf("upstream chain unavailable and direct dial disabled: %w", err)
+	if len(out) == 0 {
+		_ = c.SetReadDeadline(time.Now().Add(firstWait))
+		b := make([]byte, 8192)
+		n, _ := c.Read(b)
+		_ = c.SetReadDeadline(time.Time{})
+		if n > 0 {
+			out = b[:n]
+		}
+	}
+	if len(out) >= 5 && out[0] == 0x16 {
+		if need := 5 + int(binary.BigEndian.Uint16(out[3:5])); need > len(out) && need <= 5+18432 {
+			rest := make([]byte, need-len(out))
+			_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+			n, _ := io.ReadFull(c, rest)
+			_ = c.SetReadDeadline(time.Time{})
+			if n > 0 {
+				out = append(out, rest[:n]...)
+			}
+		}
+	}
+	return out
 }
 
-// readClientPrelude reads the client's opening payload. For a tunneled TLS connection
-// that is the ClientHello, and no upstream can answer before the whole record arrived:
-// after the first read, finish the record so the proof waits for an answer that can
-// actually come instead of timing out on a half-delivered handshake.
-func readClientPrelude(c net.Conn, clientBuf *bufio.ReadWriter) []byte {
-	return nptunnel.ReadClientPrelude(c, clientBuf, firstClientPayloadWait)
-}
-
-// proveRoute sends the client's opening bytes down an established tunnel and waits for
-// the first byte back. A CONNECT that only reached the proxy's front door looks the same
-// as a working one until this read: the proxy accepts, then forwards nothing.
 func proveRoute(destConn net.Conn, payload []byte) ([]byte, bool) {
-	return nptunnel.ProveRoute(destConn, payload, firstByteProveTimeout)
+	_ = destConn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	if _, err := destConn.Write(payload); err != nil {
+		return nil, false
+	}
+	_ = destConn.SetDeadline(time.Now().Add(firstByteProveTimeout))
+	buf := make([]byte, 8192)
+	n, _ := destConn.Read(buf)
+	_ = destConn.SetDeadline(time.Time{})
+	if n > 0 {
+		return buf[:n], true
+	}
+	return nil, false
 }
 
-// proveGameUpstream gates the session on a byte from the far side.
-//
-// A dead public proxy can complete the CONNECT — so every dial looks fine — and then
-// never forward the TLS handshake. The relay used to pin that hop, register the tunnel
-// as a live session, and leave the login page's config.json request to time out. That is
-// the "dofus.local says server busy" alert followed by a login screen that never
-// progresses. Until the first upstream byte nothing has been delivered to the server, so
-// changing the hop cannot split a session; after it, the pin is never touched.
-func (p *ProxyServer) proveGameUpstream(clientConn net.Conn, clientBuf *bufio.ReadWriter, destConn net.Conn, routed *url.URL, dest string) (net.Conn, *url.URL, *tunnelPrelude) {
+func (p *ProxyServer) proveGameUpstream(clientConn net.Conn, clientBuf *bufio.ReadWriter, destConn net.Conn, routed *url.URL, dest string) (net.Conn, *url.URL, *Prelude) {
 	first := readClientPrelude(clientConn, clientBuf)
-	pre := &tunnelPrelude{ToServer: first}
+	pre := &Prelude{ToServer: first}
 	if len(first) == 0 {
-		// The client has not spoken yet; there is nothing to prove and nothing to replay.
 		return destConn, routed, nil
 	}
 	if answer, ok := proveRoute(destConn, first); ok {
@@ -1597,8 +2003,6 @@ func (p *ProxyServer) proveGameUpstream(clientConn net.Conn, clientBuf *bufio.Re
 		next, winner, moved, err := p.recoverPin(ctx, dest, socksTarget, 6*time.Second, routed)
 		cancel()
 		if !moved {
-			// A proven game tunnel exists, so the exit is carrying the session. Moving it
-			// to rescue this one would risk the session that is working.
 			log.Printf("[UPSTREAM] %s has not answered the game handshake yet, but another game tunnel is live; keeping the pin", routed.Redacted())
 			return destConn, routed, pre
 		}
@@ -1656,7 +2060,7 @@ func (p *ProxyServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if !p.quiet && strings.Contains(dest, "ankama") {
 		log.Printf("[TUNNEL] CONNECT -> %s (%s)", dest, p.model)
 	}
-	var tunnel *gameTunnel
+	var tunnel *GameTunnel
 	if isGameDestination(dest) {
 		var release func()
 		tunnel, release = p.registerGameTunnelFor(dest)
@@ -1691,1828 +2095,11 @@ func (p *ProxyServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		_ = clientConn.Close()
 		return
 	}
-	var tunnel *gameTunnel
+	var tunnel *GameTunnel
 	if isGameDestination(r.Host) {
 		var release func()
 		tunnel, release = p.registerGameTunnelFor(r.Host)
 		defer release()
 	}
 	p.pipeTunnel(clientConn, clientBuf, destConn, tunnel, nil)
-}
-
-func atomicReplaceFile(src, dst string) error { return npcache.AtomicReplaceFile(src, dst) }
-
-func detectMimeType(path string) string { return npcache.DetectMimeType(path) }
-
-func (p *ProxyServer) getDisguiseContent() string {
-	p.disguiseOnce.Do(func() {
-		p.cachedDisguise = p.loadDisguiseFromDisk()
-		p.disguiseBytes = []byte(p.cachedDisguise)
-	})
-	return p.cachedDisguise
-}
-
-func (p *ProxyServer) injectDisguise(bodyBytes []byte) []byte {
-	code := p.getDisguiseContent()
-	injection := fmt.Sprintf("\n\t\t<script type=\"text/javascript\" src=\"http://10.0.2.2:%d/__disguise.js\"></script>\n", p.port)
-	if code != "" {
-		injection = "\n\t\t<script type=\"text/javascript\">\n" + code + "\n\t\t</script>\n"
-	}
-	dst := make([]byte, 0, len(bodyBytes)+len(injection)+14)
-	if loc := reHeadOpen.FindIndex(bodyBytes); loc != nil {
-		return append(append(append(dst, bodyBytes[:loc[1]]...), injection...), bodyBytes[loc[1]:]...)
-	}
-	if loc := reHeadClose.FindIndex(bodyBytes); loc != nil {
-		return append(append(append(dst, bodyBytes[:loc[0]]...), injection...), bodyBytes[loc[0]:]...)
-	}
-	wrapped := "<head>" + injection + "</head>"
-	if loc := reHtmlOpen.FindIndex(bodyBytes); loc != nil {
-		return append(append(append(dst, bodyBytes[:loc[1]]...), wrapped...), bodyBytes[loc[1]:]...)
-	}
-	return append(append(dst, wrapped...), bodyBytes...)
-}
-
-func (p *ProxyServer) loadDisguiseFromDisk() string {
-	exeDir := filepath.Dir(os.Args[0])
-	for _, c := range []string{
-		filepath.Join("scripts", "mobile-disguise.js"),
-		"mobile-disguise.js",
-		filepath.Join(os.Getenv("DOFUS_FARM_HOME"), "scripts", "mobile-disguise.js"),
-		filepath.Join(exeDir, "scripts", "mobile-disguise.js"),
-		filepath.Join(exeDir, "mobile-disguise.js"),
-	} {
-		b, err := os.ReadFile(c)
-		if err != nil || len(b) == 0 {
-			continue
-		}
-		var pairs []string
-		for _, kv := range [][2]string{
-			{"__DEVICE_SERIAL__", p.serial},
-			{"__DEVICE_UUID__", p.uuid},
-			{"__DEVICE_MODEL__", p.model},
-			{"__DEVICE_MANUFACTURER__", p.manufacturer},
-			{"__DEVICE_UA__", p.ua},
-			{"__DEVICE_GL_VENDOR__", p.glVendor},
-			{"__DEVICE_GL_RENDERER__", p.glRenderer},
-			{"__DEVICE_MAX_TEXTURE_SIZE__", p.maxTextureSize},
-		} {
-			if kv[1] != "" {
-				pairs = append(pairs, kv[0], kv[1])
-			}
-		}
-		if len(pairs) > 0 {
-			return strings.NewReplacer(pairs...).Replace(string(b))
-		}
-		return string(b)
-	}
-	return ""
-}
-
-func isLocalRequestHost(host string) bool {
-	h := strings.ToLower(host)
-	return h == "" || strings.HasPrefix(h, "127.0.0.1") || strings.HasPrefix(h, "localhost") || strings.HasPrefix(h, "[::1]")
-}
-
-// -- local control-plane guard ----------------------------------------------
-//
-// The relay has two planes and they need different locks:
-//
-//   * Admin routes (/__files, /__warm, /__delete, /__health, /__telemetry,
-//     /__audit) are called by this machine's own code, so they carry the
-//     per-run bearer token. The old dispatch ran /__files, /__warm and
-//     /__delete before the token check, which made them an unauthenticated
-//     local API -- and /__warm was a full SSRF (any URL with a cacheable
-//     extension reached the network).
-//
-//   * The proxy data plane (CONNECT, absolute-form HTTP, /__cdn/) is used by
-//     WebView2, which cannot attach Proxy-Authorization or an extra header to
-//     <img> requests. It is locked by a destination allowlist instead: the
-//     game only needs Ankama plus the OAuth providers, and a loopback-only
-//     bind keeps the rest of the network out.
-//
-// Both planes reject a Host that is not this listener (DNS rebinding) and an
-// Origin that is not an emulator origin.
-
-var extraAllowedHosts atomic.Value // map[string]struct{}
-
-func init() {
-	extraAllowedHosts.Store(map[string]struct{}{})
-}
-
-func setExtraAllowedHosts(raw string) {
-	hosts := map[string]struct{}{}
-	for _, part := range strings.Split(raw, ",") {
-		h := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(part, ".")))
-		if h != "" {
-			hosts[h] = struct{}{}
-		}
-	}
-	extraAllowedHosts.Store(hosts)
-}
-
-func isLoopbackBindHost(host string) bool {
-	host = strings.TrimSpace(strings.Trim(host, "[]"))
-	if host == "" {
-		return false // net/http treats "" as every interface
-	}
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-func isLoopbackRequestHost(host string, port int) bool {
-	host = strings.ToLower(strings.TrimSpace(host))
-	return host == fmt.Sprintf("127.0.0.1:%d", port) ||
-		host == fmt.Sprintf("localhost:%d", port) ||
-		host == fmt.Sprintf("[::1]:%d", port)
-}
-
-func isAllowedOrigin(origin string) bool {
-	if origin == "" {
-		return true
-	}
-	u, err := url.Parse(origin)
-	if err != nil {
-		return false
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return false
-	}
-	host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
-	switch host {
-	case "127.0.0.1", "localhost", "::1", "dofus.local", "dofus.localhost":
-		return true
-	case "ankama.com", "ankama-games.com", "dofus-touch.com":
-		return true
-	}
-	if strings.HasSuffix(host, ".ankama.com") ||
-		strings.HasSuffix(host, ".ankama-games.com") ||
-		strings.HasSuffix(host, ".dofus-touch.com") {
-		return true
-	}
-	return false
-}
-
-var oauthAllowedDomains = func() []string {
-	if env := os.Getenv("DOFUS_OAUTH_ALLOWED_DOMAINS"); env != "" {
-		var res []string
-		for _, p := range strings.Split(env, ",") {
-			if s := strings.TrimSpace(p); s != "" {
-				res = append(res, s)
-			}
-		}
-		if len(res) > 0 {
-			return res
-		}
-	}
-	return []string{
-		"." + "google.com", "." + "gstatic.com", "." + "googleusercontent.com", "." + "googleapis.com",
-		".apple.com", ".icloud.com", ".facebook.com", ".fbcdn.net",
-	}
-}()
-
-func isAllowedDestinationHost(host string) bool {
-	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
-	if host == "" {
-		return false
-	}
-	if host == "dofus.local" || host == "dofus.localhost" {
-		return true
-	}
-	// Ankama: the game socket, login, assets and web shop.
-	switch host {
-	case "ankama.com", "ankama-games.com", "dofus-touch.com":
-		return true
-	}
-	for _, suffix := range []string{
-		".ankama.com", ".ankama-games.com", ".dofus-touch.com",
-	} {
-		if strings.HasSuffix(host, suffix) {
-			return true
-		}
-	}
-	for _, suffix := range oauthAllowedDomains {
-		if strings.HasSuffix(host, suffix) {
-			return true
-		}
-	}
-	if hosts, _ := extraAllowedHosts.Load().(map[string]struct{}); hosts != nil {
-		if _, ok := hosts[host]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-func isAllowedDestination(dest string) bool {
-	return isAllowedDestinationHost(destinationHost(dest))
-}
-
-// isAllowedAssetURL is the /__warm and /__cdn/ target check. It is stricter
-// than isCacheAssetURL: that function only looks at the extension, so
-// http://127.0.0.1:8890/__warm?u=http://169.254.169.254/latest/meta-data.json
-// passed it and the relay fetched the URL for the caller.
-func isAllowedAssetURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil {
-		return false
-	}
-	if u.Scheme != "https" && u.Scheme != "http" {
-		return false
-	}
-	return isCdnAssetHost(u.Hostname()) || isStaticAnkamaHost(u.Hostname())
-}
-
-func constantTimeTokenMatch(supplied, token string) bool {
-	if token == "" || supplied == "" {
-		return false
-	}
-	if subtle.ConstantTimeCompare([]byte(supplied), []byte("Bearer "+token)) == 1 {
-		return true
-	}
-	return subtle.ConstantTimeCompare([]byte(supplied), []byte(token)) == 1
-}
-
-func (p *ProxyServer) adminAuthorized(r *http.Request) bool {
-	if !isLoopbackRequestHost(r.Host, p.port) {
-		return false
-	}
-	if !isAllowedOrigin(r.Header.Get("Origin")) {
-		return false
-	}
-	supplied := cmp.Or(
-		r.Header.Get("Proxy-Authorization"),
-		r.Header.Get("Authorization"),
-		r.Header.Get("X-Proxy-Token"),
-	)
-	return constantTimeTokenMatch(supplied, p.authToken)
-}
-
-// appDataDir resolves the per-user data folder the same way the C# host and
-// the Python services do. It used to be LOCALAPPDATA-only, so on Linux the
-// relay found no token at all and refused every admin route while the host was
-// happily minting one in ~/.local/share/DofusFarm.
-func appDataDir() string {
-	if v := strings.TrimSpace(os.Getenv("DOFUS_APP_DATA_ROOT")); v != "" {
-		return v
-	}
-	if v := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); v != "" {
-		return filepath.Join(v, "DofusFarm")
-	}
-	if runtime.GOOS == "windows" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			return filepath.Join(home, "AppData", "Local", "DofusFarm")
-		}
-		return ""
-	}
-	if v := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); v != "" {
-		return filepath.Join(v, "DofusFarm")
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".local", "share", "DofusFarm")
-	}
-	return ""
-}
-
-func readLocalSecret() string {
-	if v := strings.TrimSpace(os.Getenv("DOFUS_RUN_TOKEN")); v != "" {
-		return v
-	}
-	dir := appDataDir()
-	if dir == "" {
-		return ""
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "local_secret"))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(data))
-}
-
-func isCdnAssetHost(host string) bool {
-	if h, _, ok := strings.Cut(host, ":"); ok {
-		host = h
-	}
-	host = strings.ToLower(host)
-	return host == "cdn.ankama.com" || host == "cdn.ankama-games.com" ||
-		strings.HasSuffix(host, ".cdn.ankama.com") || strings.HasSuffix(host, ".cdn.ankama-games.com")
-}
-
-func isStaticAnkamaHost(host string) bool {
-	if h, _, ok := strings.Cut(host, ":"); ok {
-		host = h
-	}
-	return strings.EqualFold(host, "static.ankama.com")
-}
-
-func isVolatileCacheURL(u string) bool {
-	if strings.Contains(u, "production-login") {
-		return true
-	}
-	if i := strings.IndexAny(u, "?#"); i != -1 {
-		u = u[:i]
-	}
-	return strings.HasSuffix(u, "/config.json") || strings.HasSuffix(u, "/getLanguage.json") || strings.HasSuffix(u, "/version.json")
-}
-
-func isEmulatorOrigin(v string) bool {
-	l := strings.ToLower(v)
-	return v == "" || strings.Contains(l, "dofus.local") || strings.Contains(l, "localhost") ||
-		strings.Contains(l, "127.0.0.1") || strings.HasPrefix(l, "file:")
-}
-
-func (p *ProxyServer) applyHotlinkHeaders(h http.Header, host string) {
-	if !isCdnAssetHost(host) {
-		return
-	}
-	if ref := h.Get("Referer"); ref != "" && isEmulatorOrigin(ref) {
-		h.Set("Referer", p.referer)
-	}
-	if org := h.Get("Origin"); org != "" && isEmulatorOrigin(org) {
-		h.Set("Origin", p.refererRoot)
-	}
-}
-
-func (p *ProxyServer) assetCachePath(target string) string {
-	return npcache.AssetPath(p.cacheDir, target)
-}
-
-func setLongAssetCacheHeaders(h http.Header) {
-	h.Set("Cache-Control", "public, max-age=604800, immutable")
-}
-
-// isJSONAssetURL reports whether an asset path names a JSON document.
-func isJSONAssetURL(u string) bool {
-	if i := strings.IndexAny(u, "?#"); i != -1 {
-		u = u[:i]
-	}
-	return strings.HasSuffix(strings.ToLower(u), ".json")
-}
-
-// setAssetCacheHeaders chooses the browser cache policy for a relayed asset.
-//
-// Binary assets are versioned by their CDN path and safe to pin for a week.
-// JSON is not: on 2026-11-21 the relay answered a map request with a 200 and a
-// zero-byte body, and Chromium pinned that under `immutable` for 604800 s. The
-// loader could not parse it, deleted its copy, asked again, and was handed the
-// same empty 200 from cache without any request reaching the relay -- so the
-// map body stayed empty no matter how often the client retried. A response the
-// client cannot validate must never be marked immutable. The relay keeps its
-// own disk cache and answers in ~0 ms, so revalidation costs one loopback hop.
-func setAssetCacheHeaders(h http.Header, targetStr string, contentLength int64) {
-	if contentLength == 0 || isJSONAssetURL(targetStr) {
-		h.Set("Cache-Control", "no-store")
-		return
-	}
-	setLongAssetCacheHeaders(h)
-}
-
-// setCORSHeaders answers CORS for THIS request. A wildcard origin is not legal when the browser is
-// sending credentials, and the game does send them: its map XHR sets withCredentials, so "*" made
-// Chromium discard a response the relay had already served with 200 OK. The page then reports
-// status 0 and the request never appears in the relay's log at all -- which is how the 2026-11-04
-// black screen hid: a "network failure" that no server could observe. Only an emulator origin is
-// echoed; an anonymous or foreign request gets no CORS grant at all (and the upstream header, if
-// any, is left untouched by the caller).
-func setCORSHeaders(h http.Header, r *http.Request, methods string) {
-	origin := ""
-	if r != nil {
-		origin = strings.TrimSpace(r.Header.Get("Origin"))
-	}
-	if origin == "" || !isAllowedOrigin(origin) {
-		return
-	}
-	h.Set("Access-Control-Allow-Origin", origin)
-	h.Set("Access-Control-Allow-Credentials", "true")
-	h.Set("Vary", "Origin")
-	reqHeaders := ""
-	if r != nil {
-		reqHeaders = strings.TrimSpace(r.Header.Get("Access-Control-Request-Headers"))
-	}
-	if reqHeaders == "" {
-		// A concrete list, because "*" is refused once credentials are in play.
-		reqHeaders = "Content-Type, Range, X-Requested-With, Accept, Authorization"
-	}
-	h.Set("Access-Control-Allow-Headers", reqHeaders)
-	h.Set("Access-Control-Allow-Methods", methods)
-}
-
-func (p *ProxyServer) serveCachedAsset(w http.ResponseWriter, r *http.Request, cacheFilePath, fallbackPath string) (served bool) {
-	defer func() {
-		if served {
-			atomic.AddUint64(&p.cacheHits, 1)
-		} else {
-			atomic.AddUint64(&p.cacheMisses, 1)
-		}
-	}()
-	fi, err := os.Stat(cacheFilePath)
-	if err != nil {
-		return false
-	}
-	if fi.Size() <= 0 {
-		// A zero-byte cache file is a download that failed and was committed
-		// as if it had succeeded. Serving it hands the loader an empty 200 it
-		// cannot distinguish from a real asset, so treat it as a miss and drop
-		// it; the fetch below will repopulate it from upstream.
-		_ = os.Remove(cacheFilePath)
-		_ = os.Remove(cacheFilePath + ".meta")
-		return false
-	}
-	if time.Since(fi.ModTime()) > assetCacheTTL {
-		_ = os.Remove(cacheFilePath)
-		_ = os.Remove(cacheFilePath + ".meta")
-		return false
-	}
-	f, err := os.Open(cacheFilePath)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	h := w.Header()
-	setCORSHeaders(h, r, "GET, POST, OPTIONS, HEAD")
-	setAssetCacheHeaders(h, fallbackPath, fi.Size())
-	metaBytes, _ := os.ReadFile(cacheFilePath + ".meta")
-	if mimeType := cmp.Or(strings.TrimSpace(string(metaBytes)), detectMimeType(fallbackPath)); mimeType != "" {
-		h.Set("Content-Type", mimeType)
-	}
-	http.ServeContent(w, r, fallbackPath, fi.ModTime(), f)
-	return true
-}
-
-// bestEffortTee writes to the client first and mirrors into the cache file
-// second. A cache write failure is recorded and otherwise ignored: the cache is
-// an optimization, the response is the contract.
-type bestEffortTee struct {
-	client io.Writer
-	cache  io.Writer
-	caught error
-}
-
-func (t *bestEffortTee) Write(p []byte) (int, error) {
-	n, err := t.client.Write(p)
-	if n > 0 && t.caught == nil && t.cache != nil {
-		if _, cerr := t.cache.Write(p[:n]); cerr != nil {
-			t.caught = cerr
-		}
-	}
-	return n, err
-}
-
-// openCacheTemp creates the staging file for a cache entry, or returns a nil
-// file when the budget is under pressure or the temp file cannot be created.
-// A nil file means "serve the body, skip the copy" -- never "serve less".
-func (p *ProxyServer) openCacheTemp(targetStr, cacheFilePath string, expectedLen int64) (*os.File, string) {
-	if p.cacheBudget != nil && p.cacheBudget.ShedOrBypass(expectedLen) {
-		p.prefetchLog("[BUDGET] high watermark crossed (%d/%d bytes); bypassing cache for %s",
-			p.cacheBudget.Used(), p.cacheBudget.Max(), targetStr)
-		return nil, ""
-	}
-	tmpPath := fmt.Sprintf("%s.%d.%d.tmp", cacheFilePath, os.Getpid(), time.Now().UnixNano())
-	f, err := os.Create(tmpPath)
-	if err != nil {
-		p.prefetchLog("[CACHE] temp create failed for %s: %v", targetStr, err)
-		return nil, ""
-	}
-	return f, tmpPath
-}
-
-// storeCacheEntry streams one asset to the client and, when it can, keeps a
-// copy in the relay's disk cache.
-//
-// The body reaching the client is never shortened. The budget used to reserve
-// the declared (or nominal) size per copy and answer `strings.NewReader("")`
-// once the reserve failed, so two concurrent streams could exhaust 200 MB and
-// the next map request came back as a 200 with zero bytes and no error -- which
-// the browser then cached as an immutable asset. Pressure now only decides
-// whether the second copy is worth writing; the client always gets every byte.
-func (p *ProxyServer) storeCacheEntry(targetStr, assetPath, cacheFilePath, ct string, r io.Reader, expectedLen int64, dst io.Writer) error {
-	tf, tmpPath := p.openCacheTemp(targetStr, cacheFilePath, expectedLen)
-	if tf == nil && dst == nil {
-		return fmt.Errorf("no cache writer and no client writer for %s", targetStr)
-	}
-
-	var written int64
-	var copyErr error
-	var cacheErr error
-	switch {
-	case tf == nil:
-		written, copyErr = npcache.CopyBounded(dst, r, p.cacheBudget, p.cachePool, expectedLen)
-	case dst == nil:
-		written, copyErr = npcache.CopyBounded(tf, r, p.cacheBudget, p.cachePool, expectedLen)
-	default:
-		tee := &bestEffortTee{client: dst, cache: tf}
-		written, copyErr = npcache.CopyBounded(tee, r, p.cacheBudget, p.cachePool, expectedLen)
-		cacheErr = tee.caught
-	}
-	if tf != nil {
-		if cerr := tf.Close(); cerr != nil && cacheErr == nil {
-			cacheErr = cerr
-		}
-	}
-
-	if tf == nil {
-		// Nothing was meant to be stored; report only what the client saw.
-		return copyErr
-	}
-	if copyErr != nil || cacheErr != nil || written == 0 || (expectedLen > 0 && written < expectedLen) {
-		_ = os.Remove(tmpPath)
-		if copyErr != nil {
-			return copyErr
-		}
-		return fmt.Errorf("cache copy: err=%v cacheErr=%v written=%d contentLength=%d", copyErr, cacheErr, written, expectedLen)
-	}
-	if err := atomicReplaceFile(tmpPath, cacheFilePath); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if ct != "" {
-		if err := os.WriteFile(cacheFilePath+".meta", []byte(ct), 0644); err != nil {
-			log.Printf("[PROXY] write cache meta: %v", err)
-		}
-	}
-	p.mirrorCachedFile(targetStr, cacheFilePath)
-	if assetPath != "" {
-		if id := mapJSONID(assetPath); id > 0 {
-			p.scheduleMapPrefetch(targetStr, id)
-		}
-	}
-	return nil
-}
-
-func mirrorRelPath(target string) string { return npcache.MirrorRelPath(target) }
-
-func (p *ProxyServer) mirrorPathFor(target string) string {
-	return npcache.MirrorPathFor(p.cacheDir, target)
-}
-
-func (p *ProxyServer) mirrorCachedFile(target, cacheFilePath string) {
-	mirror := p.mirrorPathFor(target)
-	if mirror == "" {
-		return
-	}
-	if _, err := os.Stat(mirror); err == nil {
-		return
-	}
-	if os.MkdirAll(filepath.Dir(mirror), 0755) != nil {
-		return
-	}
-	rel := mirrorRelPath(target)
-	if os.Link(cacheFilePath, mirror) == nil {
-		p.mirrorIndexAdd(rel)
-		return
-	}
-	in, err := os.Open(cacheFilePath)
-	if err != nil {
-		return
-	}
-	defer in.Close()
-	out, err := os.Create(mirror)
-	if err != nil {
-		return
-	}
-	if _, err := npcache.CopyBounded(out, in, p.cacheBudget, p.cachePool, 0); err != nil {
-		_ = out.Close()
-		_ = os.Remove(mirror)
-		return
-	}
-	_ = out.Close()
-	p.mirrorIndexAdd(rel)
-}
-
-func (p *ProxyServer) mirrorIndexAdd(rel string) {
-	if rel == "" {
-		return
-	}
-	p.mirrorMu.Lock()
-	if p.mirrorBuilt && p.mirrorIndex != nil {
-		p.mirrorIndex[rel] = struct{}{}
-	}
-	p.mirrorMu.Unlock()
-}
-
-func (p *ProxyServer) mirrorIndexSnapshot() []string {
-	p.mirrorMu.Lock()
-	defer p.mirrorMu.Unlock()
-	if !p.mirrorBuilt {
-		p.mirrorIndex = make(map[string]struct{}, 4096)
-		root := filepath.Join(p.cacheDir, "files")
-		_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-			if err == nil && info != nil && !info.IsDir() {
-				if rel, relErr := filepath.Rel(root, path); relErr == nil {
-					p.mirrorIndex[filepath.ToSlash(rel)] = struct{}{}
-				}
-			}
-			return nil
-		})
-		p.mirrorBuilt = true
-	}
-	out := make([]string, 0, len(p.mirrorIndex))
-	for rel := range p.mirrorIndex {
-		out = append(out, rel)
-	}
-	slices.Sort(out)
-	return out
-}
-
-func (p *ProxyServer) handleAssetStore(w http.ResponseWriter, r *http.Request) {
-	h := w.Header()
-	setCORSHeaders(h, r, "GET, OPTIONS")
-	h.Set("Cache-Control", "no-store")
-	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	switch r.URL.Path {
-	case "/__files":
-		payload, err := json.Marshal(p.mirrorIndexSnapshot())
-		if err != nil {
-			http.Error(w, "encode error", http.StatusInternalServerError)
-			return
-		}
-		h.Set("Content-Type", "application/json")
-		if len(payload) > 32<<10 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-			h.Set("Content-Encoding", "gzip")
-			w.WriteHeader(http.StatusOK)
-			gz := gzip.NewWriter(w)
-			_, _ = gz.Write(payload)
-if err := gz.Close(); err != nil {
-		log.Printf("[PROXY] close gzip: %v", err)
-}
-			return
-		}
-		_, _ = w.Write(payload)
-	case "/__warm":
-		target := r.URL.Query().Get("u")
-		if !isCacheAssetURL(target) || !isAllowedAssetURL(target) {
-			http.Error(w, "Bad target", http.StatusBadRequest)
-			return
-		}
-		if !p.quiet {
-			log.Printf("[WARM] %s", target)
-		}
-		ok, already, status, errText := p.warmAssetCacheDetail(r.Context(), target)
-		h.Set("Content-Type", "application/json")
-		if !ok {
-			p.prefetchLog("[WARM] failed status=%d err=%q %s", status, errText, target)
-			w.WriteHeader(http.StatusBadGateway)
-			_, _ = fmt.Fprintf(w, `{"ok":false,"status":%d,"err":%q}`, status, errText)
-			return
-		}
-		p.requestLog("WARM %s", target)
-		if u, err := url.Parse(target); err == nil {
-			if id := mapJSONID(u.Path); id > 0 {
-				p.scheduleMapPrefetch(target, id)
-			}
-		}
-		_, _ = fmt.Fprintf(w, `{"ok":true,"cached":%t}`, already)
-	case "/__delete":
-		needle := strings.Trim(r.URL.Query().Get("p"), "/")
-		if needle == "" || strings.Contains(needle, "..") {
-			http.Error(w, "Bad path", http.StatusBadRequest)
-			return
-		}
-		removed := 0
-		for _, rel := range p.mirrorIndexSnapshot() {
-			if rel != needle && !strings.HasSuffix(rel, "/"+needle) {
-				continue
-			}
-			_ = os.Remove(filepath.Join(p.cacheDir, "files", filepath.FromSlash(rel)))
-			cp := p.assetCachePath("https://" + rel)
-			_ = os.Remove(cp)
-			_ = os.Remove(cp + ".meta")
-			p.mirrorMu.Lock()
-			delete(p.mirrorIndex, rel)
-			p.mirrorMu.Unlock()
-			removed++
-		}
-		h.Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"ok":true,"removed":%d}`, removed)
-	default:
-		http.Error(w, "Not Found", http.StatusNotFound)
-	}
-}
-
-func (p *ProxyServer) loadModsIfChanged() {
-	if p.modsDir == "" {
-		return
-	}
-	p.modsMu.Lock()
-	defer p.modsMu.Unlock()
-	if time.Since(p.modsChecked) < 2*time.Second {
-		return
-	}
-	p.modsChecked = time.Now()
-	rulesPath := filepath.Join(p.modsDir, "rules.json")
-	fi, err := os.Stat(rulesPath)
-	if err != nil {
-		if len(p.modsRules) > 0 {
-			p.modsRules, p.modsRes = nil, nil
-			log.Printf("[MODS] rules.json removed; mods disabled")
-		}
-		return
-	}
-	if fi.ModTime().Equal(p.modsRulesMod) {
-		return
-	}
-	loaded, err := nppatch.Load(rulesPath)
-	if err != nil {
-		log.Printf("[MODS] rules.json parse error: %v", err)
-		return
-	}
-	p.modsRules, p.modsRes, p.modsRulesMod = loaded.Rules, loaded.Regex, loaded.Mod
-	log.Printf("[MODS] loaded %d rule(s) from %s", len(loaded.Rules), rulesPath)
-}
-
-func (p *ProxyServer) applyModRules(w http.ResponseWriter, r *http.Request, targetStr string) bool {
-	if p.modsDir == "" {
-		return false
-	}
-	p.loadModsIfChanged()
-	p.modsMu.Lock()
-	rules, res := p.modsRules, p.modsRes
-	p.modsMu.Unlock()
-	for i, rule := range rules {
-		if i >= len(res) || res[i] == nil || !res[i].MatchString(targetStr) {
-			continue
-		}
-		switch rule.Action {
-		case "block":
-			status := rule.Status
-			if status < 100 || status > 599 {
-				status = http.StatusNoContent
-			}
-			w.WriteHeader(status)
-			p.requestLog("MODBLOCK %d %s", status, targetStr)
-			return true
-		case "override":
-			if p.serveModOverride(w, r, rule, targetStr) {
-				return true
-			}
-		case "patch", "replace":
-			if p.serveModPatched(w, r, rule, targetStr) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (p *ProxyServer) serveModOverride(w http.ResponseWriter, r *http.Request, rule modRule, targetStr string) bool {
-	full, ok := nppatch.SafeModFile(p.modsDir, rule.File)
-	if !ok {
-		p.prefetchLog("[MODS] override rule for %s has invalid file %q", targetStr, rule.File)
-		return false
-	}
-	f, err := os.Open(full)
-	if err != nil {
-		p.prefetchLog("[MODS] override file missing: %s", full)
-		return false
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || fi.IsDir() {
-		return false
-	}
-	h := w.Header()
-	setCORSHeaders(h, r, "GET, HEAD, OPTIONS")
-	setAssetCacheHeaders(h, targetStr, fi.Size())
-	if ct := cmp.Or(rule.ContentType, detectMimeType(full)); ct != "" {
-		h.Set("Content-Type", ct)
-	}
-	http.ServeContent(w, r, filepath.Base(full), fi.ModTime(), f)
-	p.requestLog("MODOVER %s", targetStr)
-	return true
-}
-
-func (p *ProxyServer) serveModPatched(w http.ResponseWriter, r *http.Request, rule modRule, targetStr string) bool {
-	cacheFilePath := p.assetCachePath(targetStr)
-	if _, err := os.Stat(cacheFilePath); err != nil {
-		if ok, _, status, errText := p.warmAssetCacheDetail(r.Context(), targetStr); !ok {
-			p.prefetchLog("[MODS] patch base fetch failed status=%d err=%q %s", status, errText, targetStr)
-			return false
-		}
-	}
-	h := w.Header()
-	setCORSHeaders(h, r, "GET, HEAD, OPTIONS")
-	setAssetCacheHeaders(h, targetStr, -1)
-	metaBytes, _ := os.ReadFile(cacheFilePath + ".meta")
-	baseCT := strings.TrimSpace(string(metaBytes))
-
-	// "replace" streams the cached file through a bounded find/replace window:
-	// multi-megabyte bundles never have to be materialized just to swap a token.
-	if rule.Action == "replace" && rule.Find != "" {
-		h.Set("Content-Type", cmp.Or(rule.ContentType, baseCT, "application/octet-stream"))
-		w.WriteHeader(http.StatusOK)
-		if r.Method == http.MethodHead {
-			return true
-		}
-		f, err := os.Open(cacheFilePath)
-		if err != nil {
-			p.prefetchLog("[MODREPLACE] open %s: %v", targetStr, err)
-			return false
-		}
-		defer f.Close()
-		n, err := nppatch.StreamReplace(w, f, rule.Find, rule.Replace, nppatch.MaxJSONPatchBytes)
-		p.prefetchLog("[MODREPLACE] %s wrote=%d bytes err=%v", targetStr, n, err)
-		return err == nil
-	}
-
-	body, ct, ok := p.patchedAssetBody(r.Context(), targetStr, rule)
-	if !ok {
-		return false
-	}
-	h.Set("Content-Type", cmp.Or(rule.ContentType, ct, baseCT, "application/json"))
-	h.Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = w.Write(body)
-	}
-	p.requestLog("MODPATCH %s (%d bytes)", targetStr, len(body))
-	return true
-}
-
-func readFileLimited(path string, maxBytes int64) ([]byte, error) {
-	return npcache.ReadFileLimited(path, maxBytes)
-}
-
-func (p *ProxyServer) patchedAssetBody(ctx context.Context, targetStr string, rule modRule) ([]byte, string, bool) {
-	cacheFilePath := p.assetCachePath(targetStr)
-	if _, err := os.Stat(cacheFilePath); err != nil {
-		if ok, _, status, errText := p.warmAssetCacheDetail(ctx, targetStr); !ok {
-			p.prefetchLog("[MODS] patch base fetch failed status=%d err=%q %s", status, errText, targetStr)
-			return nil, "", false
-		}
-	}
-	// JSON documents are parsed as a tree only under a hard byte cap; oversized
-	// assets are rejected rather than parsed unbounded.
-	raw, err := readFileLimited(cacheFilePath, nppatch.MaxJSONPatchBytes)
-	if err != nil {
-		return nil, "", false
-	}
-	metaBytes, _ := os.ReadFile(cacheFilePath + ".meta")
-	ct := strings.TrimSpace(string(metaBytes))
-	out, err := nppatch.ApplyJSONPatch(raw, rule.Patch)
-	if err != nil {
-		p.prefetchLog("[MODS] patch apply failed %s: %v", targetStr, err)
-		return nil, "", false
-	}
-	return out, ct, true
-}
-func (p *ProxyServer) newCDNRequest(ctx context.Context, method, targetStr string, src http.Header) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, method, targetStr, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", p.ua)
-	req.Header.Set("Referer", p.referer)
-	req.Header.Set("Origin", p.refererRoot)
-	req.Header.Set("Accept", "*/*")
-	for _, k := range []string{"Cookie", "Range", "If-None-Match", "If-Modified-Since"} {
-		if v := src.Get(k); v != "" {
-			req.Header.Set(k, v)
-		}
-	}
-	return req, nil
-}
-
-func (p *ProxyServer) tryServeCached(w http.ResponseWriter, r *http.Request, targetStr, assetPath, cacheFilePath string) bool {
-	if !p.serveCachedAsset(w, r, cacheFilePath, assetPath) {
-		return false
-	}
-	p.mirrorCachedFile(targetStr, cacheFilePath)
-	if id := mapJSONID(assetPath); id > 0 {
-		p.scheduleMapPrefetch(targetStr, id)
-	}
-	return true
-}
-
-// stripCacheGeneration removes the `bv` tag the client appends to JSON URLs.
-// The tag exists only to give the browser a URL that a poisoned cache entry
-// cannot match; the relay's disk cache and mirror stay keyed on the clean asset
-// URL, so nothing is re-downloaded upstream.
-func stripCacheGeneration(rawQuery string) string {
-	if rawQuery == "" || !strings.Contains(rawQuery, "bv") {
-		return rawQuery
-	}
-	parts := strings.Split(rawQuery, "&")
-	kept := parts[:0]
-	for _, part := range parts {
-		if part == "bv" || strings.HasPrefix(part, "bv=") {
-			continue
-		}
-		kept = append(kept, part)
-	}
-	return strings.Join(kept, "&")
-}
-
-func (p *ProxyServer) handleCDNRelay(w http.ResponseWriter, r *http.Request) {
-	setCORSHeaders(w.Header(), r, "GET, HEAD, OPTIONS")
-	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	rest := strings.TrimPrefix(r.URL.Path, "/__cdn/")
-	if rest == "" || rest == "__probe" {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	slash := strings.IndexByte(rest, '/')
-	if slash <= 0 {
-		http.Error(w, "Bad relay target", http.StatusBadRequest)
-		return
-	}
-	host, assetPath := rest[:slash], rest[slash:]
-	if !isCdnAssetHost(host) && !isStaticAnkamaHost(host) {
-		http.Error(w, "Host not allowed", http.StatusForbidden)
-		return
-	}
-	targetStr := "https://" + host + assetPath
-	if q := stripCacheGeneration(r.URL.RawQuery); q != "" {
-		targetStr += "?" + q
-	}
-	if !isAllowedAssetURL(targetStr) {
-		http.Error(w, "Host not allowed", http.StatusForbidden)
-		return
-	}
-	if p.applyModRules(w, r, targetStr) {
-		return
-	}
-	reqStart := time.Now()
-	var cacheFilePath string
-	if p.cacheDir != "" && isCacheAssetURL(targetStr) && !isVolatileCacheURL(targetStr) {
-		cacheFilePath = p.assetCachePath(targetStr)
-		if p.tryServeCached(w, r, targetStr, assetPath, cacheFilePath) {
-			if !p.quiet {
-				log.Printf("[RELAY] HIT %s", targetStr)
-			}
-			p.requestLog("HIT %s", targetStr)
-			return
-		}
-	}
-	if status, bad := p.neg.Hit(targetStr); bad {
-		setCORSHeaders(w.Header(), r, "GET, HEAD, OPTIONS")
-		w.WriteHeader(status)
-		p.requestLog("%d 0ms negative-cache %s", status, targetStr)
-		return
-	}
-	outReq, err := p.newCDNRequest(r.Context(), r.Method, targetStr, r.Header)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	atomic.AddInt64(&p.clientInflight, 1)
-	defer atomic.AddInt64(&p.clientInflight, -1)
-	resp, err := p.client.Do(outReq)
-	if err != nil {
-		p.requestLog("ERR %dms %s (%v)", time.Since(reqStart).Milliseconds(), targetStr, err)
-		http.Error(w, "Relay Error: "+err.Error(), http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-
-	wh := w.Header()
-	copyHeaderFiltered(wh, resp.Header, hopRespHeaders)
-	setCORSHeaders(wh, r, "GET, HEAD, OPTIONS")
-	switch resp.StatusCode {
-	case http.StatusOK:
-		setAssetCacheHeaders(wh, targetStr, resp.ContentLength)
-		p.neg.Clear(targetStr)
-	case http.StatusForbidden, http.StatusNotFound:
-		p.neg.Store(targetStr, resp.StatusCode)
-	}
-	if !p.quiet {
-		log.Printf("[RELAY] %d %s", resp.StatusCode, targetStr)
-	}
-	p.requestLog("%d %dms %s", resp.StatusCode, time.Since(reqStart).Milliseconds(), targetStr)
-	w.WriteHeader(resp.StatusCode)
-	if cacheFilePath == "" || resp.StatusCode != http.StatusOK || r.Method != http.MethodGet {
-		buf := bufPool.Get().([]byte)
-		_, _ = io.CopyBuffer(w, resp.Body, buf)
-		bufPool.Put(buf)
-		return
-	}
-if err := p.storeCacheEntry(targetStr, assetPath, cacheFilePath, resp.Header.Get("Content-Type"), resp.Body, resp.ContentLength, w); err != nil {
-		log.Printf("[PROXY] store cache entry: %v", err)
-}
-}
-
-func (p *ProxyServer) warmAssetCache(ctx context.Context, target string) (bool, bool) {
-	ok, already, _, _ := p.warmAssetCacheDetail(ctx, target)
-	return ok, already
-}
-
-func (p *ProxyServer) warmAssetCacheDetail(ctx context.Context, target string) (bool, bool, int, string) {
-	if p.cacheDir == "" || !isCacheAssetURL(target) || !isAllowedAssetURL(target) || isVolatileCacheURL(target) {
-		return false, false, 0, "not cacheable"
-	}
-	cacheFilePath := p.assetCachePath(target)
-	if fi, err := os.Stat(cacheFilePath); err == nil {
-		if time.Since(fi.ModTime()) <= assetCacheTTL {
-			p.mirrorCachedFile(target, cacheFilePath)
-			return true, true, 200, ""
-		}
-		_ = os.Remove(cacheFilePath)
-		_ = os.Remove(cacheFilePath + ".meta")
-	}
-	if st, bad := p.neg.Hit(target); bad {
-		return false, false, st, "negative-cached (recent upstream 4xx)"
-	}
-	type warmRes struct {
-		claimed atomic.Bool
-		ok      bool
-		status  int
-		errTxt  string
-	}
-	ch := p.warmSF.DoChan(target, func() (any, error) {
-		req, err := p.newCDNRequest(context.WithoutCancel(ctx), http.MethodGet, target, http.Header{})
-		if err != nil {
-			return &warmRes{ok: false, status: 0, errTxt: "request: " + err.Error()}, nil
-		}
-		for i := 0; i < 100 && atomic.LoadInt64(&p.clientInflight) > 0; i++ {
-			if !sleepCtx(ctx, 50*time.Millisecond) {
-				return &warmRes{ok: false, status: 0, errTxt: "canceled while yielding to client traffic"}, nil
-			}
-		}
-		resp, err := p.client.Do(req)
-		if err != nil {
-			return &warmRes{ok: false, status: 0, errTxt: "fetch: " + err.Error()}, nil
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			p.neg.Store(target, resp.StatusCode)
-			return &warmRes{ok: false, status: resp.StatusCode}, nil
-		}
-		p.neg.Clear(target)
-		if err := p.storeCacheEntry(target, "", cacheFilePath, resp.Header.Get("Content-Type"), io.LimitReader(resp.Body, 64<<20), resp.ContentLength, nil); err != nil {
-			return &warmRes{ok: false, status: resp.StatusCode, errTxt: err.Error()}, nil
-		}
-		return &warmRes{ok: true, status: resp.StatusCode}, nil
-	})
-	select {
-	case res := <-ch:
-		wr := res.Val.(*warmRes)
-		if wr.claimed.CompareAndSwap(false, true) {
-			return wr.ok, false, wr.status, wr.errTxt
-		}
-		if fi, err := os.Stat(cacheFilePath); err == nil && time.Since(fi.ModTime()) <= assetCacheTTL {
-			p.mirrorCachedFile(target, cacheFilePath)
-			return true, true, 200, ""
-		}
-		return false, false, 0, "in-flight warm did not produce a cache entry"
-	case <-ctx.Done():
-		return false, false, 0, "canceled while waiting for in-flight warm"
-	}
-}
-
-func mapJSONID(path string) int64 {
-	if m := reMapJSONPath.FindStringSubmatch(path); m != nil {
-		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil {
-			return id
-		}
-	}
-	return 0
-}
-
-func mapJSONNeighbours(body []byte) []int64 {
-	m := reMapHeader.FindSubmatch(body[:min(len(body), 300)])
-	if m == nil {
-		return nil
-	}
-	var out []int64
-	for _, g := range m[2:] {
-		if id, err := strconv.ParseInt(string(g), 10, 64); err == nil && id > 0 && !slices.Contains(out, id) {
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
-func mapTileURLs(body []byte, prefix string) []string {
-	matches := reAtlasEntry.FindAllSubmatch(body, prefetchMaxTilesPerMap+1)
-	out := make([]string, 0, len(matches))
-	for _, m := range matches {
-		if !bytes.Contains(m[2], []byte(`"sx"`)) {
-			continue
-		}
-		dir, ext := "png", ".png"
-		if bytes.Contains(m[2], []byte(`"jpg"`)) {
-			dir, ext = "jpg", ".jpg"
-		}
-		out = append(out, prefix+"/gfx/world/"+dir+"/"+string(m[1])+ext)
-		if len(out) == prefetchMaxTilesPerMap {
-			break
-		}
-	}
-	return out
-}
-
-func (p *ProxyServer) prefetchLog(format string, args ...any) {
-	line := fmt.Sprintf(format, args...)
-	if !p.quiet {
-		log.Printf("%s", line)
-	}
-	if p.cacheDir == "" {
-		return
-	}
-	p.prefetchLogMu.Lock()
-	defer p.prefetchLogMu.Unlock()
-	if p.prefetchLogFile == nil {
-		f, err := os.OpenFile(filepath.Join(p.cacheDir, "prefetch.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-		if err != nil {
-			return
-		}
-		p.prefetchLogFile = f
-	}
-	if _, err := p.prefetchLogFile.WriteString(time.Now().Format("2006-01-02 15:04:05") + " " + line + "\n"); err != nil {
-		_ = p.prefetchLogFile.Close()
-		p.prefetchLogFile = nil
-	}
-}
-
-func (p *ProxyServer) requestLog(format string, args ...any) {
-	if p.cacheDir == "" {
-		return
-	}
-	logPath := filepath.Join(p.cacheDir, "requests.log")
-	p.prefetchLogMu.Lock()
-	defer p.prefetchLogMu.Unlock()
-	if p.reqLogFile == nil {
-		var size int64
-		if fi, err := os.Stat(logPath); err == nil {
-			size = fi.Size()
-		}
-		p.reqLogRotateAt = 16 << 20
-		if size > 16<<20 {
-			_ = os.Remove(logPath + ".1")
-			if os.Rename(logPath, logPath+".1") == nil {
-				size = 0
-			} else {
-				p.reqLogRotateAt = size + 4<<20
-			}
-		}
-		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-		if err != nil {
-			return
-		}
-		p.reqLogFile, p.reqLogSize = f, size
-	}
-	n, err := p.reqLogFile.WriteString(time.Now().Format("15:04:05.000") + " " + fmt.Sprintf(format, args...) + "\n")
-	if err != nil || p.reqLogSize+int64(n) > p.reqLogRotateAt {
-		_ = p.reqLogFile.Close()
-		p.reqLogFile = nil
-		return
-	}
-	p.reqLogSize += int64(n)
-}
-
-
-func (p *ProxyServer) scheduleMapPrefetch(target string, id int64) {
-	if !p.prefetch || p.cacheDir == "" || id <= 0 {
-		return
-	}
-	if _, bad := p.neg.Hit(target); bad {
-		return
-	}
-	p.prefetchMu.Lock()
-	if p.prefetchSeen == nil {
-		p.prefetchSeen = make(map[int64]time.Time)
-	}
-	if last, ok := p.prefetchSeen[id]; ok && time.Since(last) < prefetchCooldown {
-		p.prefetchMu.Unlock()
-		return
-	}
-	if len(p.prefetchSeen) > 8192 {
-		now := time.Now()
-		maps.DeleteFunc(p.prefetchSeen, func(_ int64, v time.Time) bool { return now.Sub(v) > time.Hour })
-	}
-	p.prefetchSeen[id] = time.Now()
-	p.prefetchMu.Unlock()
-
-	// Drop the job when the pool queue is full: the data plane never blocks on warming.
-	p.prefetchPool.Submit(npprefetch.Job{Target: target, ID: id, Depth: 0})
-}
-
-func (p *ProxyServer) processPrefetchJob(ctx context.Context, job npprefetch.Job) {
-	mapURL := job.Target
-	cacheFilePath := p.assetCachePath(mapURL)
-	if _, err := os.Stat(cacheFilePath); err != nil {
-		if ok, _, status, errText := p.warmAssetCacheDetail(ctx, mapURL); !ok {
-			// 403 from this CDN means "that key is not there", not "we are blocked": measured 16
-			// map JSONs returning 200 and 234 returning 403 on the same path, and a direct
-			// connection gets the same 403. S3-backed CloudFront answers AccessDenied for a
-			// missing key instead of 404, so a neighbour id that is not shipped looks like an
-			// error in the log and like a wall in a browser.
-			if status == http.StatusForbidden || status == http.StatusNotFound {
-				p.prefetchLog("[PREFETCH] map %d not present upstream (status=%d)", job.ID, status)
-			} else {
-				p.prefetchLog("[PREFETCH] map %d json fetch failed status=%d err=%q", job.ID, status, errText)
-			}
-			return
-		}
-	}
-	body, err := readFileLimited(cacheFilePath, prefetchMapJSONReadMax)
-	if err != nil || len(body) == 0 {
-		return
-	}
-	prefix := strings.TrimSuffix(mapURL, "/maps/"+strconv.FormatInt(job.ID, 10)+".json")
-	neighbours := mapJSONNeighbours(body)
-	newTiles, cachedTiles, totalTiles := 0, 0, 0
-	if job.Depth <= p.prefetchTilesDepth {
-		for _, tileURL := range mapTileURLs(body, prefix) {
-			totalTiles++
-			if ok, already := p.warmAssetCache(ctx, tileURL); already {
-				cachedTiles++
-			} else if ok {
-				newTiles++
-			}
-		}
-	}
-	p.prefetchLog("[PREFETCH] map %d d%d neighbours=%d tiles new=%d cached=%d total=%d",
-		job.ID, job.Depth, len(neighbours), newTiles, cachedTiles, totalTiles)
-	if job.Depth >= p.prefetchRadius {
-		return
-	}
-	for _, nid := range neighbours {
-		p.prefetchMu.Lock()
-		last, ok := p.prefetchSeen[nid]
-		skip := ok && time.Since(last) < prefetchCooldown
-		if !skip {
-			p.prefetchSeen[nid] = time.Now()
-		}
-		p.prefetchMu.Unlock()
-		if !skip {
-			// Drop the job when the pool queue is full.
-			p.prefetchPool.Submit(npprefetch.Job{Target: prefix + "/maps/" + strconv.FormatInt(nid, 10) + ".json", ID: nid, Depth: job.Depth + 1})
-		}
-	}
-}
-
-func forEachIDRange(spec string, maxVal, maxSpan int64, strictHi bool, fn func(int64) bool) {
-	for _, part := range strings.Split(spec, ",") {
-		if part = strings.TrimSpace(part); part == "" {
-			continue
-		}
-		var lo, hi int64
-		if lStr, hStr, ok := strings.Cut(part, "-"); ok && lStr != "" {
-			l, errL := strconv.ParseInt(strings.TrimSpace(lStr), 10, 64)
-			h, errH := strconv.ParseInt(strings.TrimSpace(hStr), 10, 64)
-			if errL != nil || (strictHi && errH != nil) {
-				continue
-			}
-			lo, hi = l, h
-		} else if v, err := strconv.ParseInt(part, 10, 64); err == nil {
-			lo, hi = v, v
-		}
-		if lo < 1 {
-			continue
-		}
-		hi = min(max(hi, lo), maxVal, lo+maxSpan)
-		for id := lo; id <= hi; id++ {
-			if !fn(id) {
-				return
-			}
-		}
-	}
-}
-
-func feedMapIDs(spec string, fn func(id int) bool) {
-	forEachIDRange(spec, 2_000_000_000, 200_000, false, func(id int64) bool { return fn(int(id)) })
-}
-
-func (p *ProxyServer) precacheMaps(ctx context.Context, assetsURL, spec string, workers int) {
-	if assetsURL == "" || spec == "" {
-		return
-	}
-	workers = max(workers, 1)
-	base := strings.TrimRight(assetsURL, "/")
-	log.Printf("[PRECACHE] Warming maps from %s/maps/*.json (workers=%d)", base, workers)
-	var fetched, cached, failed, total int64
-	var eg errgroup.Group
-	eg.SetLimit(workers)
-	feedMapIDs(spec, func(id int) bool {
-		if ctx.Err() != nil {
-			return false
-		}
-		eg.Go(func() error {
-			if ctx.Err() != nil {
-				return nil
-			}
-			ok, already := p.warmAssetCache(ctx, base+"/maps/"+strconv.Itoa(id)+".json")
-			n := atomic.AddInt64(&total, 1)
-			switch {
-			case already:
-				atomic.AddInt64(&cached, 1)
-			case ok:
-				atomic.AddInt64(&fetched, 1)
-			default:
-				atomic.AddInt64(&failed, 1)
-			}
-			if !p.quiet && n%500 == 0 {
-				log.Printf("[PRECACHE] %d processed (fetched=%d cached=%d failed=%d)",
-					n, atomic.LoadInt64(&fetched), atomic.LoadInt64(&cached), atomic.LoadInt64(&failed))
-			}
-			return nil
-		})
-		return true
-	})
-if err := eg.Wait(); err != nil {
-		log.Printf("[PROXY] wait group: %v", err)
-}
-	log.Printf("[PRECACHE] done: total=%d fetched=%d cached=%d failed=%d",
-		atomic.LoadInt64(&total), atomic.LoadInt64(&fetched), atomic.LoadInt64(&cached), atomic.LoadInt64(&failed))
-}
-
-func sleepCtx(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
-
-func parseCrawlSeeds(spec string) []int64 {
-	var out []int64
-	forEachIDRange(spec, 1<<62, 4096, true, func(id int64) bool {
-		out = append(out, id)
-		return len(out) < 4096
-	})
-	return out
-}
-
-func (p *ProxyServer) runMapCrawler(ctx context.Context, assetsURL string, seeds []int64, maxMaps int, crawlRate float64, withTiles bool) {
-	if p.cacheDir == "" {
-		p.prefetchLog("[CRAWL] no -cache directory; skipping")
-		return
-	}
-	base := strings.TrimRight(assetsURL, "/")
-	if base == "" {
-		return
-	}
-	if crawlRate <= 0 {
-		crawlRate = 1
-	} else if crawlRate > 50 {
-		crawlRate = 50
-	}
-	limiter := rate.NewLimiter(rate.Limit(crawlRate), 1)
-	p.prefetchLog("[CRAWL] start base=%s seeds=%d max=%d rate=%.1f/s tiles=%t", base, len(seeds), maxMaps, crawlRate, withTiles)
-
-	visited := make(map[int64]struct{}, 8192)
-	queue := slices.Clone(seeds)
-	fetched, reused, failed := 0, 0, 0
-	for len(queue) > 0 && ctx.Err() == nil {
-		if maxMaps > 0 && len(visited) >= maxMaps {
-			break
-		}
-		id := queue[0]
-		queue = queue[1:]
-		if id <= 0 {
-			continue
-		}
-		if _, dup := visited[id]; dup {
-			continue
-		}
-		visited[id] = struct{}{}
-
-		mapURL := base + "/maps/" + strconv.FormatInt(id, 10) + ".json"
-		cacheFilePath := p.assetCachePath(mapURL)
-		if _, err := os.Stat(cacheFilePath); err != nil {
-			if limiter.Wait(ctx) != nil {
-				break
-			}
-			if ok, _, status, errText := p.warmAssetCacheDetail(ctx, mapURL); !ok {
-				failed++
-				p.prefetchLog("[CRAWL] map %d json failed status=%d err=%q", id, status, errText)
-				continue
-			}
-			fetched++
-		} else {
-			reused++
-			p.mirrorCachedFile(mapURL, cacheFilePath)
-		}
-
-		body, err := readFileLimited(cacheFilePath, prefetchMapJSONReadMax)
-		if err != nil || len(body) == 0 {
-			continue
-		}
-		for _, nid := range mapJSONNeighbours(body) {
-			if _, dup := visited[nid]; !dup {
-				queue = append(queue, nid)
-			}
-		}
-		if withTiles {
-			prefix := strings.TrimSuffix(mapURL, "/maps/"+strconv.FormatInt(id, 10)+".json")
-			for _, tileURL := range mapTileURLs(body, prefix) {
-				if ctx.Err() != nil {
-					break
-				}
-				if _, err := os.Stat(p.assetCachePath(tileURL)); err == nil {
-					continue
-				}
-				if limiter.Wait(ctx) != nil {
-					break
-				}
-				p.warmAssetCache(ctx, tileURL)
-			}
-		}
-		if n := len(visited); n%100 == 0 {
-			p.prefetchLog("[CRAWL] visited=%d queued=%d current=%d fetched=%d reused=%d failed=%d",
-				n, len(queue), id, fetched, reused, failed)
-		}
-	}
-	p.prefetchLog("[CRAWL] done visited=%d queued=%d fetched=%d reused=%d failed=%d", len(visited), len(queue), fetched, reused, failed)
-}
-
-func (p *ProxyServer) handleHTTP(w http.ResponseWriter, r *http.Request) {
-	targetURL := r.URL
-	targetURL.Scheme = cmp.Or(targetURL.Scheme, "http")
-	targetURL.Host = cmp.Or(targetURL.Host, r.Host)
-	if targetURL.Host == "" {
-		http.Error(w, "Bad Request: Missing host", http.StatusBadRequest)
-		return
-	}
-	if (strings.HasSuffix(targetURL.Path, "/__disguise.js") || strings.HasSuffix(targetURL.Path, "/mobile-disguise.js")) && p.getDisguiseContent() != "" {
-		h := w.Header()
-		h.Set("Content-Type", "application/javascript; charset=utf-8")
-		setCORSHeaders(h, r, "GET, OPTIONS")
-		h.Set("Cache-Control", "no-cache")
-		h.Set("Content-Length", strconv.Itoa(len(p.disguiseBytes)))
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(p.disguiseBytes)
-		return
-	}
-	if !isAllowedDestinationHost(targetURL.Hostname()) {
-		http.Error(w, "Destination not allowed", http.StatusForbidden)
-		return
-	}
-	targetStr := targetURL.String()
-	var cacheFilePath string
-	if p.cacheDir != "" && r.Method == http.MethodGet && isCacheAssetURL(targetStr) && !isVolatileCacheURL(targetStr) {
-		cacheFilePath = p.assetCachePath(targetStr)
-		if p.tryServeCached(w, r, targetStr, targetURL.Path, cacheFilePath) {
-			return
-		}
-	}
-	outReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetStr, r.Body)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	copyHeaderFiltered(outReq.Header, r.Header, hopReqHeaders)
-	p.sanitizeRequestHeaders(outReq.Header)
-	p.applyHotlinkHeaders(outReq.Header, targetURL.Host)
-	if ae := outReq.Header.Get("Accept-Encoding"); ae != "" {
-		if filtered := filterAcceptEncoding(ae); filtered != ae {
-			outReq.Header.Set("Accept-Encoding", filtered)
-		}
-	}
-	resp, err := p.client.Do(outReq)
-	if err != nil {
-		http.Error(w, "Proxy Error: "+err.Error(), http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-
-	wh := w.Header()
-	copyHeaderFiltered(wh, resp.Header, hopRespHeaders)
-	// Not a wildcard: an asset fetched with credentials still has to survive the browser's CORS
-	// check, and the handlers above already learned this from the hard way (see setCORSHeaders).
-	setCORSHeaders(wh, r, "GET, POST, OPTIONS, HEAD")
-	if resp.StatusCode == http.StatusOK && cacheFilePath != "" {
-		setAssetCacheHeaders(wh, targetStr, resp.ContentLength)
-	}
-	ct := resp.Header.Get("Content-Type")
-	isHTML := (strings.Contains(ct, "text/html") || strings.HasSuffix(strings.ToLower(targetURL.Path), ".html")) && resp.StatusCode == http.StatusOK
-
-	var bodyReader io.Reader = resp.Body
-	isGzip := strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip")
-	if isGzip && (isHTML || cacheFilePath != "") {
-		if gzReader, gzErr := gzip.NewReader(resp.Body); gzErr == nil {
-			defer gzReader.Close()
-			bodyReader = gzReader
-			wh.Del("Content-Encoding")
-			wh.Del("Content-Length")
-			isGzip = false
-		}
-	}
-	if isHTML {
-		wh.Del("Content-Security-Policy")
-		wh.Del("Content-Security-Policy-Report-Only")
-		if bodyBytes, readErr := io.ReadAll(io.LimitReader(bodyReader, 16<<20)); readErr == nil {
-			if !bytes.Contains(bodyBytes, []byte("mobile-disguise.js")) && !bytes.Contains(bodyBytes, []byte("__disguise.js")) {
-				bodyBytes = p.injectDisguise(bodyBytes)
-			}
-			wh.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
-			w.WriteHeader(resp.StatusCode)
-			_, _ = w.Write(bodyBytes)
-			return
-		}
-	}
-	w.WriteHeader(resp.StatusCode)
-	if cacheFilePath != "" && resp.StatusCode == http.StatusOK && !isGzip {
-		expLen := resp.ContentLength
-		if resp.Header.Get("Content-Encoding") != "" {
-			expLen = -1
-		}
-if err := p.storeCacheEntry(targetStr, targetURL.Path, cacheFilePath, ct, bodyReader, expLen, w); err != nil {
-		log.Printf("[PROXY] store cache entry: %v", err)
-}
-		return
-	}
-	buf := bufPool.Get().([]byte)
-	_, _ = io.CopyBuffer(w, bodyReader, buf)
-	bufPool.Put(buf)
-}
-
-func configArgValue(args []string, name string) string {
-	for i, a := range args {
-		if (a == "-"+name || a == "--"+name) && i+1 < len(args) {
-			return args[i+1]
-		}
-		for _, pfx := range []string{"-" + name + "=", "--" + name + "="} {
-			if v, ok := strings.CutPrefix(a, pfx); ok {
-				return v
-			}
-		}
-	}
-	return ""
-}
-
-func loadIniConfig(path string) map[string]string {
-	out := map[string]string{}
-	if path == "" {
-		return out
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		log.Printf("[CONFIG] %s not readable (%v); using flags only", path, err)
-		return out
-	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.ContainsAny(line[:1], "#;[") {
-			continue
-		}
-		if k, v, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) != "" {
-			out[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
-		}
-	}
-	return out
-}
-
-func main() {
-	cfgPath := configArgValue(os.Args[1:], "config")
-	cfg := loadIniConfig(cfgPath)
-	defStr := func(k, fb string) string {
-		if v := os.Getenv("DOFUS_" + strings.ToUpper(k)); v != "" {
-			return v
-		}
-		return cmp.Or(cfg[k], fb)
-	}
-	defInt := func(k string, fb int) int {
-		if v := os.Getenv("DOFUS_" + strings.ToUpper(k)); v != "" {
-			if n, err := strconv.Atoi(v); err == nil {
-				return n
-			}
-		}
-		if n, err := strconv.Atoi(cfg[k]); err == nil && cfg[k] != "" {
-			return n
-		}
-		return fb
-	}
-	defBool := func(k string, fb bool) bool {
-		switch strings.ToLower(cfg[k]) {
-		case "1", "true", "yes", "on":
-			return true
-		case "0", "false", "no", "off":
-			return false
-		}
-		return fb
-	}
-	defDuration := func(k string, fb time.Duration) time.Duration {
-		if d, err := time.ParseDuration(cfg[k]); err == nil && cfg[k] != "" {
-			return d
-		}
-		return fb
-	}
-
-	port := flag.Int("port", defInt("port", 8880), "Local listening port for HTTP/CONNECT proxy")
-	host := flag.String("host", defStr("host", "127.0.0.1"), "Host address to bind the proxy server to")
-	upstream := flag.String("upstream", defStr("upstream", ""), "Upstream proxy URL, or a comma-separated chain of them (http://ip:port or socks5://ip:port)")
-	cdnProxy := flag.String("cdn-upstream", defStr("cdn_upstream", ""), "Separate upstream for asset downloads, so they do not queue behind the game socket")
-	exitProxy := flag.String("exit-proxy", defStr("exit_proxy", ""), "Fixed exit proxy reached through -upstream hops. Keeps one exit IP across hop failures.")
-	dnsServer := flag.String("dns", defStr("dns", ""), "Custom DNS server to query (optional, default: system DNS)")
-	cacheDir := flag.String("cache", defStr("cache", "proxy_cache"), "Directory to cache static game assets (optional)")
-	quiet := flag.Bool("quiet", defBool("quiet", false), "Quiet mode (suppress request logs)")
-	logPath := flag.String("log", defStr("log", ""), "Explicit log file (default: <cache>/proxy.log when -quiet is set)")
-	allowDirect := flag.Bool("allow-direct", defBool("allow_direct", false), "Fall back to a DIRECT connection when the upstream dies (EXPOSES THE REAL IP; off by default)")
-	configFlag := flag.String("config", cfgPath, "INI file with defaults for every flag (key=value, sections ignored)")
-	token := flag.String("token", "", "Deprecated alias for -admin-token")
-	adminTokenFlag := flag.String("admin-token", "", "Bearer token for local admin routes (default: DOFUS_RUN_TOKEN or %LOCALAPPDATA%\\DofusFarm\\local_secret)")
-	allowHosts := flag.String("allow-hosts", defStr("allow_hosts", ""), "Extra comma-separated destination hosts the proxy may reach (OAuth/CDN)")
-	serial := flag.String("serial", "", "Hardware serial number to interpolate into disguise scripts")
-	uuid := flag.String("uuid", "", "Device UUID to interpolate into disguise scripts")
-	model := flag.String("model", "", "Device model name to interpolate into disguise scripts (e.g. SM-A515F)")
-	manufacturer := flag.String("manufacturer", "", "Device manufacturer to interpolate (e.g. samsung)")
-	ua := flag.String("ua", "", "Device User-Agent string to interpolate into disguise scripts")
-	glVendor := flag.String("gl-vendor", "", "OpenGL vendor string to interpolate (e.g. Qualcomm)")
-	glRenderer := flag.String("gl-renderer", "", "OpenGL renderer string to interpolate (e.g. Adreno (TM) 620)")
-	maxTextureSize := flag.String("texture-size", "", "Maximum GL texture size to interpolate (e.g. 16384)")
-	referer := flag.String("referer", defStr("referer", "https://www.dofus-touch.com/"), "Referer/Origin sent on CDN asset fetches (hotlink protection bypass)")
-	assetsURL := flag.String("assets-url", "", "Assets base URL for map precaching, e.g. https://dofustouch.cdn.ankama.com/assets/<version>")
-	precacheSpec := flag.String("precache-maps", "", "Map IDs to precache into -cache, e.g. \"1-20000\" or \"7442,10354\" (requires -assets-url)")
-	precacheWorkers := flag.Int("precache-workers", 4, "Parallel workers for -precache-maps")
-	prefetchNeighbours := flag.Bool("prefetch-neighbours", true, "Warm neighbour map JSONs and tiles into -cache whenever a map is loaded")
-	prefetchRadius := flag.Int("prefetch-radius", 2, "Map graph depth warmed for JSON (1=direct neighbours, 2=neighbours of neighbours)")
-	prefetchTilesDepth := flag.Int("prefetch-tiles-depth", 1, "Graph depth at which map tile images (gfx/world/*) are warmed")
-	prefetchWorkers := flag.Int("prefetch-workers", 3, "Parallel workers for neighbour prefetch")
-	crawlSpec := flag.String("crawl", "", "Graph crawl seeds: BFS the map neighbour graph from these map IDs, warming JSON (+tiles with -crawl-tiles) into -cache (requires -assets-url)")
-	crawlMax := flag.Int("crawl-max", 0, "Stop the crawl after this many maps (0 = unlimited)")
-	crawlRate := flag.Float64("crawl-rate", 3, "Max upstream CDN requests per second during the crawl")
-	crawlTiles := flag.Bool("crawl-tiles", false, "Also warm tile images for every crawled map")
-	modsDir := flag.String("mods-dir", defStr("mods_dir", ""), "Directory containing a mods rules.json (default: <cache>/mods)")
-	loginHostFlag := flag.String("login-host", "", "Host that the client's virtual origin (dofus.local) is mapped to (default: the production login proxy)")
-	exitCooldownFlag := flag.Duration("exit-cooldown", defDuration("exit_cooldown", exitCooldown), "Cooldown before retrying a dead exit proxy")
-	assetCacheTTLFlag := flag.Duration("asset-cache-ttl", defDuration("asset_cache_ttl", assetCacheTTL), "TTL for cached static assets")
-	prefetchCooldownFlag := flag.Duration("prefetch-cooldown", defDuration("prefetch_cooldown", prefetchCooldown), "Cooldown between prefetch operations")
-	prefetchQueueSizeFlag := flag.Int("prefetch-queue-size", defInt("prefetch_queue_size", prefetchQueueSize), "Max items in the prefetch queue")
-	prefetchMaxTilesFlag := flag.Int("prefetch-max-tiles", defInt("prefetch_max_tiles", prefetchMaxTilesPerMap), "Max tiles prefetched per map")
-	hopIndexEveryFlag := flag.Duration("hop-index-every", defDuration("hop_index_every", hopIndexEvery), "Interval for proxy pool hop index refreshing")
-	flag.Parse()
-	loginHost = cmp.Or(*loginHostFlag, loginHost)
-	if *exitCooldownFlag > 0 { exitCooldown = *exitCooldownFlag }
-	if *assetCacheTTLFlag > 0 { assetCacheTTL = *assetCacheTTLFlag }
-	if *prefetchCooldownFlag > 0 { prefetchCooldown = *prefetchCooldownFlag }
-	if *prefetchQueueSizeFlag > 0 { prefetchQueueSize = *prefetchQueueSizeFlag }
-	if *prefetchMaxTilesFlag > 0 { prefetchMaxTilesPerMap = *prefetchMaxTilesFlag }
-	if *hopIndexEveryFlag > 0 { hopIndexEvery = *hopIndexEveryFlag }
-
-	// The relay is a loopback control plane. Binding it to 0.0.0.0 or a LAN
-	// address turns an admin API and a proxy into network services; refuse
-	// instead of relying on the firewall.
-	if !isLoopbackBindHost(*host) {
-		log.Fatalf("[FATAL] refusing to bind %q: the relay must listen on a loopback address (127.0.0.1, ::1 or localhost)", *host)
-	}
-	adminToken := cmp.Or(strings.TrimSpace(*adminTokenFlag), strings.TrimSpace(*token), readLocalSecret())
-	setExtraAllowedHosts(*allowHosts)
-	if adminToken == "" {
-		log.Printf("[SECURITY] no admin token available; /__files, /__warm, /__delete, /__health, /__telemetry and /__audit will refuse every request")
-	} else {
-		log.Printf("[SECURITY] admin routes require the per-run bearer token")
-	}
-
-	log.SetFlags(log.Ldate | log.Ltime)
-	if *configFlag != "" {
-		log.Printf("[CONFIG] loaded %s", *configFlag)
-	}
-	target := *logPath
-	if target == "" && *quiet && *cacheDir != "" {
-		target = filepath.Join(*cacheDir, "proxy.log")
-	}
-	if target != "" {
-		if dir := filepath.Dir(target); dir != "" {
-if err := os.MkdirAll(dir, 0o755); err != nil {
-	log.Printf("[PROXY] mkdir %s: %v", dir, err)
-}
-		}
-		if f, err := os.OpenFile(target, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
-			log.SetOutput(f)
-			log.Printf("[CONFIG] logging to %s", target)
-		} else {
-			log.Printf("[CONFIG] cannot open %s: %v", target, err)
-		}
-	}
-	resolver := NewFastDNSResolver(*dnsServer, 10*time.Minute)
-
-	if *upstream != "" && strings.TrimSpace(*exitProxy) == "" {
-		firstUpstream, _, _ := strings.Cut(*upstream, ",")
-		if u, err := url.Parse(strings.TrimSpace(firstUpstream)); err == nil {
-			if ok, dialErr := upstreamReachable(u, 1500*time.Millisecond); ok {
-				upstreamHealthy.Store(true)
-				log.Printf("[UPSTREAM] %s reachable", *upstream)
-			} else {
-				upstreamHealthy.Store(false)
-				log.Printf("[UPSTREAM] %s is NOT reachable (%v).", *upstream, dialErr)
-				log.Printf("[UPSTREAM] Listening anyway and failing closed: every dial is refused until WARP is back, so no request can go direct and the real IP stays hidden.")
-				log.Printf("[UPSTREAM] WARP drops its tunnel on a network change (wifi/ethernet) and usually returns within a minute. Fix now: warp-cli mode proxy && warp-cli connect")
-				go watchUpstream(u, *upstream)
-			}
-		}
-	}
-	proxy := NewProxyServer(resolver, *upstream, *cacheDir, *quiet, *port, adminToken, *serial, *uuid, *model, *manufacturer, *ua, *glVendor, *glRenderer, *maxTextureSize, *referer)
-	proxy.hopIdxPath = hopIndexPath(*cacheDir)
-	proxy.loadHopIndex()
-	go func() {
-		for {
-			time.Sleep(10 * time.Second)
-			proxy.saveHopIndex()
-			if proxy.ticks++; proxy.ticks%6 == 0 {
-				h, m := atomic.LoadUint64(&proxy.cacheHits), atomic.LoadUint64(&proxy.cacheMisses)
-				if h+m > 0 {
-					log.Printf("[CACHE] %d hits, %d misses (%.0f%% served from disk)", h, m, 100.0*float64(h)/float64(h+m))
-				}
-			}
-		}
-	}()
-	defer proxy.saveHopIndex()
-	gcLimitMb := int64(384)
-	if envLimit := os.Getenv("DOFUS_GC_MEMORY_LIMIT_MB"); envLimit != "" {
-		if v, err := strconv.ParseInt(strings.TrimSpace(envLimit), 10, 64); err == nil && v > 0 {
-			gcLimitMb = v
-		}
-	}
-	debug.SetMemoryLimit(gcLimitMb << 20)
-
-	if cdn := strings.TrimSpace(*cdnProxy); cdn != "" {
-		if pool := parseUpstreamList(cdn); len(pool) > 0 {
-			proxy.client = newAssetClient(pool, proxy.resolver)
-			proxy.cdnUpstream = pool[0]
-			if len(pool) == 1 {
-				log.Printf("[UPSTREAM] asset downloads use their own egress: %s", pool[0].Redacted())
-			} else {
-				log.Printf("[UPSTREAM] asset downloads spread over %d egresses: %s ...", len(pool), pool[0].Redacted())
-			}
-		} else {
-			log.Printf("[UPSTREAM] -cdn-upstream %q is not a usable proxy URL; ignoring it", cdn)
-		}
-	}
-	if trimmed := strings.TrimSpace(*exitProxy); trimmed != "" {
-		if proxy.exitURL = parseUpstreamProxy(trimmed); proxy.exitURL == nil {
-			log.Printf("[UPSTREAM] -exit-proxy %q is not a usable proxy URL; ignoring it", trimmed)
-		} else {
-			proxy.validateExitAtStartup()
-		}
-	}
-	proxy.allowDirect = *allowDirect
-	if *allowDirect {
-		log.Printf("[UPSTREAM] -allow-direct is ON: if the tunnel dies, traffic will go direct and Ankama will see this machine's real IP.")
-	}
-	proxy.prefetch = *prefetchNeighbours
-	proxy.prefetchRadius = max(*prefetchRadius, 1)
-	proxy.prefetchTilesDepth = max(*prefetchTilesDepth, 0)
-	proxy.prefetchWorkers = min(max(*prefetchWorkers, 1), 16)
-	proxy.prefetchPool = npprefetch.New(proxy.prefetchWorkers, prefetchQueueSize, 8, func(ctx context.Context, j npprefetch.Job) {
-		proxy.processPrefetchJob(ctx, j)
-	})
-	if proxy.prefetch && proxy.cacheDir != "" {
-		log.Printf("[PREFETCH] Neighbour prefetch enabled (radius=%d tiles-depth=%d workers=%d)",
-			proxy.prefetchRadius, proxy.prefetchTilesDepth, proxy.prefetchWorkers)
-	}
-
-	runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if *precacheSpec != "" {
-		if *assetsURL == "" {
-			log.Printf("[PRECACHE] -precache-maps set without -assets-url; skipping")
-		} else {
-			go proxy.precacheMaps(runCtx, *assetsURL, *precacheSpec, *precacheWorkers)
-		}
-	}
-	if *modsDir == "" && *cacheDir != "" {
-		*modsDir = filepath.Join(*cacheDir, "mods")
-	}
-	if proxy.modsDir = *modsDir; *modsDir != "" {
-		proxy.loadModsIfChanged()
-	}
-	if *crawlSpec != "" {
-		if *assetsURL == "" {
-			log.Printf("[CRAWL] -crawl set without -assets-url; skipping")
-		} else if seeds := parseCrawlSeeds(*crawlSpec); len(seeds) > 0 {
-			go proxy.runMapCrawler(runCtx, *assetsURL, seeds, *crawlMax, *crawlRate, *crawlTiles)
-		} else {
-			log.Printf("[CRAWL] no valid seeds parsed from %q", *crawlSpec)
-		}
-	}
-
-	server := &http.Server{
-		Addr:              net.JoinHostPort(*host, strconv.Itoa(*port)),
-		Handler:           proxy,
-		ReadHeaderTimeout: 30 * time.Second,
-		IdleTimeout:       300 * time.Second,
-		MaxHeaderBytes:    1 << 20,
-	}
-	go func() {
-		log.Printf("[READY] Listening on http://%s:%d (Model: %s) ...", *host, *port, *model)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("[FATAL] Proxy server failed: %v", err)
-		}
-	}()
-	<-runCtx.Done()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-if err := server.Shutdown(ctx); err != nil {
-		log.Printf("[PROXY] server shutdown: %v", err)
-}
 }
