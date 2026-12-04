@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -27,6 +28,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -78,7 +80,7 @@ var (
 	reAtlasEntry  = regexp.MustCompile(`"(\d+)":\{([^{}]*)\}`)
 )
 
-const (
+var (
 	warmMaxDests         = 6
 	prefetchMapJSONReadMax int64 = 4 << 20
 	prefetchNegativeTTL       = 10 * time.Minute
@@ -102,13 +104,6 @@ func headerSet(keys ...string) map[string]struct{} {
 }
 
 type closeWriter interface{ CloseWrite() error }
-
-type BufferedConn struct {
-	io.Reader
-	net.Conn
-}
-
-func (b *BufferedConn) Read(p []byte) (int, error) { return b.Reader.Read(p) }
 
 type ConnDialer struct{ net.Conn }
 
@@ -285,6 +280,9 @@ type ProxyServer struct {
 	mirrorIndex map[string]struct{}
 	warmSF singleflight.Group
 	neg *NegativeCache
+	cacheBudget *Budget
+	cachePool   *BufferPool
+	mirrorMu sync.Mutex
 	modsRules []Rule
 	modsRes []*regexp.Regexp
 }
@@ -708,8 +706,6 @@ func isCacheAssetURL(u string) bool {
 	}
 	return false
 }
-
-func asciiEqualFold(s, t string) bool { return len(s) == len(t) && strings.EqualFold(s, t) }
 
 func parseUpstreamProxy(raw string) *url.URL {
 	if raw = strings.TrimSpace(raw); raw == "" {
@@ -1235,76 +1231,51 @@ func (p *ProxyServer) dialOne(u *url.URL, dest, socksTarget string, timeout time
 		return nil, fmt.Errorf("nil upstream")
 	}
 	if strings.HasPrefix(strings.ToLower(u.Scheme), "socks5") {
-		return dialUpstreamSocks5(u, socksTarget, timeout)
+		base := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
+		dialer, err := xproxy.SOCKS5("tcp", ensureHostPort(u.Host, "1080"), func() *xproxy.Auth {
+			if u == nil || u.User == nil {
+				return nil
+			}
+			pass, _ := u.User.Password()
+			return &xproxy.Auth{User: u.User.Username(), Password: pass}
+		}(), base)
+		if err != nil {
+			return nil, err
+		}
+		if cd, ok := dialer.(xproxy.ContextDialer); ok {
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			return cd.DialContext(ctx, "tcp", socksTarget)
+		}
+		return dialer.Dial("tcp", socksTarget)
 	}
 	return p.dialUpstreamHttp(u, dest, timeout)
 }
 
-func dialUpstreamSocks5(proxyURL *url.URL, targetHostPort string, timeout time.Duration) (net.Conn, error) {
-	base := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
-	dialer, err := xproxy.SOCKS5("tcp", ensureHostPort(proxyURL.Host, "1080"), socksAuth(proxyURL), base)
+func (p *ProxyServer) dialUpstreamHttp(u *url.URL, dest string, timeout time.Duration) (net.Conn, error) {
+	defPort := "80"
+	if strings.EqualFold(u.Scheme, "https") {
+		defPort = "443"
+	}
+	conn, err := net.DialTimeout("tcp", ensureHostPort(u.Host, defPort), timeout)
 	if err != nil {
 		return nil, err
 	}
-	if cd, ok := dialer.(xproxy.ContextDialer); ok {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		return cd.DialContext(ctx, "tcp", targetHostPort)
-	}
-	return dialer.Dial("tcp", targetHostPort)
-}
-
-func socksAuth(u *url.URL) *xproxy.Auth {
-	if u == nil || u.User == nil {
-		return nil
-	}
-	pass, _ := u.User.Password()
-	return &xproxy.Auth{User: u.User.Username(), Password: pass}
-}
-
-func userOf(u *url.URL) string {
-	if u != nil && u.User != nil {
-		return u.User.String()
-	}
-	return ""
-}
-
-func httpConnect(conn net.Conn, dest, userinfo, ua string, timeout time.Duration) error {
 	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
-		return err
+		_ = conn.Close()
+		return nil, err
 	}
 	defer func() { _ = conn.SetDeadline(time.Time{}) }()
 	auth := ""
-	if userinfo != "" {
-		auth = "Proxy-Authorization: Basic " + encodeBase64([]byte(userinfo)) + "\r\n"
+	if u != nil && u.User != nil {
+		auth = "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(u.User.String())) + "\r\n"
 	}
-	req := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\n%s\r\n", dest, dest, ua, auth)
+	req := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\n%s\r\n", dest, dest, p.ua, auth)
 	if _, err := io.WriteString(conn, req); err != nil {
-		return err
+		_ = conn.Close()
+		return nil, err
 	}
-	return readConnectResponse(conn)
-}
-
-func connectThrough(conn net.Conn, scheme, host string, port int, userinfo, ua string) error {
-	dest := net.JoinHostPort(host, strconv.Itoa(port))
-	if strings.HasPrefix(strings.ToLower(scheme), "socks5") {
-		if err := conn.SetDeadline(time.Now().Add(6 * time.Second)); err != nil {
-			return err
-		}
-		defer func() { _ = conn.SetDeadline(time.Time{}) }()
-		var auth *xproxy.Auth
-		if userinfo != "" {
-			user, pass, _ := strings.Cut(userinfo, ":")
-			auth = &xproxy.Auth{User: user, Password: pass}
-		}
-		d, err := xproxy.SOCKS5("tcp", "0.0.0.0:0", auth, ConnDialer{conn})
-		if err != nil {
-			return err
-		}
-		_, err = d.Dial("tcp", dest)
-		return err
-	}
-	return httpConnect(conn, dest, userinfo, ua, 6*time.Second)
+	return conn, readConnectResponse(conn)
 }
 
 func readConnectResponse(conn net.Conn) error {
@@ -1334,33 +1305,65 @@ func readConnectResponse(conn net.Conn) error {
 	return errors.New("CONNECT reply too long")
 }
 
-func encodeBase64(b []byte) string {
-	const enc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	var sb strings.Builder
-	sb.Grow(len(b) * 4 / 3 * 4)
-	for i := 0; i < len(b); i += 3 {
-		var n uint32
-		n |= uint32(b[i]) << 16
-		if i+1 < len(b) {
-			n |= uint32(b[i+1]) << 8
+func connectThrough(conn net.Conn, scheme, host string, port int, userinfo, ua string) error {
+	dest := net.JoinHostPort(host, strconv.Itoa(port))
+	if strings.HasPrefix(strings.ToLower(scheme), "socks5") {
+		if err := conn.SetDeadline(time.Now().Add(6 * time.Second)); err != nil {
+			return err
 		}
-		if i+2 < len(b) {
-			n |= uint32(b[i+2])
+		defer func() { _ = conn.SetDeadline(time.Time{}) }()
+		var auth *xproxy.Auth
+		if userinfo != "" {
+			user, pass, _ := strings.Cut(userinfo, ":")
+			auth = &xproxy.Auth{User: user, Password: pass}
 		}
-		sb.WriteByte(enc[n>>18])
-		sb.WriteByte(enc[(n>>12)&0x3F])
-		if i+1 < len(b) {
-			sb.WriteByte(enc[(n>>6)&0x3F])
-		} else {
-			sb.WriteByte('=')
+		d, err := xproxy.SOCKS5("tcp", "0.0.0.0:0", auth, ConnDialer{conn})
+		if err != nil {
+			return err
 		}
-		if i+2 < len(b) {
-			sb.WriteByte(enc[n&0x3F])
-		} else {
-			sb.WriteByte('=')
+		_, err = d.Dial("tcp", dest)
+		return err
+	}
+	if err := conn.SetDeadline(time.Now().Add(6 * time.Second)); err != nil {
+		return err
+	}
+	defer func() { _ = conn.SetDeadline(time.Time{}) }()
+	auth := ""
+	if userinfo != "" {
+		auth = "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(userinfo)) + "\r\n"
+	}
+	req := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\n%s\r\n", dest, dest, ua, auth)
+	if _, err := io.WriteString(conn, req); err != nil {
+		return err
+	}
+	return readConnectResponse(conn)
+}
+
+func readConnectResponse(conn net.Conn) error {
+	var buf [1]byte
+	var cur []byte
+	for total := 0; total <= 8192; {
+		if _, err := conn.Read(buf[:]); err != nil {
+			return err
+		}
+		total++
+		switch buf[0] {
+		case '\r':
+		case '\n':
+			if len(cur) == 0 {
+				return nil
+			}
+			if s := string(cur); strings.HasPrefix(s, "HTTP/") {
+				if f := strings.Fields(s); len(f) >= 2 && f[1] != "200" {
+					return fmt.Errorf("proxy answered %s", s)
+				}
+			}
+			cur = cur[:0]
+		default:
+			cur = append(cur, buf[0])
 		}
 	}
-	return sb.String()
+	return errors.New("CONNECT reply too long")
 }
 
 func (p *ProxyServer) rememberDest(dest string) {
@@ -2102,4 +2105,2196 @@ func (p *ProxyServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		defer release()
 	}
 	p.pipeTunnel(clientConn, clientBuf, destConn, tunnel, nil)
+}
+
+func (p *ProxyServer) sanitizeRequestHeaders(h http.Header) {
+	for k := range hopReqHeaders {
+		h.Del(k)
+	}
+	switch curUA := h.Get("User-Agent"); {
+	case curUA == "" || strings.HasPrefix(curUA, "Dalvik/") || uaLeaksDesktop(curUA):
+		h.Set("User-Agent", p.ua)
+	default:
+		h.Set("User-Agent", strings.TrimSpace(stripWebViewTokens(curUA)))
+	}
+	for k, v := range map[string]string{
+		"Sec-CH-UA-Arch":     `"arm"`,
+		"Sec-CH-UA-Platform": `"Android"`,
+		"Sec-CH-UA-Mobile":   "?1",
+		"Sec-CH-UA-Model":    `"` + p.model + `"`,
+	} {
+		if h.Get(k) != "" {
+			h.Set(k, v)
+		}
+	}
+	if h.Get("Accept-Language") == "" {
+		h.Set("Accept-Language", "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7")
+	}
+}
+
+func uaLeaksDesktop(ua string) bool {
+	lower := asciiLower(ua)
+	for _, kw := range []string{"mozilla/", "x86", "sdk", "emulator", "goldfish", "ranchu"} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func copyHeaderFiltered(dst, src http.Header, skip map[string]struct{}) {
+	for k, vv := range src {
+		if _, drop := skip[k]; !drop {
+			dst[k] = slices.Clone(vv)
+		}
+	}
+}
+
+func isBrCoding(tok string) bool {
+	l := asciiLower(tok)
+	return l == "br" || strings.HasPrefix(l, "br;") || strings.HasPrefix(l, "br ")
+}
+
+func buildAcceptEncoding(ae string, dropBr bool) string {
+	var b strings.Builder
+	b.Grow(len(ae))
+	for _, raw := range strings.Split(ae, ",") {
+		if tok := strings.TrimSpace(raw); tok != "" && (!dropBr || !isBrCoding(tok)) {
+			if b.Len() > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(tok)
+		}
+	}
+	return cmp.Or(b.String(), "gzip, deflate")
+}
+
+func filterAcceptEncoding(ae string) string {
+	if !hasBrToken(ae) && ae == joinAcceptEncodingTokens(ae) {
+		return ae
+	}
+	return buildAcceptEncoding(ae, true)
+}
+
+func joinAcceptEncodingTokens(ae string) string { return buildAcceptEncoding(ae, false) }
+
+func hasBrToken(ae string) bool {
+	for _, raw := range strings.Split(ae, ",") {
+		if tok := strings.TrimSpace(raw); tok != "" && isBrCoding(tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func asciiLower(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			b := []byte(s)
+			for ; i < len(b); i++ {
+				if b[i] >= 'A' && b[i] <= 'Z' {
+					b[i] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
+}
+
+func parseUpstreamList(raw string) []*url.URL {
+	var out []*url.URL
+	for _, part := range strings.Split(raw, ",") {
+		if u := parseUpstreamProxy(part); u != nil {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func (p *ProxyServer) getDisguiseContent() string {
+	p.disguiseOnce.Do(func() {
+		p.cachedDisguise = p.loadDisguiseFromDisk()
+		p.disguiseBytes = []byte(p.cachedDisguise)
+	})
+	return p.cachedDisguise
+}
+
+func (p *ProxyServer) injectDisguise(bodyBytes []byte) []byte {
+	code := p.getDisguiseContent()
+	injection := fmt.Sprintf("\n\t\t<script type=\"text/javascript\" src=\"http://10.0.2.2:%d/__disguise.js\"></script>\n", p.port)
+	if code != "" {
+		injection = "\n\t\t<script type=\"text/javascript\">\n" + code + "\n\t\t</script>\n"
+	}
+	dst := make([]byte, 0, len(bodyBytes)+len(injection)+14)
+	if loc := reHeadOpen.FindIndex(bodyBytes); loc != nil {
+		return append(append(append(dst, bodyBytes[:loc[1]]...), injection...), bodyBytes[loc[1]:]...)
+	}
+	if loc := reHeadClose.FindIndex(bodyBytes); loc != nil {
+		return append(append(append(dst, bodyBytes[:loc[0]]...), injection...), bodyBytes[loc[0]:]...)
+	}
+	wrapped := "<head>" + injection + "</head>"
+	if loc := reHtmlOpen.FindIndex(bodyBytes); loc != nil {
+		return append(append(append(dst, bodyBytes[:loc[1]]...), wrapped...), bodyBytes[loc[1]:]...)
+	}
+	return append(append(dst, wrapped...), bodyBytes...)
+}
+
+func (p *ProxyServer) loadDisguiseFromDisk() string {
+	exeDir := filepath.Dir(os.Args[0])
+	for _, c := range []string{
+		filepath.Join("scripts", "mobile-disguise.js"),
+		"mobile-disguise.js",
+		filepath.Join(os.Getenv("DOFUS_FARM_HOME"), "scripts", "mobile-disguise.js"),
+		filepath.Join(exeDir, "scripts", "mobile-disguise.js"),
+		filepath.Join(exeDir, "mobile-disguise.js"),
+	} {
+		b, err := os.ReadFile(c)
+		if err != nil || len(b) == 0 {
+			continue
+		}
+		var pairs []string
+		for _, kv := range [][2]string{
+			{"__DEVICE_SERIAL__", p.serial},
+			{"__DEVICE_UUID__", p.uuid},
+			{"__DEVICE_MODEL__", p.model},
+			{"__DEVICE_MANUFACTURER__", p.manufacturer},
+			{"__DEVICE_UA__", p.ua},
+			{"__DEVICE_GL_VENDOR__", p.glVendor},
+			{"__DEVICE_GL_RENDERER__", p.glRenderer},
+			{"__DEVICE_MAX_TEXTURE_SIZE__", p.maxTextureSize},
+		} {
+			if kv[1] != "" {
+				pairs = append(pairs, kv[0], kv[1])
+			}
+		}
+		if len(pairs) > 0 {
+			return strings.NewReplacer(pairs...).Replace(string(b))
+		}
+		return string(b)
+	}
+	return ""
+}
+
+func isLocalRequestHost(host string) bool {
+	h := strings.ToLower(host)
+	return h == "" || strings.HasPrefix(h, "127.0.0.1") || strings.HasPrefix(h, "localhost") || strings.HasPrefix(h, "[::1]")
+}
+
+var extraAllowedHosts atomic.Value
+
+func init() {
+	extraAllowedHosts.Store(map[string]struct{}{})
+}
+
+func setExtraAllowedHosts(raw string) {
+	hosts := map[string]struct{}{}
+	for _, part := range strings.Split(raw, ",") {
+		h := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(part, ".")))
+		if h != "" {
+			hosts[h] = struct{}{}
+		}
+	}
+	extraAllowedHosts.Store(hosts)
+}
+
+func isLoopbackBindHost(host string) bool {
+	host = strings.TrimSpace(strings.Trim(host, "[]"))
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isLoopbackRequestHost(host string, port int) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	return host == fmt.Sprintf("127.0.0.1:%d", port) ||
+		host == fmt.Sprintf("localhost:%d", port) ||
+		host == fmt.Sprintf("[::1]:%d", port)
+}
+
+func isAllowedOrigin(origin string) bool {
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
+	switch host {
+	case "127.0.0.1", "localhost", "::1", "dofus.local", "dofus.localhost":
+		return true
+	case "ankama.com", "ankama-games.com", "dofus-touch.com":
+		return true
+	}
+	if strings.HasSuffix(host, ".ankama.com") ||
+		strings.HasSuffix(host, ".ankama-games.com") ||
+		strings.HasSuffix(host, ".dofus-touch.com") {
+		return true
+	}
+	return false
+}
+
+var oauthAllowedDomains = func() []string {
+	if env := os.Getenv("DOFUS_OAUTH_ALLOWED_DOMAINS"); env != "" {
+		var res []string
+		for _, p := range strings.Split(env, ",") {
+			if s := strings.TrimSpace(p); s != "" {
+				res = append(res, s)
+			}
+		}
+		if len(res) > 0 {
+			return res
+		}
+	}
+	return []string{
+		".google.com", ".gstatic.com", ".googleusercontent.com", ".googleapis.com",
+		".apple.com", ".icloud.com", ".facebook.com", ".fbcdn.net",
+	}
+}()
+
+func isAllowedDestinationHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	if host == "" {
+		return false
+	}
+	if host == "dofus.local" || host == "dofus.localhost" {
+		return true
+	}
+	switch host {
+	case "ankama.com", "ankama-games.com", "dofus-touch.com":
+		return true
+	}
+	for _, suffix := range []string{
+		".ankama.com", ".ankama-games.com", ".dofus-touch.com",
+	} {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	for _, suffix := range oauthAllowedDomains {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	if hosts, _ := extraAllowedHosts.Load().(map[string]struct{}); hosts != nil {
+		if _, ok := hosts[host]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func isAllowedDestination(dest string) bool {
+	return isAllowedDestinationHost(destinationHost(dest))
+}
+
+func isAllowedAssetURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil {
+		return false
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return false
+	}
+	return isCdnAssetHost(u.Hostname()) || isStaticAnkamaHost(u.Hostname())
+}
+
+func constantTimeTokenMatch(supplied, token string) bool {
+	if token == "" || supplied == "" {
+		return false
+	}
+	if subtle.ConstantTimeCompare([]byte(supplied), []byte("Bearer "+token)) == 1 {
+		return true
+	}
+	return subtle.ConstantTimeCompare([]byte(supplied), []byte(token)) == 1
+}
+
+func (p *ProxyServer) adminAuthorized(r *http.Request) bool {
+	if !isLoopbackRequestHost(r.Host, p.port) {
+		return false
+	}
+	if !isAllowedOrigin(r.Header.Get("Origin")) {
+		return false
+	}
+	supplied := cmp.Or(
+		r.Header.Get("Proxy-Authorization"),
+		r.Header.Get("Authorization"),
+		r.Header.Get("X-Proxy-Token"),
+	)
+	return constantTimeTokenMatch(supplied, p.authToken)
+}
+
+func appDataDir() string {
+	if v := strings.TrimSpace(os.Getenv("DOFUS_APP_DATA_ROOT")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); v != "" {
+		return filepath.Join(v, "DofusFarm")
+	}
+	if runtime.GOOS == "windows" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, "AppData", "Local", "DofusFarm")
+		}
+		return ""
+	}
+	if v := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); v != "" {
+		return filepath.Join(v, "DofusFarm")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".local", "share", "DofusFarm")
+	}
+	return ""
+}
+
+func readLocalSecret() string {
+	if v := strings.TrimSpace(os.Getenv("DOFUS_RUN_TOKEN")); v != "" {
+		return v
+	}
+	dir := appDataDir()
+	if dir == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "local_secret"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func isCdnAssetHost(host string) bool {
+	if h, _, ok := strings.Cut(host, ":"); ok {
+		host = h
+	}
+	host = strings.ToLower(host)
+	return host == "cdn.ankama.com" || host == "cdn.ankama-games.com" ||
+		strings.HasSuffix(host, ".cdn.ankama.com") || strings.HasSuffix(host, ".cdn.ankama-games.com")
+}
+
+func isStaticAnkamaHost(host string) bool {
+	if h, _, ok := strings.Cut(host, ":"); ok {
+		host = h
+	}
+	return strings.EqualFold(host, "static.ankama.com")
+}
+
+func isVolatileCacheURL(u string) bool {
+	if strings.Contains(u, "production-login") {
+		return true
+	}
+	if i := strings.IndexAny(u, "?#"); i != -1 {
+		u = u[:i]
+	}
+	return strings.HasSuffix(u, "/config.json") || strings.HasSuffix(u, "/getLanguage.json") || strings.HasSuffix(u, "/version.json")
+}
+
+func isEmulatorOrigin(v string) bool {
+	l := strings.ToLower(v)
+	return v == "" || strings.Contains(l, "dofus.local") || strings.Contains(l, "localhost") ||
+		strings.Contains(l, "127.0.0.1") || strings.HasPrefix(l, "file:")
+}
+
+func (p *ProxyServer) applyHotlinkHeaders(h http.Header, host string) {
+	if !isCdnAssetHost(host) {
+		return
+	}
+	if ref := h.Get("Referer"); ref != "" && isEmulatorOrigin(ref) {
+		h.Set("Referer", p.referer)
+	}
+	if org := h.Get("Origin"); org != "" && isEmulatorOrigin(org) {
+		h.Set("Origin", p.refererRoot)
+	}
+}
+
+func (p *ProxyServer) assetCachePath(target string) string {
+	return AssetPath(p.cacheDir, target)
+}
+
+func setLongAssetCacheHeaders(h http.Header) {
+	h.Set("Cache-Control", "public, max-age=604800, immutable")
+}
+
+func isJSONAssetURL(u string) bool {
+	if i := strings.IndexAny(u, "?#"); i != -1 {
+		u = u[:i]
+	}
+	return strings.HasSuffix(strings.ToLower(u), ".json")
+}
+
+func setAssetCacheHeaders(h http.Header, targetStr string, contentLength int64) {
+	if contentLength == 0 || isJSONAssetURL(targetStr) {
+		h.Set("Cache-Control", "no-store")
+		return
+	}
+	setLongAssetCacheHeaders(h)
+}
+
+func setCORSHeaders(h http.Header, r *http.Request, methods string) {
+	origin := ""
+	if r != nil {
+		origin = strings.TrimSpace(r.Header.Get("Origin"))
+	}
+	if origin == "" || !isAllowedOrigin(origin) {
+		return
+	}
+	h.Set("Access-Control-Allow-Origin", origin)
+	h.Set("Access-Control-Allow-Credentials", "true")
+	h.Set("Vary", "Origin")
+	reqHeaders := ""
+	if r != nil {
+		reqHeaders = strings.TrimSpace(r.Header.Get("Access-Control-Request-Headers"))
+	}
+	if reqHeaders == "" {
+		reqHeaders = "Content-Type, Range, X-Requested-With, Accept, Authorization"
+	}
+	h.Set("Access-Control-Allow-Headers", reqHeaders)
+	h.Set("Access-Control-Allow-Methods", methods)
+}
+
+func (p *ProxyServer) serveCachedAsset(w http.ResponseWriter, r *http.Request, cacheFilePath, fallbackPath string) (served bool) {
+	defer func() {
+		if served {
+			atomic.AddUint64(&p.cacheHits, 1)
+		} else {
+			atomic.AddUint64(&p.cacheMisses, 1)
+		}
+	}()
+	fi, err := os.Stat(cacheFilePath)
+	if err != nil {
+		return false
+	}
+	if fi.Size() <= 0 {
+		_ = os.Remove(cacheFilePath)
+		_ = os.Remove(cacheFilePath + ".meta")
+		return false
+	}
+	if time.Since(fi.ModTime()) > assetCacheTTL {
+		_ = os.Remove(cacheFilePath)
+		_ = os.Remove(cacheFilePath + ".meta")
+		return false
+	}
+	f, err := os.Open(cacheFilePath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := w.Header()
+	setCORSHeaders(h, r, "GET, POST, OPTIONS, HEAD")
+	setAssetCacheHeaders(h, fallbackPath, fi.Size())
+	metaBytes, _ := os.ReadFile(cacheFilePath + ".meta")
+	if mimeType := cmp.Or(strings.TrimSpace(string(metaBytes)), DetectMimeType(fallbackPath)); mimeType != "" {
+		h.Set("Content-Type", mimeType)
+	}
+	http.ServeContent(w, r, fallbackPath, fi.ModTime(), f)
+	return true
+}
+
+type bestEffortTee struct {
+	client io.Writer
+	cache  io.Writer
+	caught error
+}
+
+func (t *bestEffortTee) Write(p []byte) (int, error) {
+	n, err := t.client.Write(p)
+	if n > 0 && t.caught == nil && t.cache != nil {
+		if _, cerr := t.cache.Write(p[:n]); cerr != nil {
+			t.caught = cerr
+		}
+	}
+	return n, err
+}
+
+func (p *ProxyServer) openCacheTemp(targetStr, cacheFilePath string, expectedLen int64) (*os.File, string) {
+	if p.cacheBudget != nil && p.cacheBudget.ShedOrBypass(expectedLen) {
+		p.prefetchLog("[BUDGET] high watermark crossed (%d/%d bytes); bypassing cache for %s",
+			p.cacheBudget.Used(), p.cacheBudget.Max(), targetStr)
+		return nil, ""
+	}
+	tmpPath := fmt.Sprintf("%s.%d.%d.tmp", cacheFilePath, os.Getpid(), time.Now().UnixNano())
+	f, err := os.Create(tmpPath)
+	if err != nil {
+		p.prefetchLog("[CACHE] temp create failed for %s: %v", targetStr, err)
+		return nil, ""
+	}
+	return f, tmpPath
+}
+
+func (p *ProxyServer) storeCacheEntry(targetStr, assetPath, cacheFilePath, ct string, r io.Reader, expectedLen int64, dst io.Writer) error {
+	tf, tmpPath := p.openCacheTemp(targetStr, cacheFilePath, expectedLen)
+	if tf == nil && dst == nil {
+		return fmt.Errorf("no cache writer and no client writer for %s", targetStr)
+	}
+
+	var written int64
+	var copyErr error
+	var cacheErr error
+	switch {
+	case tf == nil:
+		written, copyErr = CopyBounded(dst, r, p.cacheBudget, p.cachePool, expectedLen)
+	case dst == nil:
+		written, copyErr = CopyBounded(tf, r, p.cacheBudget, p.cachePool, expectedLen)
+	default:
+		tee := &bestEffortTee{client: dst, cache: tf}
+		written, copyErr = CopyBounded(tee, r, p.cacheBudget, p.cachePool, expectedLen)
+		cacheErr = tee.caught
+	}
+	if tf != nil {
+		if cerr := tf.Close(); cerr != nil && cacheErr == nil {
+			cacheErr = cerr
+		}
+	}
+
+	if tf == nil {
+		return copyErr
+	}
+	if copyErr != nil || cacheErr != nil || written == 0 || (expectedLen > 0 && written < expectedLen) {
+		_ = os.Remove(tmpPath)
+		if copyErr != nil {
+			return copyErr
+		}
+		return fmt.Errorf("cache copy: err=%v cacheErr=%v written=%d contentLength=%d", copyErr, cacheErr, written, expectedLen)
+	}
+	if err := AtomicReplaceFile(tmpPath, cacheFilePath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if ct != "" {
+		if err := os.WriteFile(cacheFilePath+".meta", []byte(ct), 0644); err != nil {
+			log.Printf("[PROXY] write cache meta: %v", err)
+		}
+	}
+	p.mirrorCachedFile(targetStr, cacheFilePath)
+	if assetPath != "" {
+		if id := mapJSONID(assetPath); id > 0 {
+			p.scheduleMapPrefetch(targetStr, id)
+		}
+	}
+	return nil
+}
+
+func mirrorRelPath(target string) string { return MirrorRelPath(target) }
+
+func (p *ProxyServer) mirrorPathFor(target string) string {
+	return MirrorPathFor(p.cacheDir, target)
+}
+
+func (p *ProxyServer) mirrorCachedFile(target, cacheFilePath string) {
+	mirror := p.mirrorPathFor(target)
+	if mirror == "" {
+		return
+	}
+	if _, err := os.Stat(mirror); err == nil {
+		return
+	}
+	if os.MkdirAll(filepath.Dir(mirror), 0755) != nil {
+		return
+	}
+	rel := mirrorRelPath(target)
+	if os.Link(cacheFilePath, mirror) == nil {
+		p.mirrorIndexAdd(rel)
+		return
+	}
+	in, err := os.Open(cacheFilePath)
+	if err != nil {
+		return
+	}
+	defer in.Close()
+	out, err := os.Create(mirror)
+	if err != nil {
+		return
+	}
+	if _, err := CopyBounded(out, in, p.cacheBudget, p.cachePool, 0); err != nil {
+		_ = out.Close()
+		_ = os.Remove(mirror)
+		return
+	}
+	_ = out.Close()
+	p.mirrorIndexAdd(rel)
+}
+
+func (p *ProxyServer) mirrorIndexAdd(rel string) {
+	if rel == "" {
+		return
+	}
+	p.mirrorMu.Lock()
+	if p.mirrorBuilt && p.mirrorIndex != nil {
+		p.mirrorIndex[rel] = struct{}{}
+	}
+	p.mirrorMu.Unlock()
+}
+
+func (p *ProxyServer) mirrorIndexSnapshot() []string {
+	p.mirrorMu.Lock()
+	defer p.mirrorMu.Unlock()
+	if !p.mirrorBuilt {
+		p.mirrorIndex = make(map[string]struct{}, 4096)
+		root := filepath.Join(p.cacheDir, "files")
+		_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+			if err == nil && info != nil && !info.IsDir() {
+				if rel, relErr := filepath.Rel(root, path); relErr == nil {
+					p.mirrorIndex[filepath.ToSlash(rel)] = struct{}{}
+				}
+			}
+			return nil
+		})
+		p.mirrorBuilt = true
+	}
+	out := make([]string, 0, len(p.mirrorIndex))
+	for rel := range p.mirrorIndex {
+		out = append(out, rel)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (p *ProxyServer) handleAssetStore(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	setCORSHeaders(h, r, "GET, OPTIONS")
+	h.Set("Cache-Control", "no-store")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	switch r.URL.Path {
+	case "/__files":
+		payload, err := json.Marshal(p.mirrorIndexSnapshot())
+		if err != nil {
+			http.Error(w, "encode error", http.StatusInternalServerError)
+			return
+		}
+		h.Set("Content-Type", "application/json")
+		if len(payload) > 32<<10 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			h.Set("Content-Encoding", "gzip")
+			w.WriteHeader(http.StatusOK)
+			gz := gzip.NewWriter(w)
+			_, _ = gz.Write(payload)
+			if err := gz.Close(); err != nil {
+				log.Printf("[PROXY] close gzip: %v", err)
+			}
+			return
+		}
+		_, _ = w.Write(payload)
+	case "/__warm":
+		target := r.URL.Query().Get("u")
+		if !isCacheAssetURL(target) || !isAllowedAssetURL(target) {
+			http.Error(w, "Bad target", http.StatusBadRequest)
+			return
+		}
+		if !p.quiet {
+			log.Printf("[WARM] %s", target)
+		}
+		ok, already, status, errText := p.warmAssetCacheDetail(r.Context(), target)
+		h.Set("Content-Type", "application/json")
+		if !ok {
+			p.prefetchLog("[WARM] failed status=%d err=%q %s", status, errText, target)
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = fmt.Fprintf(w, `{"ok":false,"status":%d,"err":%q}`, status, errText)
+			return
+		}
+		p.requestLog("WARM %s", target)
+		if u, err := url.Parse(target); err == nil {
+			if id := mapJSONID(u.Path); id > 0 {
+				p.scheduleMapPrefetch(target, id)
+			}
+		}
+		_, _ = fmt.Fprintf(w, `{"ok":true,"cached":%t}`, already)
+	case "/__delete":
+		needle := strings.Trim(r.URL.Query().Get("p"), "/")
+		if needle == "" || strings.Contains(needle, "..") {
+			http.Error(w, "Bad path", http.StatusBadRequest)
+			return
+		}
+		removed := 0
+		for _, rel := range p.mirrorIndexSnapshot() {
+			if rel != needle && !strings.HasSuffix(rel, "/"+needle) {
+				continue
+			}
+			_ = os.Remove(filepath.Join(p.cacheDir, "files", filepath.FromSlash(rel)))
+			cp := p.assetCachePath("https://" + rel)
+			_ = os.Remove(cp)
+			_ = os.Remove(cp + ".meta")
+			p.mirrorMu.Lock()
+			delete(p.mirrorIndex, rel)
+			p.mirrorMu.Unlock()
+			removed++
+		}
+		h.Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"ok":true,"removed":%d}`, removed)
+	default:
+		http.Error(w, "Not Found", http.StatusNotFound)
+	}
+}
+
+func (p *ProxyServer) loadModsIfChanged() {
+	if p.modsDir == "" {
+		return
+	}
+	p.modsMu.Lock()
+	defer p.modsMu.Unlock()
+	if time.Since(p.modsChecked) < 2*time.Second {
+		return
+	}
+	p.modsChecked = time.Now()
+	rulesPath := filepath.Join(p.modsDir, "rules.json")
+	fi, err := os.Stat(rulesPath)
+	if err != nil {
+		if len(p.modsRules) > 0 {
+			p.modsRules, p.modsRes = nil, nil
+			log.Printf("[MODS] rules.json removed; mods disabled")
+		}
+		return
+	}
+	if fi.ModTime().Equal(p.modsRulesMod) {
+		return
+	}
+	loaded, err := loadRules(rulesPath)
+	if err != nil {
+		log.Printf("[MODS] rules.json parse error: %v", err)
+		return
+	}
+	p.modsRules, p.modsRes, p.modsRulesMod = loaded.Rules, loaded.Regex, loaded.Mod
+	log.Printf("[MODS] loaded %d rule(s) from %s", len(loaded.Rules), rulesPath)
+}
+
+func loadRules(path string) (*Loaded, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var rules []Rule
+	if err := json.Unmarshal(raw, &rules); err != nil {
+		return nil, err
+	}
+	res := make([]*regexp.Regexp, len(rules))
+	for i := range rules {
+		re, err := regexp.Compile(rules[i].Match)
+		if err != nil {
+			continue
+		}
+		res[i] = re
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	return &Loaded{Rules: rules, Regex: res, Mod: fi.ModTime()}, nil
+}
+
+func safeModFile(modsDir, rel string) (string, bool) {
+	rel = strings.TrimSpace(rel)
+	if rel == "" || filepath.IsAbs(rel) || strings.Contains(rel, "..") {
+		return "", false
+	}
+	return filepath.Join(modsDir, filepath.FromSlash(rel)), true
+}
+
+func applyJSONPatch(raw []byte, ops []PatchOp) ([]byte, error) {
+	var doc any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	for _, op := range ops {
+		switch strings.ToLower(strings.TrimSpace(op.Op)) {
+		case "set":
+			doc, _ = jsonPointerSet(doc, op.Path, op.Value)
+		case "remove", "delete":
+			doc, _ = jsonPointerRemove(doc, op.Path)
+		}
+	}
+	return json.Marshal(doc)
+}
+
+var streamPool = sync.Pool{New: func() any { return make([]byte, 64 << 10) }}
+
+func streamReplace(dst io.Writer, src io.Reader, find, repl string, maxBytes int64) (int64, error) {
+	if find == "" {
+		if maxBytes > 0 {
+			src = io.LimitReader(src, maxBytes)
+		}
+		buf := streamPool.Get().([]byte)
+		defer streamPool.Put(buf)
+		return io.CopyBuffer(dst, src, buf)
+	}
+	if maxBytes > 0 {
+		src = io.LimitReader(src, maxBytes)
+	}
+	br := bufio.NewReaderSize(src, 64<<10)
+	carry := make([]byte, 0, len(find)-1)
+	var written int64
+	for {
+		chunk := streamPool.Get().([]byte)
+		n, err := br.Read(chunk)
+		if n > 0 {
+			combined := make([]byte, 0, len(carry)+n)
+			combined = append(combined, carry...)
+			combined = append(combined, chunk[:n]...)
+			cut := len(combined)
+			if last := bytes.LastIndex(combined, []byte(find)); last >= 0 {
+				cut = last + len(find)
+			} else if keep := len(find) - 1; cut > keep {
+				cut -= keep
+			} else {
+				cut = 0
+			}
+			out := bytes.ReplaceAll(combined[:cut], []byte(find), []byte(repl))
+			if len(out) > 0 {
+				m, werr := dst.Write(out)
+				written += int64(m)
+				if werr != nil {
+					streamPool.Put(chunk)
+					return written, werr
+				}
+			}
+			carry = append(carry[:0], combined[cut:]...)
+		}
+		streamPool.Put(chunk)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return written, err
+		}
+	}
+	if len(carry) > 0 {
+		out := bytes.ReplaceAll(carry, []byte(find), []byte(repl))
+		m, err := dst.Write(out)
+		written += int64(m)
+		if err != nil {
+			return written, err
+		}
+	}
+	return written, nil
+}
+
+func jsonPointerTokens(pointer string) []string {
+	pointer = strings.TrimPrefix(pointer, "/")
+	if pointer == "" {
+		return nil
+	}
+	parts := strings.Split(pointer, "/")
+	for i, s := range parts {
+		parts[i] = strings.ReplaceAll(strings.ReplaceAll(s, "~1", "/"), "~0", "~")
+	}
+	return parts
+}
+
+func jsonPointerSet(doc any, pointer string, value any) (any, bool) {
+	tokens := jsonPointerTokens(pointer)
+	if len(tokens) == 0 {
+		return value, true
+	}
+	return pointerSetWalk(doc, tokens, value, 0)
+}
+
+func pointerSetWalk(node any, tokens []string, value any, idx int) (any, bool) {
+	tok, last := tokens[idx], idx == len(tokens)-1
+	switch cur := node.(type) {
+	case map[string]any:
+		if last {
+			cur[tok] = value
+			return cur, true
+		}
+		child := cur[tok]
+		if child == nil {
+			child = map[string]any{}
+		}
+		v, ok := pointerSetWalk(child, tokens, value, idx+1)
+		if ok {
+			cur[tok] = v
+		}
+		return cur, ok
+	case []any:
+		if last && tok == "-" {
+			return append(cur, value), true
+		}
+		n, err := strconv.Atoi(tok)
+		if err != nil || n < 0 || n >= len(cur) {
+			return cur, false
+		}
+		if last {
+			cur[n] = value
+			return cur, true
+		}
+		v, ok := pointerSetWalk(cur[n], tokens, value, idx+1)
+		if ok {
+			cur[n] = v
+		}
+		return cur, ok
+	}
+	return node, false
+}
+
+func jsonPointerRemove(doc any, pointer string) (any, bool) {
+	tokens := jsonPointerTokens(pointer)
+	if len(tokens) == 0 {
+		return doc, false
+	}
+	return pointerRemoveWalk(doc, tokens, 0)
+}
+
+func pointerRemoveWalk(node any, tokens []string, idx int) (any, bool) {
+	tok, last := tokens[idx], idx == len(tokens)-1
+	switch cur := node.(type) {
+	case map[string]any:
+		child, ok := cur[tok]
+		if !ok {
+			return cur, false
+		}
+		if last {
+			delete(cur, tok)
+			return cur, true
+		}
+		v, ok := pointerRemoveWalk(child, tokens, idx+1)
+		if ok {
+			cur[tok] = v
+		}
+		return cur, ok
+	case []any:
+		n, err := strconv.Atoi(tok)
+		if err != nil || n < 0 || n >= len(cur) {
+			return cur, false
+		}
+		if last {
+			return slices.Delete(cur, n, n+1), true
+		}
+		v, ok := pointerRemoveWalk(cur[n], tokens, idx+1)
+		if ok {
+			cur[n] = v
+		}
+		return cur, ok
+	}
+	return node, false
+}
+
+const MaxJSONPatchBytes int64 = 8 << 20
+
+func (r Rule) Validate() error {
+	switch r.Action {
+	case "block":
+		return nil
+	case "override":
+		if strings.TrimSpace(r.File) == "" {
+			return fmt.Errorf("override rule needs file")
+		}
+		return nil
+	case "patch":
+		if len(r.Patch) == 0 {
+			return fmt.Errorf("patch rule needs patch ops")
+		}
+		return nil
+	case "replace":
+		if r.Find == "" {
+			return fmt.Errorf("replace rule needs find")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown action %q", r.Action)
+	}
+}
+
+func (p *ProxyServer) applyModRules(w http.ResponseWriter, r *http.Request, targetStr string) bool {
+	if p.modsDir == "" {
+		return false
+	}
+	p.loadModsIfChanged()
+	p.modsMu.Lock()
+	rules, res := p.modsRules, p.modsRes
+	p.modsMu.Unlock()
+	for i, rule := range rules {
+		if i >= len(res) || res[i] == nil || !res[i].MatchString(targetStr) {
+			continue
+		}
+		switch rule.Action {
+		case "block":
+			status := rule.Status
+			if status < 100 || status > 599 {
+				status = http.StatusNoContent
+			}
+			w.WriteHeader(status)
+			p.requestLog("MODBLOCK %d %s", status, targetStr)
+			return true
+		case "override":
+			if p.serveModOverride(w, r, rule, targetStr) {
+				return true
+			}
+		case "patch", "replace":
+			if p.serveModPatched(w, r, rule, targetStr) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p *ProxyServer) serveModOverride(w http.ResponseWriter, r *http.Request, rule Rule, targetStr string) bool {
+	full, ok := safeModFile(p.modsDir, rule.File)
+	if !ok {
+		p.prefetchLog("[MODS] override rule for %s has invalid file %q", targetStr, rule.File)
+		return false
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		p.prefetchLog("[MODS] override file missing: %s", full)
+		return false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || fi.IsDir() {
+		return false
+	}
+	h := w.Header()
+	setCORSHeaders(h, r, "GET, HEAD, OPTIONS")
+	setAssetCacheHeaders(h, targetStr, fi.Size())
+	if ct := cmp.Or(rule.ContentType, DetectMimeType(full)); ct != "" {
+		h.Set("Content-Type", ct)
+	}
+	http.ServeContent(w, r, filepath.Base(full), fi.ModTime(), f)
+	p.requestLog("MODOVER %s", targetStr)
+	return true
+}
+
+func (p *ProxyServer) serveModPatched(w http.ResponseWriter, r *http.Request, rule Rule, targetStr string) bool {
+	cacheFilePath := p.assetCachePath(targetStr)
+	if _, err := os.Stat(cacheFilePath); err != nil {
+		if ok, _, status, errText := p.warmAssetCacheDetail(r.Context(), targetStr); !ok {
+			p.prefetchLog("[MODS] patch base fetch failed status=%d err=%q %s", status, errText, targetStr)
+			return false
+		}
+	}
+	h := w.Header()
+	setCORSHeaders(h, r, "GET, HEAD, OPTIONS")
+	setAssetCacheHeaders(h, targetStr, -1)
+	metaBytes, _ := os.ReadFile(cacheFilePath + ".meta")
+	baseCT := strings.TrimSpace(string(metaBytes))
+
+	if rule.Action == "replace" && rule.Find != "" {
+		h.Set("Content-Type", cmp.Or(rule.ContentType, baseCT, "application/octet-stream"))
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodHead {
+			return true
+		}
+		f, err := os.Open(cacheFilePath)
+		if err != nil {
+			p.prefetchLog("[MODREPLACE] open %s: %v", targetStr, err)
+			return false
+		}
+		defer f.Close()
+		n, err := streamReplace(w, f, rule.Find, rule.Replace, MaxJSONPatchBytes)
+		p.prefetchLog("[MODREPLACE] %s wrote=%d bytes err=%v", targetStr, n, err)
+		return err == nil
+	}
+
+	body, ct, ok := p.patchedAssetBody(r.Context(), targetStr, rule)
+	if !ok {
+		return false
+	}
+	h.Set("Content-Type", cmp.Or(rule.ContentType, ct, baseCT, "application/json"))
+	h.Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(body)
+	}
+	p.requestLog("MODPATCH %s (%d bytes)", targetStr, len(body))
+	return true
+}
+
+func (p *ProxyServer) patchedAssetBody(ctx context.Context, targetStr string, rule Rule) ([]byte, string, bool) {
+	cacheFilePath := p.assetCachePath(targetStr)
+	if _, err := os.Stat(cacheFilePath); err != nil {
+		if ok, _, status, errText := p.warmAssetCacheDetail(ctx, targetStr); !ok {
+			p.prefetchLog("[MODS] patch base fetch failed status=%d err=%q %s", status, errText, targetStr)
+			return nil, "", false
+		}
+	}
+	raw, err := ReadFileLimited(cacheFilePath, MaxJSONPatchBytes)
+	if err != nil {
+		return nil, "", false
+	}
+	metaBytes, _ := os.ReadFile(cacheFilePath + ".meta")
+	ct := strings.TrimSpace(string(metaBytes))
+	out, err := applyJSONPatch(raw, rule.Patch)
+	if err != nil {
+		p.prefetchLog("[MODS] patch apply failed %s: %v", targetStr, err)
+		return nil, "", false
+	}
+	return out, ct, true
+}
+
+func (p *ProxyServer) prefetchLog(format string, args ...any) {
+	line := fmt.Sprintf(format, args...)
+	if !p.quiet {
+		log.Printf("%s", line)
+	}
+	if p.cacheDir == "" {
+		return
+	}
+	p.prefetchLogMu.Lock()
+	defer p.prefetchLogMu.Unlock()
+	if p.prefetchLogFile == nil {
+		f, err := os.OpenFile(filepath.Join(p.cacheDir, "prefetch.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+		if err != nil {
+			return
+		}
+		p.prefetchLogFile = f
+	}
+	if _, err := p.prefetchLogFile.WriteString(time.Now().Format("2006-01-02 15:04:05") + " " + line + "\n"); err != nil {
+		_ = p.prefetchLogFile.Close()
+		p.prefetchLogFile = nil
+	}
+}
+
+func (p *ProxyServer) requestLog(format string, args ...any) {
+	if p.cacheDir == "" {
+		return
+	}
+	logPath := filepath.Join(p.cacheDir, "requests.log")
+	p.prefetchLogMu.Lock()
+	defer p.prefetchLogMu.Unlock()
+	if p.reqLogFile == nil {
+		var size int64
+		if fi, err := os.Stat(logPath); err == nil {
+			size = fi.Size()
+		}
+		p.reqLogRotateAt = 16 << 20
+		if size > 16<<20 {
+			_ = os.Remove(logPath + ".1")
+			if os.Rename(logPath, logPath+".1") == nil {
+				size = 0
+			} else {
+				p.reqLogRotateAt = size + 4<<20
+			}
+		}
+		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+		if err != nil {
+			return
+		}
+		p.reqLogFile, p.reqLogSize = f, size
+	}
+	n, err := p.reqLogFile.WriteString(time.Now().Format("15:04:05.000") + " " + fmt.Sprintf(format, args...) + "\n")
+	if err != nil || p.reqLogSize+int64(n) > p.reqLogRotateAt {
+		_ = p.reqLogFile.Close()
+		p.reqLogFile = nil
+		return
+	}
+	p.reqLogSize += int64(n)
+}
+
+func (p *ProxyServer) scheduleMapPrefetch(target string, id int64) {
+	if !p.prefetch || p.cacheDir == "" || id <= 0 {
+		return
+	}
+	if _, bad := p.neg.Hit(target); bad {
+		return
+	}
+	p.prefetchMu.Lock()
+	if p.prefetchSeen == nil {
+		p.prefetchSeen = make(map[int64]time.Time)
+	}
+	if last, ok := p.prefetchSeen[id]; ok && time.Since(last) < prefetchCooldown {
+		p.prefetchMu.Unlock()
+		return
+	}
+	if len(p.prefetchSeen) > 8192 {
+		now := time.Now()
+		maps.DeleteFunc(p.prefetchSeen, func(_ int64, v time.Time) bool { return now.Sub(v) > time.Hour })
+	}
+	p.prefetchSeen[id] = time.Now()
+	p.prefetchMu.Unlock()
+
+	p.prefetchPool.Submit(Job{Target: target, ID: id, Depth: 0})
+}
+
+func (p *ProxyServer) processPrefetchJob(ctx context.Context, job Job) {
+	mapURL := job.Target
+	cacheFilePath := p.assetCachePath(mapURL)
+	if _, err := os.Stat(cacheFilePath); err != nil {
+		if ok, _, status, errText := p.warmAssetCacheDetail(ctx, mapURL); !ok {
+			if status == http.StatusForbidden || status == http.StatusNotFound {
+				p.prefetchLog("[PREFETCH] map %d not present upstream (status=%d)", job.ID, status)
+			} else {
+				p.prefetchLog("[PREFETCH] map %d json fetch failed status=%d err=%q", job.ID, status, errText)
+			}
+			return
+		}
+	}
+	body, err := ReadFileLimited(cacheFilePath, prefetchMapJSONReadMax)
+	if err != nil || len(body) == 0 {
+		return
+	}
+	prefix := strings.TrimSuffix(mapURL, "/maps/"+strconv.FormatInt(job.ID, 10)+".json")
+	neighbours := mapJSONNeighbours(body)
+	newTiles, cachedTiles, totalTiles := 0, 0, 0
+	if job.Depth <= p.prefetchTilesDepth {
+		for _, tileURL := range mapTileURLs(body, prefix) {
+			totalTiles++
+			if ok, already := p.warmAssetCache(ctx, tileURL); already {
+				cachedTiles++
+			} else if ok {
+				newTiles++
+			}
+		}
+	}
+	p.prefetchLog("[PREFETCH] map %d d%d neighbours=%d tiles new=%d cached=%d total=%d",
+		job.ID, job.Depth, len(neighbours), newTiles, cachedTiles, totalTiles)
+	if job.Depth >= p.prefetchRadius {
+		return
+	}
+	for _, nid := range neighbours {
+		p.prefetchMu.Lock()
+		last, ok := p.prefetchSeen[nid]
+		skip := ok && time.Since(last) < prefetchCooldown
+		if !skip {
+			p.prefetchSeen[nid] = time.Now()
+		}
+		p.prefetchMu.Unlock()
+		if !skip {
+			p.prefetchPool.Submit(Job{Target: prefix + "/maps/" + strconv.FormatInt(nid, 10) + ".json", ID: nid, Depth: job.Depth + 1})
+		}
+	}
+}
+
+func mapJSONID(path string) int64 {
+	if m := reMapJSONPath.FindStringSubmatch(path); m != nil {
+		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+			return id
+		}
+	}
+	return 0
+}
+
+func mapJSONNeighbours(body []byte) []int64 {
+	m := reMapHeader.FindSubmatch(body[:min(len(body), 300)])
+	if m == nil {
+		return nil
+	}
+	var out []int64
+	for _, g := range m[2:] {
+		if id, err := strconv.ParseInt(string(g), 10, 64); err == nil && id > 0 && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func mapTileURLs(body []byte, prefix string) []string {
+	matches := reAtlasEntry.FindAllSubmatch(body, prefetchMaxTilesPerMap+1)
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if !bytes.Contains(m[2], []byte(`"sx"`)) {
+			continue
+		}
+		dir, ext := "png", ".png"
+		if bytes.Contains(m[2], []byte(`"jpg"`)) {
+			dir, ext = "jpg", ".jpg"
+		}
+		out = append(out, prefix+"/gfx/world/"+dir+"/"+string(m[1])+ext)
+		if len(out) == prefetchMaxTilesPerMap {
+			break
+		}
+	}
+	return out
+}
+
+func (p *ProxyServer) newCDNRequest(ctx context.Context, method, targetStr string, src http.Header) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, targetStr, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", p.ua)
+	req.Header.Set("Referer", p.referer)
+	req.Header.Set("Origin", p.refererRoot)
+	req.Header.Set("Accept", "*/*")
+	for _, k := range []string{"Cookie", "Range", "If-None-Match", "If-Modified-Since"} {
+		if v := src.Get(k); v != "" {
+			req.Header.Set(k, v)
+		}
+	}
+	return req, nil
+}
+
+func (p *ProxyServer) tryServeCached(w http.ResponseWriter, r *http.Request, targetStr, assetPath, cacheFilePath string) bool {
+	if !p.serveCachedAsset(w, r, cacheFilePath, assetPath) {
+		return false
+	}
+	p.mirrorCachedFile(targetStr, cacheFilePath)
+	if id := mapJSONID(assetPath); id > 0 {
+		p.scheduleMapPrefetch(targetStr, id)
+	}
+	return true
+}
+
+func stripCacheGeneration(rawQuery string) string {
+	if rawQuery == "" || !strings.Contains(rawQuery, "bv") {
+		return rawQuery
+	}
+	parts := strings.Split(rawQuery, "&")
+	kept := parts[:0]
+	for _, part := range parts {
+		if part == "bv" || strings.HasPrefix(part, "bv=") {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	return strings.Join(kept, "&")
+}
+
+func (p *ProxyServer) handleCDNRelay(w http.ResponseWriter, r *http.Request) {
+	setCORSHeaders(w.Header(), r, "GET, HEAD, OPTIONS")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/__cdn/")
+	if rest == "" || rest == "__probe" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	slash := strings.IndexByte(rest, '/')
+	if slash <= 0 {
+		http.Error(w, "Bad relay target", http.StatusBadRequest)
+		return
+	}
+	host, assetPath := rest[:slash], rest[slash:]
+	if !isCdnAssetHost(host) && !isStaticAnkamaHost(host) {
+		http.Error(w, "Host not allowed", http.StatusForbidden)
+		return
+	}
+	targetStr := "https://" + host + assetPath
+	if q := stripCacheGeneration(r.URL.RawQuery); q != "" {
+		targetStr += "?" + q
+	}
+	if !isAllowedAssetURL(targetStr) {
+		http.Error(w, "Host not allowed", http.StatusForbidden)
+		return
+	}
+	if p.applyModRules(w, r, targetStr) {
+		return
+	}
+	reqStart := time.Now()
+	var cacheFilePath string
+	if p.cacheDir != "" && isCacheAssetURL(targetStr) && !isVolatileCacheURL(targetStr) {
+		cacheFilePath = p.assetCachePath(targetStr)
+		if p.tryServeCached(w, r, targetStr, assetPath, cacheFilePath) {
+			if !p.quiet {
+				log.Printf("[RELAY] HIT %s", targetStr)
+			}
+			p.requestLog("HIT %s", targetStr)
+			return
+		}
+	}
+	if status, bad := p.neg.Hit(targetStr); bad {
+		setCORSHeaders(w.Header(), r, "GET, HEAD, OPTIONS")
+		w.WriteHeader(status)
+		p.requestLog("%d 0ms negative-cache %s", status, targetStr)
+		return
+	}
+	outReq, err := p.newCDNRequest(r.Context(), r.Method, targetStr, r.Header)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	atomic.AddInt64(&p.clientInflight, 1)
+	defer atomic.AddInt64(&p.clientInflight, -1)
+	resp, err := p.client.Do(outReq)
+	if err != nil {
+		p.requestLog("ERR %dms %s (%v)", time.Since(reqStart).Milliseconds(), targetStr, err)
+		http.Error(w, "Relay Error: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	wh := w.Header()
+	copyHeaderFiltered(wh, resp.Header, hopRespHeaders)
+	setCORSHeaders(wh, r, "GET, HEAD, OPTIONS")
+	switch resp.StatusCode {
+	case http.StatusOK:
+		setAssetCacheHeaders(wh, targetStr, resp.ContentLength)
+		p.neg.Clear(targetStr)
+	case http.StatusForbidden, http.StatusNotFound:
+		p.neg.Store(targetStr, resp.StatusCode)
+	}
+	if !p.quiet {
+		log.Printf("[RELAY] %d %s", resp.StatusCode, targetStr)
+	}
+	p.requestLog("%d %dms %s", resp.StatusCode, time.Since(reqStart).Milliseconds(), targetStr)
+	w.WriteHeader(resp.StatusCode)
+	if cacheFilePath == "" || resp.StatusCode != http.StatusOK || r.Method != http.MethodGet {
+		buf := bufPool.Get().([]byte)
+		_, _ = io.CopyBuffer(w, resp.Body, buf)
+		bufPool.Put(buf)
+		return
+	}
+	if err := p.storeCacheEntry(targetStr, assetPath, cacheFilePath, resp.Header.Get("Content-Type"), resp.Body, resp.ContentLength, w); err != nil {
+		log.Printf("[PROXY] store cache entry: %v", err)
+	}
+}
+
+func (p *ProxyServer) warmAssetCache(ctx context.Context, target string) (bool, bool) {
+	ok, already, _, _ := p.warmAssetCacheDetail(ctx, target)
+	return ok, already
+}
+
+func (p *ProxyServer) warmAssetCacheDetail(ctx context.Context, target string) (bool, bool, int, string) {
+	if p.cacheDir == "" || !isCacheAssetURL(target) || !isAllowedAssetURL(target) || isVolatileCacheURL(target) {
+		return false, false, 0, "not cacheable"
+	}
+	cacheFilePath := p.assetCachePath(target)
+	if fi, err := os.Stat(cacheFilePath); err == nil {
+		if time.Since(fi.ModTime()) <= assetCacheTTL {
+			p.mirrorCachedFile(target, cacheFilePath)
+			return true, true, 200, ""
+		}
+		_ = os.Remove(cacheFilePath)
+		_ = os.Remove(cacheFilePath + ".meta")
+	}
+	if st, bad := p.neg.Hit(target); bad {
+		return false, false, st, "negative-cached (recent upstream 4xx)"
+	}
+	type warmRes struct {
+		claimed atomic.Bool
+		ok      bool
+		status  int
+		errTxt  string
+	}
+	ch := p.warmSF.DoChan(target, func() (any, error) {
+		req, err := p.newCDNRequest(context.WithoutCancel(ctx), http.MethodGet, target, http.Header{})
+		if err != nil {
+			return &warmRes{ok: false, status: 0, errTxt: "request: " + err.Error()}, nil
+		}
+		for i := 0; i < 100 && atomic.LoadInt64(&p.clientInflight) > 0; i++ {
+			if !sleepCtx(ctx, 50*time.Millisecond) {
+				return &warmRes{ok: false, status: 0, errTxt: "canceled while yielding to client traffic"}, nil
+			}
+		}
+		resp, err := p.client.Do(req)
+		if err != nil {
+			return &warmRes{ok: false, status: 0, errTxt: "fetch: " + err.Error()}, nil
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			p.neg.Store(target, resp.StatusCode)
+			return &warmRes{ok: false, status: resp.StatusCode}, nil
+		}
+		p.neg.Clear(target)
+		if err := p.storeCacheEntry(target, "", cacheFilePath, resp.Header.Get("Content-Type"), io.LimitReader(resp.Body, 64<<20), resp.ContentLength, nil); err != nil {
+			return &warmRes{ok: false, status: resp.StatusCode, errTxt: err.Error()}, nil
+		}
+		return &warmRes{ok: true, status: resp.StatusCode}, nil
+	})
+	select {
+	case res := <-ch:
+		wr := res.Val.(*warmRes)
+		if wr.claimed.CompareAndSwap(false, true) {
+			return wr.ok, false, wr.status, wr.errTxt
+		}
+		if fi, err := os.Stat(cacheFilePath); err == nil && time.Since(fi.ModTime()) <= assetCacheTTL {
+			p.mirrorCachedFile(target, cacheFilePath)
+			return true, true, 200, ""
+		}
+		return false, false, 0, "in-flight warm did not produce a cache entry"
+	case <-ctx.Done():
+		return false, false, 0, "canceled while waiting for in-flight warm"
+	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func forEachIDRange(spec string, maxVal, maxSpan int64, strictHi bool, fn func(int64) bool) {
+	for _, part := range strings.Split(spec, ",") {
+		if part = strings.TrimSpace(part); part == "" {
+			continue
+		}
+		var lo, hi int64
+		if lStr, hStr, ok := strings.Cut(part, "-"); ok && lStr != "" {
+			l, errL := strconv.ParseInt(strings.TrimSpace(lStr), 10, 64)
+			h, errH := strconv.ParseInt(strings.TrimSpace(hStr), 10, 64)
+			if errL != nil || (strictHi && errH != nil) {
+				continue
+			}
+			lo, hi = l, h
+		} else if v, err := strconv.ParseInt(part, 10, 64); err == nil {
+			lo, hi = v, v
+		}
+		if lo < 1 {
+			continue
+		}
+		hi = min(max(hi, lo), maxVal, lo+maxSpan)
+		for id := lo; id <= hi; id++ {
+			if !fn(id) {
+				return
+			}
+		}
+	}
+}
+
+func feedMapIDs(spec string, fn func(id int) bool) {
+	forEachIDRange(spec, 2_000_000_000, 200_000, false, func(id int64) bool { return fn(int(id)) })
+}
+
+func (p *ProxyServer) precacheMaps(ctx context.Context, assetsURL, spec string, workers int) {
+	if assetsURL == "" || spec == "" {
+		return
+	}
+	workers = max(workers, 1)
+	base := strings.TrimRight(assetsURL, "/")
+	log.Printf("[PRECACHE] Warming maps from %s/maps/*.json (workers=%d)", base, workers)
+	var fetched, cached, failed, total int64
+	var eg errgroup.Group
+	eg.SetLimit(workers)
+	feedMapIDs(spec, func(id int) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		eg.Go(func() error {
+			if ctx.Err() != nil {
+				return nil
+			}
+			ok, already := p.warmAssetCache(ctx, base+"/maps/"+strconv.Itoa(id)+".json")
+			n := atomic.AddInt64(&total, 1)
+			switch {
+			case already:
+				atomic.AddInt64(&cached, 1)
+			case ok:
+				atomic.AddInt64(&fetched, 1)
+			default:
+				atomic.AddInt64(&failed, 1)
+			}
+			if !p.quiet && n%500 == 0 {
+				log.Printf("[PRECACHE] %d processed (fetched=%d cached=%d failed=%d)",
+					n, atomic.LoadInt64(&fetched), atomic.LoadInt64(&cached), atomic.LoadInt64(&failed))
+			}
+			return nil
+		})
+		return true
+	})
+	if err := eg.Wait(); err != nil {
+		log.Printf("[PROXY] wait group: %v", err)
+	}
+	log.Printf("[PRECACHE] done: total=%d fetched=%d cached=%d failed=%d",
+		atomic.LoadInt64(&total), atomic.LoadInt64(&fetched), atomic.LoadInt64(&cached), atomic.LoadInt64(&failed))
+}
+
+func parseCrawlSeeds(spec string) []int64 {
+	var out []int64
+	forEachIDRange(spec, 1<<62, 4096, true, func(id int64) bool {
+		out = append(out, id)
+		return len(out) < 4096
+	})
+	return out
+}
+
+func (p *ProxyServer) runMapCrawler(ctx context.Context, assetsURL string, seeds []int64, maxMaps int, crawlRate float64, withTiles bool) {
+	if p.cacheDir == "" {
+		p.prefetchLog("[CRAWL] no -cache directory; skipping")
+		return
+	}
+	base := strings.TrimRight(assetsURL, "/")
+	if base == "" {
+		return
+	}
+	if crawlRate <= 0 {
+		crawlRate = 1
+	} else if crawlRate > 50 {
+		crawlRate = 50
+	}
+	limiter := rate.NewLimiter(rate.Limit(crawlRate), 1)
+	p.prefetchLog("[CRAWL] start base=%s seeds=%d max=%d rate=%.1f/s tiles=%t", base, len(seeds), maxMaps, crawlRate, withTiles)
+
+	visited := make(map[int64]struct{}, 8192)
+	queue := slices.Clone(seeds)
+	fetched, reused, failed := 0, 0, 0
+	for len(queue) > 0 && ctx.Err() == nil {
+		if maxMaps > 0 && len(visited) >= maxMaps {
+			break
+		}
+		id := queue[0]
+		queue = queue[1:]
+		if id <= 0 {
+			continue
+		}
+		if _, dup := visited[id]; dup {
+			continue
+		}
+		visited[id] = struct{}{}
+
+		mapURL := base + "/maps/" + strconv.FormatInt(id, 10) + ".json"
+		cacheFilePath := p.assetCachePath(mapURL)
+		if _, err := os.Stat(cacheFilePath); err != nil {
+			if limiter.Wait(ctx) != nil {
+				break
+			}
+			if ok, _, status, errText := p.warmAssetCacheDetail(ctx, mapURL); !ok {
+				failed++
+				p.prefetchLog("[CRAWL] map %d json failed status=%d err=%q", id, status, errText)
+				continue
+			}
+			fetched++
+		} else {
+			reused++
+			p.mirrorCachedFile(mapURL, cacheFilePath)
+		}
+
+		body, err := ReadFileLimited(cacheFilePath, prefetchMapJSONReadMax)
+		if err != nil || len(body) == 0 {
+			continue
+		}
+		for _, nid := range mapJSONNeighbours(body) {
+			if _, dup := visited[nid]; !dup {
+				queue = append(queue, nid)
+			}
+		}
+		if withTiles {
+			prefix := strings.TrimSuffix(mapURL, "/maps/"+strconv.FormatInt(id, 10)+".json")
+			for _, tileURL := range mapTileURLs(body, prefix) {
+				if ctx.Err() != nil {
+					break
+				}
+				if _, err := os.Stat(p.assetCachePath(tileURL)); err == nil {
+					continue
+				}
+				if limiter.Wait(ctx) != nil {
+					break
+				}
+				p.warmAssetCache(ctx, tileURL)
+			}
+		}
+		if n := len(visited); n%100 == 0 {
+			p.prefetchLog("[CRAWL] visited=%d queued=%d current=%d fetched=%d reused=%d failed=%d",
+				n, len(queue), id, fetched, reused, failed)
+		}
+	}
+	p.prefetchLog("[CRAWL] done visited=%d queued=%d fetched=%d reused=%d failed=%d", len(visited), len(queue), fetched, reused, failed)
+}
+
+func (p *ProxyServer) handleHTTP(w http.ResponseWriter, r *http.Request) {
+	targetURL := r.URL
+	targetURL.Scheme = cmp.Or(targetURL.Scheme, "http")
+	targetURL.Host = cmp.Or(targetURL.Host, r.Host)
+	if targetURL.Host == "" {
+		http.Error(w, "Bad Request: Missing host", http.StatusBadRequest)
+		return
+	}
+	if (strings.HasSuffix(targetURL.Path, "/__disguise.js") || strings.HasSuffix(targetURL.Path, "/mobile-disguise.js")) && p.getDisguiseContent() != "" {
+		h := w.Header()
+		h.Set("Content-Type", "application/javascript; charset=utf-8")
+		setCORSHeaders(h, r, "GET, OPTIONS")
+		h.Set("Cache-Control", "no-cache")
+		h.Set("Content-Length", strconv.Itoa(len(p.disguiseBytes)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(p.disguiseBytes)
+		return
+	}
+	if !isAllowedDestinationHost(targetURL.Hostname()) {
+		http.Error(w, "Destination not allowed", http.StatusForbidden)
+		return
+	}
+	targetStr := targetURL.String()
+	var cacheFilePath string
+	if p.cacheDir != "" && r.Method == http.MethodGet && isCacheAssetURL(targetStr) && !isVolatileCacheURL(targetStr) {
+		cacheFilePath = p.assetCachePath(targetStr)
+		if p.tryServeCached(w, r, targetStr, targetURL.Path, cacheFilePath) {
+			return
+		}
+	}
+	outReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetStr, r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	copyHeaderFiltered(outReq.Header, r.Header, hopReqHeaders)
+	p.sanitizeRequestHeaders(outReq.Header)
+	p.applyHotlinkHeaders(outReq.Header, targetURL.Host)
+	if ae := outReq.Header.Get("Accept-Encoding"); ae != "" {
+		if filtered := filterAcceptEncoding(ae); filtered != ae {
+			outReq.Header.Set("Accept-Encoding", filtered)
+		}
+	}
+	resp, err := p.client.Do(outReq)
+	if err != nil {
+		http.Error(w, "Proxy Error: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	wh := w.Header()
+	copyHeaderFiltered(wh, resp.Header, hopRespHeaders)
+	setCORSHeaders(wh, r, "GET, POST, OPTIONS, HEAD")
+	if resp.StatusCode == http.StatusOK && cacheFilePath != "" {
+		setAssetCacheHeaders(wh, targetStr, resp.ContentLength)
+	}
+	ct := resp.Header.Get("Content-Type")
+	isHTML := (strings.Contains(ct, "text/html") || strings.HasSuffix(strings.ToLower(targetURL.Path), ".html")) && resp.StatusCode == http.StatusOK
+
+	var bodyReader io.Reader = resp.Body
+	isGzip := strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip")
+	if isGzip && (isHTML || cacheFilePath != "") {
+		if gzReader, gzErr := gzip.NewReader(resp.Body); gzErr == nil {
+			defer gzReader.Close()
+			bodyReader = gzReader
+			wh.Del("Content-Encoding")
+			wh.Del("Content-Length")
+			isGzip = false
+		}
+	}
+	if isHTML {
+		wh.Del("Content-Security-Policy")
+		wh.Del("Content-Security-Policy-Report-Only")
+		if bodyBytes, readErr := io.ReadAll(io.LimitReader(bodyReader, 16<<20)); readErr == nil {
+			if !bytes.Contains(bodyBytes, []byte("mobile-disguise.js")) && !bytes.Contains(bodyBytes, []byte("__disguise.js")) {
+				bodyBytes = p.injectDisguise(bodyBytes)
+			}
+			wh.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
+			w.WriteHeader(resp.StatusCode)
+			_, _ = w.Write(bodyBytes)
+			return
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	if cacheFilePath != "" && resp.StatusCode == http.StatusOK && !isGzip {
+		expLen := resp.ContentLength
+		if resp.Header.Get("Content-Encoding") != "" {
+			expLen = -1
+		}
+		if err := p.storeCacheEntry(targetStr, targetURL.Path, cacheFilePath, ct, bodyReader, expLen, w); err != nil {
+			log.Printf("[PROXY] store cache entry: %v", err)
+		}
+		return
+	}
+	buf := bufPool.Get().([]byte)
+	_, _ = io.CopyBuffer(w, bodyReader, buf)
+	bufPool.Put(buf)
+}
+
+func configArgValue(args []string, name string) string {
+	for i, a := range args {
+		if (a == "-"+name || a == "--"+name) && i+1 < len(args) {
+			return args[i+1]
+		}
+		for _, pfx := range []string{"-" + name + "=", "--" + name + "="} {
+			if v, ok := strings.CutPrefix(a, pfx); ok {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+func loadIniConfig(path string) map[string]string {
+	out := map[string]string{}
+	if path == "" {
+		return out
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		log.Printf("[CONFIG] %s not readable (%v); using flags only", path, err)
+		return out
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.ContainsAny(line[:1], "#;[") {
+			continue
+		}
+		if k, v, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) != "" {
+			out[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+		}
+	}
+	return out
+}
+
+func NewProxyServer(resolver *Resolver, upstream, cacheDir string, quiet bool, port int, authToken, serial, uuid, model, manufacturer, ua, glVendor, glRenderer, maxTextureSize, referer string) *ProxyServer {
+	model = cmp.Or(model, "SM-A515F")
+	manufacturer = cmp.Or(manufacturer, "samsung")
+	ua = cmp.Or(ua, "Mozilla/5.0 (Linux; Android 10; SM-A515F Build/QP1A.190711.020) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.5615.137 Mobile Safari/537.36")
+	referer = cmp.Or(referer, "https://www.dofus-touch.com/")
+	refererRoot := referer
+	if u, err := url.Parse(referer); err == nil && u.Scheme != "" && u.Host != "" {
+		refererRoot = u.Scheme + "://" + u.Host
+	}
+	osVer, buildId := "10", "QP1A.190711.020"
+	if m := reOsVer.FindStringSubmatch(ua); len(m) > 1 {
+		osVer = m[1]
+	}
+	if m := reBuildId.FindStringSubmatch(ua); len(m) > 1 {
+		buildId = m[1]
+	}
+	upstreamChain := parseUpstreamList(upstream)
+	var upstreamPrimary *url.URL
+	if len(upstreamChain) > 0 {
+		upstreamPrimary = upstreamChain[0]
+	}
+	if cacheDir != "" {
+		if err := os.MkdirAll(cacheDir, 0755); err != nil {
+			log.Printf("[PROXY] mkdir cache %s: %v", cacheDir, err)
+		}
+	}
+	isSocks := upstreamPrimary != nil && strings.HasPrefix(strings.ToLower(upstreamPrimary.Scheme), "socks5")
+	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		MaxIdleConns:        200,
+		MaxIdleConnsPerHost: 50,
+		IdleConnTimeout:     90 * time.Second,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if isSocks {
+				return dialUpstreamSocks5(upstreamPrimary, addr, 6*time.Second)
+			}
+			return dialer.DialContext(ctx, network, resolver.ResolveAddr(ctx, addr, "80"))
+		},
+	}
+	if upstreamPrimary != nil && !isSocks {
+		transport.Proxy = http.ProxyURL(upstreamPrimary)
+	}
+	return &ProxyServer{
+		hopIdx:         make(map[string]hopProbe),
+		resolver:       resolver,
+		cacheDir:       cacheDir,
+		cacheBudget:    NewBudget(200 << 20),
+		cachePool:      NewBufferPool(64 << 10),
+		neg:            NewNegativeCache(prefetchNegativeTTL),
+		quiet:          quiet,
+		port:           port,
+		authToken:      authToken,
+		serial:         serial,
+		uuid:           uuid,
+		model:          model,
+		manufacturer:   manufacturer,
+		ua:             ua,
+		dalvikUA:       fmt.Sprintf("Dalvik/2.1.0 (Linux; U; Android %s; %s Build/%s)", osVer, model, buildId),
+		osVer:          osVer,
+		buildId:        buildId,
+		glVendor:       glVendor,
+		glRenderer:     glRenderer,
+		maxTextureSize: maxTextureSize,
+		referer:        referer,
+		refererRoot:    refererRoot,
+		upstreamURL:    upstreamPrimary,
+		upstreams:      upstreamChain,
+		client: &http.Client{
+			Transport:     transport,
+			Timeout:       60 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+}
+
+func newAssetClient(ups []*url.URL, resolver *Resolver) *http.Client {
+	dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		MaxIdleConns:        128,
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     60 * time.Second,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			var u *url.URL
+			if len(ups) == 1 {
+				u = ups[0]
+			} else if len(ups) > 1 {
+				u = ups[int(atomic.AddUint32(&assetProxyCursor, 1))%len(ups)]
+			}
+			if u == nil {
+				return dialer.DialContext(ctx, network, addr)
+			}
+			if strings.HasPrefix(strings.ToLower(u.Scheme), "socks5") {
+				return dialUpstreamSocks5(u, addr, 8*time.Second)
+			}
+			host, portStr, err := net.SplitHostPort(addr)
+			if err != nil {
+				host, portStr = addr, "80"
+			}
+			conn, err := dialer.DialContext(ctx, network, ensureHostPort(u.Host, "80"))
+			if err != nil {
+				return nil, err
+			}
+			if err := conn.SetDeadline(time.Now().Add(8 * time.Second)); err != nil {
+				log.Printf("[PROXY] set deadline: %v", err)
+				_ = conn.Close()
+				return nil, err
+			}
+			if err := connectThrough(conn, u.Scheme, host, portStrInt(portStr), userOf(u), ""); err != nil {
+				_ = conn.Close()
+				return nil, err
+			}
+			if err := conn.SetDeadline(time.Time{}); err != nil {
+				log.Printf("[PROXY] clear deadline: %v", err)
+			}
+			return conn, nil
+		},
+	}
+	return &http.Client{Transport: transport, Timeout: 60 * time.Second}
+}
+
+func portStrInt(s string) int {
+	if n, err := strconv.Atoi(s); err == nil && n > 0 && n <= 65535 {
+		return n
+	}
+	return 80
+}
+
+func main() {
+	cfgPath := configArgValue(os.Args[1:], "config")
+	cfg := loadIniConfig(cfgPath)
+	defStr := func(k, fb string) string {
+		if v := os.Getenv("DOFUS_" + strings.ToUpper(k)); v != "" {
+			return v
+		}
+		return cmp.Or(cfg[k], fb)
+	}
+	defInt := func(k string, fb int) int {
+		if v := os.Getenv("DOFUS_" + strings.ToUpper(k)); v != "" {
+			if n, err := strconv.Atoi(v); err == nil {
+				return n
+			}
+		}
+		if n, err := strconv.Atoi(cfg[k]); err == nil && cfg[k] != "" {
+			return n
+		}
+		return fb
+	}
+	defBool := func(k string, fb bool) bool {
+		switch strings.ToLower(cfg[k]) {
+		case "1", "true", "yes", "on":
+			return true
+		case "0", "false", "no", "off":
+			return false
+		}
+		return fb
+	}
+	defDuration := func(k string, fb time.Duration) time.Duration {
+		if d, err := time.ParseDuration(cfg[k]); err == nil && cfg[k] != "" {
+			return d
+		}
+		return fb
+	}
+
+	port := flag.Int("port", defInt("port", 8880), "Local listening port for HTTP/CONNECT proxy")
+	host := flag.String("host", defStr("host", "127.0.0.1"), "Host address to bind the proxy server to")
+	upstream := flag.String("upstream", defStr("upstream", ""), "Upstream proxy URL, or a comma-separated chain of them (http://ip:port or socks5://ip:port)")
+	cdnProxy := flag.String("cdn-upstream", defStr("cdn_upstream", ""), "Separate upstream for asset downloads, so they do not queue behind the game socket")
+	exitProxy := flag.String("exit-proxy", defStr("exit_proxy", ""), "Fixed exit proxy reached through -upstream hops. Keeps one exit IP across hop failures.")
+	dnsServer := flag.String("dns", defStr("dns", ""), "Custom DNS server to query (optional, default: system DNS)")
+	cacheDir := flag.String("cache", defStr("cache", "proxy_cache"), "Directory to cache static game assets (optional)")
+	quiet := flag.Bool("quiet", defBool("quiet", false), "Quiet mode (suppress request logs)")
+	logPath := flag.String("log", defStr("log", ""), "Explicit log file (default: <cache>/proxy.log when -quiet is set)")
+	allowDirect := flag.Bool("allow-direct", defBool("allow_direct", false), "Fall back to a DIRECT connection when the upstream dies (EXPOSES THE REAL IP; off by default)")
+	configFlag := flag.String("config", cfgPath, "INI file with defaults for every flag (key=value, sections ignored)")
+	token := flag.String("token", "", "Deprecated alias for -admin-token")
+	adminTokenFlag := flag.String("admin-token", "", "Bearer token for local admin routes (default: DOFUS_RUN_TOKEN or %LOCALAPPDATA%\\DofusFarm\\local_secret)")
+	allowHosts := flag.String("allow-hosts", defStr("allow_hosts", ""), "Extra comma-separated destination hosts the proxy may reach (OAuth/CDN)")
+	serial := flag.String("serial", "", "Hardware serial number to interpolate into disguise scripts")
+	uuid := flag.String("uuid", "", "Device UUID to interpolate into disguise scripts")
+	model := flag.String("model", "", "Device model name to interpolate into disguise scripts (e.g. SM-A515F)")
+	manufacturer := flag.String("manufacturer", "", "Device manufacturer to interpolate (e.g. samsung)")
+	ua := flag.String("ua", "", "Device User-Agent string to interpolate into disguise scripts")
+	glVendor := flag.String("gl-vendor", "", "OpenGL vendor string to interpolate (e.g. Qualcomm)")
+	glRenderer := flag.String("gl-renderer", "", "OpenGL renderer string to interpolate (e.g. Adreno (TM) 620)")
+	maxTextureSize := flag.String("texture-size", "", "Maximum GL texture size to interpolate (e.g. 16384)")
+	referer := flag.String("referer", defStr("referer", "https://www.dofus-touch.com/"), "Referer/Origin sent on CDN asset fetches (hotlink protection bypass)")
+	assetsURL := flag.String("assets-url", "", "Assets base URL for map precaching, e.g. https://dofustouch.cdn.ankama.com/assets/<version>")
+	precacheSpec := flag.String("precache-maps", "", "Map IDs to precache into -cache, e.g. \"1-20000\" or \"7442,10354\" (requires -assets-url)")
+	precacheWorkers := flag.Int("precache-workers", 4, "Parallel workers for -precache-maps")
+	prefetchNeighbours := flag.Bool("prefetch-neighbours", true, "Warm neighbour map JSONs and tiles into -cache whenever a map is loaded")
+	prefetchRadius := flag.Int("prefetch-radius", 2, "Map graph depth warmed for JSON (1=direct neighbours, 2=neighbours of neighbours)")
+	prefetchTilesDepth := flag.Int("prefetch-tiles-depth", 1, "Graph depth at which map tile images (gfx/world/*) are warmed")
+	prefetchWorkers := flag.Int("prefetch-workers", 3, "Parallel workers for neighbour prefetch")
+	crawlSpec := flag.String("crawl", "", "Graph crawl seeds: BFS the map neighbour graph from these map IDs, warming JSON (+tiles with -crawl-tiles) into -cache (requires -assets-url)")
+	crawlMax := flag.Int("crawl-max", 0, "Stop the crawl after this many maps (0 = unlimited)")
+	crawlRate := flag.Float64("crawl-rate", 3, "Max upstream CDN requests per second during the crawl")
+	crawlTiles := flag.Bool("crawl-tiles", false, "Also warm tile images for every crawled map")
+	modsDir := flag.String("mods-dir", defStr("mods_dir", ""), "Directory containing a mods rules.json (default: <cache>/mods)")
+	loginHostFlag := flag.String("login-host", "", "Host that the client's virtual origin (dofus.local) is mapped to (default: the production login proxy)")
+	assetCacheTTLFlag := flag.Duration("asset-cache-ttl", defDuration("asset_cache_ttl", assetCacheTTL), "TTL for cached static assets")
+	prefetchCooldownFlag := flag.Duration("prefetch-cooldown", defDuration("prefetch_cooldown", prefetchCooldown), "Cooldown between prefetch operations")
+	prefetchMaxTilesFlag := flag.Int("prefetch-max-tiles", defInt("prefetch_max_tiles", prefetchMaxTilesPerMap), "Max tiles prefetched per map")
+	prefetchQueueSizeFlag := flag.Int("prefetch-queue-size", defInt("prefetch_queue_size", prefetchQueueSize), "Max items in the prefetch queue")
+	flag.Parse()
+	loginHost = cmp.Or(*loginHostFlag, loginHost)
+	if *assetCacheTTLFlag > 0 { assetCacheTTL = *assetCacheTTLFlag }
+	if *prefetchCooldownFlag > 0 { prefetchCooldown = *prefetchCooldownFlag }
+	if *prefetchQueueSizeFlag > 0 { prefetchQueueSize = *prefetchQueueSizeFlag }
+	if *prefetchMaxTilesFlag > 0 { prefetchMaxTilesPerMap = *prefetchMaxTilesFlag }
+
+	if !isLoopbackBindHost(*host) {
+		log.Fatalf("[FATAL] refusing to bind %q: the relay must listen on a loopback address (127.0.0.1, ::1 or localhost)", *host)
+	}
+	adminToken := cmp.Or(strings.TrimSpace(*adminTokenFlag), strings.TrimSpace(*token), readLocalSecret())
+	setExtraAllowedHosts(*allowHosts)
+	if adminToken == "" {
+		log.Printf("[SECURITY] no admin token available; /__files, /__warm, /__delete, /__health, /__telemetry and /__audit will refuse every request")
+	} else {
+		log.Printf("[SECURITY] admin routes require the per-run bearer token")
+	}
+
+	log.SetFlags(log.Ldate | log.Ltime)
+	if *configFlag != "" {
+		log.Printf("[CONFIG] loaded %s", *configFlag)
+	}
+	target := *logPath
+	if target == "" && *quiet && *cacheDir != "" {
+		target = filepath.Join(*cacheDir, "proxy.log")
+	}
+	if target != "" {
+		if dir := filepath.Dir(target); dir != "" {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				log.Printf("[PROXY] mkdir %s: %v", dir, err)
+			}
+		}
+		if f, err := os.OpenFile(target, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+			log.SetOutput(f)
+			log.Printf("[CONFIG] logging to %s", target)
+		} else {
+			log.Printf("[CONFIG] cannot open %s: %v", target, err)
+		}
+	}
+	resolver := NewResolver(*dnsServer, 10*time.Minute)
+
+	if *upstream != "" && strings.TrimSpace(*exitProxy) == "" {
+		firstUpstream, _, _ := strings.Cut(*upstream, ",")
+		if u, err := url.Parse(strings.TrimSpace(firstUpstream)); err == nil {
+			if ok, dialErr := upstreamReachable(u, 1500*time.Millisecond); ok {
+				log.Printf("[UPSTREAM] %s reachable", *upstream)
+			} else {
+				log.Printf("[UPSTREAM] %s is NOT reachable (%v).", *upstream, dialErr)
+				log.Printf("[UPSTREAM] Listening anyway and failing closed: every dial is refused until WARP is back, so no request can go direct and the real IP stays hidden.")
+				log.Printf("[UPSTREAM] WARP drops its tunnel on a network change (wifi/ethernet) and usually returns within a minute. Fix now: warp-cli mode proxy && warp-cli connect")
+				go func() {
+					for {
+						time.Sleep(5 * time.Second)
+						if ok, err := upstreamReachable(u, 1500*time.Millisecond); ok {
+							log.Printf("[UPSTREAM] %s is reachable again; dials resume", *upstream)
+							return
+						} else {
+							log.Printf("[UPSTREAM] %s went away (%v); failing closed until it returns", *upstream, err)
+						}
+					}
+				}()
+			}
+		}
+	}
+	proxy := NewProxyServer(resolver, *upstream, *cacheDir, *quiet, *port, adminToken, *serial, *uuid, *model, *manufacturer, *ua, *glVendor, *glRenderer, *maxTextureSize, *referer)
+	proxy.hopIdxPath = hopIndexPath(*cacheDir)
+	proxy.loadHopIndex()
+	go func() {
+		for {
+			time.Sleep(10 * time.Second)
+			proxy.saveHopIndex()
+			if proxy.ticks++; proxy.ticks%6 == 0 {
+				h, m := atomic.LoadUint64(&proxy.cacheHits), atomic.LoadUint64(&proxy.cacheMisses)
+				if h+m > 0 {
+					log.Printf("[CACHE] %d hits, %d misses (%.0f%% served from disk)", h, m, 100.0*float64(h)/float64(h+m))
+				}
+			}
+		}
+	}()
+	defer proxy.saveHopIndex()
+	gcLimitMb := int64(384)
+	if envLimit := os.Getenv("DOFUS_GC_MEMORY_LIMIT_MB"); envLimit != "" {
+		if v, err := strconv.ParseInt(strings.TrimSpace(envLimit), 10, 64); err == nil && v > 0 {
+			gcLimitMb = v
+		}
+	}
+	debug.SetMemoryLimit(gcLimitMb << 20)
+
+	if cdn := strings.TrimSpace(*cdnProxy); cdn != "" {
+		if pool := parseUpstreamList(cdn); len(pool) > 0 {
+			proxy.client = newAssetClient(pool, proxy.resolver)
+			if len(pool) == 1 {
+				log.Printf("[UPSTREAM] asset downloads use their own egress: %s", pool[0].Redacted())
+			} else {
+				log.Printf("[UPSTREAM] asset downloads spread over %d egresses: %s ...", len(pool), pool[0].Redacted())
+			}
+		} else {
+			log.Printf("[UPSTREAM] -cdn-upstream %q is not a usable proxy URL; ignoring it", cdn)
+		}
+	}
+	if trimmed := strings.TrimSpace(*exitProxy); trimmed != "" {
+		if proxy.exitURL = parseUpstreamProxy(trimmed); proxy.exitURL == nil {
+			log.Printf("[UPSTREAM] -exit-proxy %q is not a usable proxy URL; ignoring it", trimmed)
+		} else {
+			proxy.validateExitAtStartup()
+		}
+	}
+	proxy.allowDirect = *allowDirect
+	if *allowDirect {
+		log.Printf("[UPSTREAM] -allow-direct is ON: if the tunnel dies, traffic will go direct and Ankama will see this machine's real IP.")
+	}
+	proxy.prefetch = *prefetchNeighbours
+	proxy.prefetchRadius = max(*prefetchRadius, 1)
+	proxy.prefetchTilesDepth = max(*prefetchTilesDepth, 0)
+	proxy.prefetchWorkers = min(max(*prefetchWorkers, 1), 16)
+	proxy.prefetchPool = NewPrefetchPool(proxy.prefetchWorkers, prefetchQueueSize, 8, func(ctx context.Context, j Job) {
+		proxy.processPrefetchJob(ctx, j)
+	})
+	if proxy.prefetch && proxy.cacheDir != "" {
+		log.Printf("[PREFETCH] Neighbour prefetch enabled (radius=%d tiles-depth=%d workers=%d)",
+			proxy.prefetchRadius, proxy.prefetchTilesDepth, proxy.prefetchWorkers)
+	}
+
+	runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *precacheSpec != "" {
+		if *assetsURL == "" {
+			log.Printf("[PRECACHE] -precache-maps set without -assets-url; skipping")
+		} else {
+			go proxy.precacheMaps(runCtx, *assetsURL, *precacheSpec, *precacheWorkers)
+		}
+	}
+	if *modsDir == "" && *cacheDir != "" {
+		*modsDir = filepath.Join(*cacheDir, "mods")
+	}
+	if proxy.modsDir = *modsDir; *modsDir != "" {
+		proxy.loadModsIfChanged()
+	}
+	if *crawlSpec != "" {
+		if *assetsURL == "" {
+			log.Printf("[CRAWL] -crawl set without -assets-url; skipping")
+		} else if seeds := parseCrawlSeeds(*crawlSpec); len(seeds) > 0 {
+			go proxy.runMapCrawler(runCtx, *assetsURL, seeds, *crawlMax, *crawlRate, *crawlTiles)
+		} else {
+			log.Printf("[CRAWL] no valid seeds parsed from %q", *crawlSpec)
+		}
+	}
+
+	server := &http.Server{
+		Addr:              net.JoinHostPort(*host, strconv.Itoa(*port)),
+		Handler:           proxy,
+		ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout:       300 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	go func() {
+		log.Printf("[READY] Listening on http://%s:%d (Model: %s) ...", *host, *port, *model)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("[FATAL] Proxy server failed: %v", err)
+		}
+	}()
+	<-runCtx.Done()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := server.Shutdown(ctx); err != nil {
+		log.Printf("[PROXY] server shutdown: %v", err)
+	}
 }

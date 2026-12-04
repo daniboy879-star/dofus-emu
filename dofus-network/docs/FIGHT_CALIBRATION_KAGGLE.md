@@ -1,0 +1,162 @@
+# Kaggle Fight-Calibration Run
+
+Status: design. Scope: **sim-sourced calibration and coverage**, not live promotion.
+
+## 1. What this run is for
+
+`models/fight_calibrator.json` is absent, so `fight.estimate` returns `p_win: null`
+and unattended fights are refused by design (`docs/CURRENT.md:295-300`). The live
+promotion path is `combat/online_learn.py`, which requires at least 40 resolved
+live fights (12 in the out-of-time slice), AUC >= raw_score + 0.02, Brier >=
+raw_score + 0.02, ECE <= 0.10, and a 500-draw permutation check at p <= 0.10
+(`docs/CURRENT.md:384-402`). Sim labels are silver and must not be installed at
+the live path (`combat/encounter/calibrate.py:6-9`; `docs/PLANNING.md:828`).
+
+This run therefore produces four things:
+
+1. A **sim calibrator** for offline and simulation use.
+2. A **coverage atlas** of where the analytic estimator is reliable.
+3. A **pre-registered evaluation harness** for the eventual live rows.
+4. A **descriptive sim-vs-live check** on the existing live corpus.
+
+It does **not** satisfy the live gate and must not be presented as live evidence.
+
+## 2. Inputs
+
+- A private Kaggle dataset containing the `dofus-network` snapshot and
+  `data/cache/official_class_spells.json`, `data/cache/monsters_full.json`.
+- `models/encounter_selfplay.pkl` (config: allies=1, enemies=4, spells=4,
+  max_rounds=24).
+- `trajectories/fight_outcomes.jsonl` for the descriptive check (22 rows, 9 wins
+  at the time of writing).
+- Optional `--touch-dir` from `fetch_touch_data.py`. Without it the enemy attack
+  lines are invented (`combat/encounter/build_dataset.py:9-12`).
+
+## 3. Shard plan
+
+The checkpoint fixes the board shape, so every shard keeps `allies=1`,
+`enemies=4`, `slots=4`. A party policy needs a separately trained checkpoint.
+
+| family | levels | boss_prob | group_weights | purpose |
+|---|---|---|---|---|
+| `solo` | 1-60 | 0.15 | 0.25,0.35,0.25,0.15 | published distribution |
+| `boss` | 1-60 | 0.35 | default | boss coverage |
+| `groups` | 1-60 | 0.15 | 0.10,0.20,0.30,0.40 | hard groups |
+| `ood` | 61-80 | 0.15 | default | extrapolation probe, **not fitted** |
+
+Each family is built twice: train seed `S`, validation seed `S+1000`. The split
+is by seed/shard, never by random rows, because adjacent boards are correlated.
+
+## 4. Pipeline
+
+1. Build each shard with `combat.encounter.build_dataset.build()`; save npz plus
+   a meta JSON next to it.
+2. Load the checkpoint once. `config_from_payload` -> `initial_state` ->
+   `jax.jit(make_eval_rollout(cfg, 2 * max_rounds, opponent="heuristic"))`.
+3. Run chunked rollouts (default 4096 boards per JIT call). Keep the JIT warm
+   across chunks; fold the PRNG key per chunk.
+4. For each board, reuse `labels._player_facts`, `labels._enemy_facts`, and
+   `estimate_from_facts` to get the exact feature contract and `raw_score`.
+5. Fit a standardised logistic on the train shards with the same update as
+   `fit_calibrator`, vectorised in NumPy; export through `FightCalibrator.to_dict()`.
+6. Evaluate on the validation shards; write the artifacts below.
+
+## 5. Statistical protocol
+
+- Split by shard/seed, never random rows.
+- Require at least 20 rows with both classes to fit; target >= 20k train and
+  >= 5k validation.
+- Report ECE (10 bins), Brier, log-loss, accuracy, and AUC against `raw_score`
+  as the baseline; add 500-draw bootstrap confidence intervals.
+- Report per-bucket ECE for `level_gap`, `group_size`, `has_boss`, `hp_ratio`.
+- Gate for the sim artifact: held-out ECE <= 0.10, Brier <= raw_score, and
+  AUC >= raw_score. The stricter target is AUC >= raw_score + 0.02.
+- Compute the support envelope (min/max of every feature on train) and count
+  validation rows outside it.
+- Do not report in-sample ECE as evidence: `calibration_report` itself says it
+  is optimistic (`combat/fight_estimate.py:393-395`).
+
+## 6. Artifacts
+
+| file | contents |
+|---|---|
+| `fight_calibrator.sim.json` | `FightCalibrator.to_dict()` schema, `source: "sim"` |
+| `calibration_report.json` | held-out metrics, CIs, bins, baseline comparison, gate |
+| `coverage_atlas.json` | bucket x (n, win_rate, mean_p, ece, supported), support envelope, bootstrap shadow |
+| `sim_vs_live.json` | descriptive comparison on the live corpus |
+| `manifest.json` | git SHA, checkpoint SHA-256, config, args, versions, device |
+| `labels_train.jsonl`, `labels_val.jsonl` | per-board provenance |
+
+The atlas also carries a **bootstrap shadow**: for every sim board it runs the
+current live guard (`estimate_from_facts(..., bootstrap=True)`) and reports how
+often it authorizes, how many sim wins it refuses, how many sim losses it
+allows, and the top refusal reasons. That is a safety case for the current
+envelope, not a replacement for it.
+
+## 6a. What the atlas is for
+
+1. **Audit the current guard.** The shadow's refused-win and allowed-loss
+   fractions show where the bootstrap envelope is over- or under-conservative.
+   A cell with many refused wins is a candidate for a narrower, evidence-backed
+   envelope later; a cell with allowed losses is a bug or a missing fact.
+2. **Prioritize live collection.** The live gate needs 40 resolved fights with
+   12 in the evaluation slice. The atlas names the cells with the highest
+   uncertainty, so the agent can record those fights first instead of
+   re-measuring the easy ones.
+3. **Seed the online calibrator.** The sim coefficients can initialize
+   `online_learn.py` as a prior, so the live fit starts from a sensible
+   probability surface. Promotion still requires the live AUC/Brier/ECE gate;
+   the prior is not evidence.
+
+## 7. Kaggle mechanics
+
+- T4 x2 or P100. `jax[cuda12]` on T4; the script falls back to CPU and reports
+  the device in the manifest.
+- 9-hour session limit: checkpoint per shard and resume by file existence.
+- 20 GB working disk: eight shards at 8192 boards are well under 1 GB; the
+  labels are roughly 100 MB at 65k rows.
+- Keep the dataset private. Do not publish Ankama assets.
+- No inbound network. Download the artifacts at the end of the session.
+
+## 8. Integration
+
+- Copy `fight_calibrator.sim.json` to `models/` but **not** over
+  `models/fight_calibrator.json`.
+- `FightAdvisor(calibrator_path=...)` already accepts a path, so offline and
+  benchmark runs can opt in without touching the live default.
+- `combat/online_learn.py` remains the only promotion path for the live guard.
+- Optional follow-up: add a `DOFUS_FIGHT_CALIBRATOR` environment override so
+  offline runs can select the sim artifact without copying files.
+
+## 9. Risks and edge cases
+
+- **Sim-to-live shift**, especially the invented enemy attack lines in the
+  non-touch path. Prefer `--touch-dir` when the client tables are available.
+- **Policy and opponent dependence**: the label is the outcome under
+  `encounter_selfplay.pkl` against the scripted heuristic. Changing either
+  invalidates the calibrator.
+- **Class imbalance**: most sim fights may be wins; the fit refuses a one-class
+  set, and the report must include the base rate.
+- **Mechanic-table difference**: `labels._load` loads only the seven core
+  `spell_*` tables; `env.step` treats the eight mechanic/summon tables as
+  optional (`combat/encounter/labels.py:34-37` vs
+  `combat/encounter/env.py:151-160`). The runner loads every `spell_*` key, so
+  boards with forced effects or summons play with those columns instead of
+  zeros. That is the richer behavior, but it means the runner's outcomes are
+  not bit-identical to `labels.export` on the same corpus.
+- **Fitter parity**: `fit_calibrator` is pure Python. The runner uses a
+  vectorised equivalent; `--parity` compares both on a subsample.
+- **Live transfer**: 22 rows is far too few for a transfer claim. The
+  `sim_vs_live.json` report is descriptive only.
+
+## 10. Verified in code
+
+- Checkpoint config: allies=1, enemies=4, spells=4, max_rounds=24.
+- Feature contract: eight features (`level_gap`, `group_size`, `turns_to_kill`,
+  `turns_to_die`, `hp_ratio`, `hp_loss_fraction`, `has_boss`,
+  `unknown_members`) at `combat/fight_estimate.py:110-119`.
+- Calibrator schema and `predict()` at `combat/fight_estimate.py:193-275`.
+- `p_win` is only computed when confidence is not `low`
+  (`combat/fight_estimate.py:678-686`).
+- `raw_score` is bounded in (0, 1): `turns_to_die / (turns_to_die + turn_cost)`
+  at `combat/fight_estimate.py:642`.

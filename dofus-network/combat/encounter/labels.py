@@ -34,7 +34,7 @@ ELEMENTS = ("neutral", "earth", "fire", "water", "air")
 TABLE_KEYS = ("spell_ap", "spell_rmin", "spell_rmax", "spell_damage",
               "spell_heal", "spell_element", "spell_ally")
 SPEC_KEYS = ("hp", "max_hp", "ap_max", "mp_max", "power", "res", "dist",
-             "initiative", "alive", "first_team", "level", "monster_id")
+             "initiative", "alive", "first_team", "level", "monster_id", "boss")
 
 
 def _load(path: Path, samples: int):
@@ -42,7 +42,7 @@ def _load(path: Path, samples: int):
     n = int(data["hp"].shape[0])
     take = min(samples, n)
     tables = {k: jnp.asarray(data[k][:take]) for k in TABLE_KEYS}
-    spec = {k: jnp.asarray(data[k][:take]) for k in SPEC_KEYS}
+    spec = {k: jnp.asarray(data[k][:take]) for k in SPEC_KEYS if k in data.files}
     return data, tables, spec, take
 
 
@@ -98,7 +98,7 @@ def _enemy_facts(spec: Dict[str, np.ndarray], b: int,
                 for i, name in enumerate(ELEMENTS)
             },
             fixed_res=0.0,
-            is_boss=False,
+            is_boss=bool(spec["boss"][b, slot]) if "boss" in spec else False,
         ))
     return EnemyFacts(members=members)
 
