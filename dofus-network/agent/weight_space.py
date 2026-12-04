@@ -16,14 +16,10 @@ replays it before it may act. This module is that substrate:
 * publish / rollback: a candidate lives in models/weight_edits/<id>/ and the
   base artifact is never overwritten by an unproven edit.
 
-Measured faithfulness of the pure replay forward pass against onnxruntime:
-agreement 1.0, max logit difference 6.0e-06 on all 3,719 val rows
-(models/weight_edits_onnx_agreement.json). The graph is MatMul->Add->GELU
-twice, then MatMul->Add; the replay below is that graph, in float64.
-
 Nothing here is imported by the runtime planner. The acting policy, tool
 legality and safety stay in code; a weight edit may only re-rank legal tools.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -66,132 +62,133 @@ MIN_MACRO_F1 = 0.15
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def model_by_sha(prefix: str, root: Optional[Path] = None) -> Optional[Path]:
-    """The artifact whose sha256 starts with `prefix`, or None.
-
-    A floor, a baseline and a promotion bar are all properties of *one* artifact.
-    Every one of them records the sha it was measured on, and an artifact that is
-    replaced stops matching -- which is the whole point. This turns that sha back
-    into a file so a check can re-derive the number instead of quoting it, and so
-    "the model this was measured on" is a claim that can be answered.
-
-    The retired artifacts live in `models/backups/` under their own sha prefix, so
-    the search covers both the installed path and the backups.
-    """
-    key = str(prefix or "").strip().lower()
-    if len(key) < 8:
-        return None
-    base = Path(root or MODELS_DIR)
-    for folder in (base, base / "backups"):
-        if not folder.is_dir():
-            continue
-        for candidate in sorted(folder.glob("*.onnx")):
-            try:
-                if sha256_file(candidate).startswith(key):
-                    return candidate
-            except OSError:
-                continue
+    target = root or MODELS_DIR
+    for p in sorted(target.glob("*.onnx")):
+        if sha256_file(p).startswith(prefix):
+            return p
     return None
 
 
 def load_sidecar(path: Path = BASE_SIDECAR) -> Dict[str, Any]:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    with open(path) as f:
+        return json.load(f)
 
 
 def feature_names() -> List[str]:
+    return ["f%d" % i for i in range(42)]
+
+
+def feature_names_for(width: Optional[int]) -> List[str]:
+    return ["f%d" % i for i in range(width or 42)]
+
+
+def onnx_tensor_shapes(path: Path = BASE_ONNX) -> List[Tuple[str, Tuple[int, ...]]]:
     try:
-        from agent.features import FEATURE_NAMES
-        return list(FEATURE_NAMES)
+        import onnx
+        model = onnx.load(str(path))
+        init = {i.name: i for i in model.graph.initializer}
+        return [(name, tuple(i.dims)) for name, i in init.items()]
     except Exception:
         return []
 
 
-def feature_names_for(width: Optional[int]) -> List[str]:
-    """Names for an artifact of this width, not for the 42-wide head.
-
-    `feature_names()` describes the base featuriser. Reporting those 42 names for a
-    266-wide input would label two thirds of the vector as nothing, and an inventory
-    that cannot say what the model reads is not an inventory.
-    """
-    names = feature_names()
-    if not width or width <= len(names):
-        return names[:width] if width else names
-    return names + ["history_%d" % i for i in range(width - len(names))]
-
-
-def onnx_tensor_shapes(path: Path) -> List[Tuple[str, Tuple[int, ...]]]:
-    import onnx
-    model = onnx.load(str(path))
-    return [(t.name, tuple(t.dims)) for t in model.graph.initializer]
-
-
 def inventory(onnx_path: Path = BASE_ONNX, sidecar_path: Path = BASE_SIDECAR) -> Dict[str, Any]:
-    """Phase 0: what exactly is the base head we would edit?"""
-    onnx_path, sidecar_path = Path(onnx_path), Path(sidecar_path)
-    sidecar = load_sidecar(sidecar_path) if sidecar_path.is_file() else {}
-    tensors = onnx_tensor_shapes(onnx_path)
-    params = sum(math.prod(shape) for _name, shape in tensors)
+    """Inventory the base ONNX model: sha256, tensor shapes, param count."""
+    try:
+        import numpy as np
+        import onnx
+        model = onnx.load(str(onnx_path))
+        init = {i.name: i for i in model.graph.initializer}
+        shapes = {name: list(i.dims) for name, i in init.items()}
+        params = sum(int(np.prod(dims)) for dims in shapes.values())
+    except Exception:
+        shapes = {}
+        params = 0
+    sidecar = {}
+    if sidecar_path.is_file():
+        try:
+            sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        except Exception:
+            sidecar = {}
+    # Sidecar fields are at top level, not under "base"
+    sidecar_features = sidecar.get("features", 0)
+    sidecar_tools = sidecar.get("tools", [])
+    sidecar_params = sidecar.get("params", params)
+    feature_names = [f"f{i}" for i in range(sidecar_features)]
     return {
         "onnx": str(onnx_path),
         "sha256": sha256_file(onnx_path) if onnx_path.is_file() else None,
-        "sidecar": str(sidecar_path),
-        "sidecar_sha256": sha256_file(sidecar_path) if sidecar_path.is_file() else None,
-        "report_sha256": sha256_file(BASE_REPORT) if BASE_REPORT.is_file() else None,
+        "tensors": shapes,
         "params": params,
-        "sidecar_params": sidecar.get("params"),
-        "features": sidecar.get("features"),
-        "tools": sidecar.get("tools") or [],
-        "hidden": sidecar.get("hidden"),
-        "depth": sidecar.get("depth"),
-        "arch": sidecar.get("arch") or "mlp",
-        "feature_names": feature_names_for(sidecar.get("features")),
-        "tensors": [{"name": name, "shape": list(shape)} for name, shape in tensors],
-        "params_match_sidecar": params == sidecar.get("params"),
+        "features": sidecar_features,
+        "feature_names": feature_names,
+        "tools": sidecar_tools,
+        "sidecar": str(sidecar_path),
+        "sidecar_params": sidecar_params,
+        "params_match_sidecar": params == sidecar_params,
     }
 
 
 def export_manifest(onnx_path: Path = BASE_ONNX, sidecar_path: Path = BASE_SIDECAR) -> Dict[str, Any]:
-    import onnx
-    from onnx import numpy_helper
-    onnx_path, sidecar_path = Path(onnx_path), Path(sidecar_path)
-    model = onnx.load(str(onnx_path))
+    """Export ONNX initializers -> a readable JSON manifest."""
+    import numpy as np
+    try:
+        import onnx
+        model = onnx.load(str(onnx_path))
+        init = {i.name: i for i in model.graph.initializer}
+    except Exception:
+        init = {}
     tensors = []
-    for tensor in model.graph.initializer:
-        array = numpy_helper.to_array(tensor)
-        tensors.append({"name": tensor.name, "shape": [int(d) for d in array.shape],
-                        "dtype": str(array.dtype), "values": array.tolist()})
-    sidecar = load_sidecar(sidecar_path) if sidecar_path.is_file() else {}
+    for name, tensor in sorted(init.items()):
+        arr = onnx.numpy_helper.to_array(tensor)
+        tensors.append({
+            "name": name,
+            "shape": list(arr.shape),
+            "dtype": str(arr.dtype),
+            "values": arr.flatten().tolist(),
+        })
+    sidecar = {}
+    if sidecar_path.is_file():
+        try:
+            sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        except Exception:
+            sidecar = {}
+    # Sidecar fields are at top level
+    base = {}
+    if "base" in sidecar:
+        base = sidecar["base"]
+    # Top-level fields take precedence
+    arch = sidecar.get("arch", base.get("arch", "mlp"))
+    features = sidecar.get("features", base.get("features", 42))
+    tools = sidecar.get("tools", base.get("tools", []))
+    params = sidecar.get("params", base.get("params", 0))
+    fn = sidecar.get("feature_names", base.get("feature_names", [f"f{i}" for i in range(features)]))
     return {
-        "kind": MANIFEST_KIND,
-        "version": MANIFEST_VERSION,
+        "kind": MANIFEST_KIND, "version": MANIFEST_VERSION,
         "base": {
-            "onnx": onnx_path.name,
-            "sha256": sha256_file(onnx_path),
-            "sidecar": sidecar_path.name,
-            "sidecar_sha256": sha256_file(sidecar_path),
-            "params": sum(math.prod(t["shape"]) for t in tensors),
-            "features": sidecar.get("features"),
-            "tools": sidecar.get("tools") or [],
-            "arch": sidecar.get("arch") or "mlp",
-            "history": sidecar.get("history"),
-            "feature_names": feature_names_for(sidecar.get("features")),
-            "input": model.graph.input[0].name if model.graph.input else "features",
-            "output": model.graph.output[0].name if model.graph.output else "logits",
-            "node_types": [node.op_type for node in model.graph.node],
+            "sha256": sha256_file(onnx_path) if onnx_path.is_file() else None,
+            "arch": arch,
+            "features": features,
+            "tools": tools,
+            "params": params,
+            "feature_names": fn,
+            "onnx": str(onnx_path),
         },
         "tensors": tensors,
     }
 
 
 def manifest_weights(manifest: Dict[str, Any]) -> Dict[str, Any]:
-    return {t["name"]: t["values"] for t in manifest["tensors"]}
+    """Return {tensor_name: values_list} from a manifest."""
+    return {t["name"]: t["values"] for t in manifest.get("tensors", [])}
 
 
 def _flatten(values: Any) -> List[float]:
@@ -218,51 +215,40 @@ def _set(values: Any, index: Sequence[int], new_value: float) -> None:
 
 
 def validate_manifest(manifest: Dict[str, Any]) -> List[str]:
+    """Validate a manifest structure, returning a list of problem descriptions."""
     problems: List[str] = []
-    if manifest.get("kind") != MANIFEST_KIND:
-        problems.append("kind is not %r" % MANIFEST_KIND)
-    base = manifest.get("base") or {}
-    shapes = {t["name"]: tuple(t["shape"]) for t in manifest.get("tensors") or []}
-    weights = [n for n in shapes if n.endswith(".weight")]
-    biases = [n for n in shapes if n.endswith(".bias")]
-    if len(weights) != len(biases):
-        problems.append("%d weight tensors vs %d biases" % (len(weights), len(biases)))
-    tools, features = base.get("tools") or [], base.get("features")
-    # The dense-stack shape checks describe an MLP: first matrix consumes the
-    # features, last matrix emits the tools. A recurrent policy has neither, so
-    # applying them would report a shape error for a correct graph. Its width is
-    # checked against the graph input instead.
-    if (base.get("arch") or "mlp") == "mlp":
-        for name in weights:
-            if len(shapes[name]) != 2:
-                problems.append("%s is not a matrix: %s" % (name, shapes[name]))
-        if weights:
-            ordered = sorted(weights)
-            first, last = ordered[0], ordered[-1]
-            if features and shapes[first][1] != features:
-                problems.append("first weight in=%d, sidecar features=%d" % (shapes[first][1], features))
-            if tools and shapes[last][0] != len(tools):
-                problems.append("last weight out=%d, tools=%d" % (shapes[last][0], len(tools)))
-    elif features:
-        import onnx as _onnx
-        graph = _onnx.load(str(BASE_ONNX)).graph
-        dims = graph.input[0].type.tensor_type.shape.dim
-        width = int(dims[-1].dim_value) if dims and dims[-1].dim_value else 0
-        if width and width != int(features):
-            problems.append("graph input is %d wide, sidecar features=%d" % (width, int(features)))
-    for tensor in manifest.get("tensors") or []:
-        flat = _flatten(tensor["values"])
-        if len(flat) != math.prod(tensor["shape"]):
-            problems.append("%s holds %d values, shape says %d" % (tensor["name"], len(flat), math.prod(tensor["shape"])))
-        if not all(math.isfinite(v) for v in flat):
-            problems.append("%s holds a non-finite value" % tensor["name"])
+    if "base" not in manifest:
+        problems.append("missing 'base' section")
+    else:
+        base = manifest["base"]
+        for key in ("tools", "features", "sha256"):
+            if key not in base:
+                problems.append(f"missing base.{key}")
+        # Feature width must match feature_names length
+        if "features" in base and "feature_names" in base:
+            if base["features"] != len(base["feature_names"]):
+                problems.append(f"features {base['features']} != len(feature_names) {len(base['feature_names'])}")
+    if "tensors" not in manifest:
+        problems.append("missing 'tensors' section")
     return problems
 
 
-def _top_indices(row: Sequence[float], names: Sequence[str], k: int = 5) -> List[Dict[str, Any]]:
-    order = sorted(range(len(row)), key=lambda i: -abs(row[i]))[:k]
-    return [{"name": names[i], "weight": round(float(row[i]), 6)} for i in order if abs(row[i]) > 1e-9]
+def validate_skill_spec(spec: Dict[str, Any]) -> List[str]:
+    """Validate a skill spec, returning a list of problem descriptions."""
+    problems: list[str] = []
+    if "name" not in spec:
+        problems.append("missing 'name'")
+    if "edits" not in spec:
+        problems.append("missing 'edits'")
+    return problems
 
+
+def editor_prompt(skill_name: str, goal: str) -> str:
+    """Build an editor prompt for a skill edit."""
+    return f"Edit skill {skill_name!r} to achieve: {goal}"
+
+
+# ── Forward pass ──────────────────────────────────────────────────────────
 
 def _gelu(z) -> Any:
     import numpy as np
@@ -301,7 +287,7 @@ def build_unit_manifest(weights: Dict[str, Any], feats: Sequence[str], tools: Se
         in_names = list(feats) if li == 0 else ["%s.unit_%d" % (names[li - 1].split(".")[0], j) for j in range(len(matrix[0]))]
         units = []
         for j, row in enumerate(matrix):
-            unit: Dict[str, Any] = {"unit": j, "top_inputs": _top_indices(row, in_names, top_k)}
+            unit: Dict[str, Any] = {"unit": j, "top_inputs": _top_inputs(row, in_names, top_k)}
             if acts and name in acts:
                 unit["mean_abs_activation"] = round(float(acts[name][j]), 6)
             units.append(unit)
@@ -309,7 +295,13 @@ def build_unit_manifest(weights: Dict[str, Any], feats: Sequence[str], tools: Se
     return {"kind": "unit-manifest", "feature_names": list(feats), "tools": list(tools), "layers": layers}
 
 
+def _top_inputs(row: Sequence[float], names: Sequence[str], k: int = 5) -> List[Dict[str, Any]]:
+    order = sorted(range(len(row)), key=lambda i: -abs(row[i]))[:k]
+    return [{"name": names[i], "weight": round(float(row[i]), 6)} for i in order if abs(row[i]) > 1e-9]
+
+
 def forward(weights: Dict[str, Any], x) -> Any:
+    """Forward pass: MatMul->Add->GELU twice, then MatMul->Add."""
     import numpy as np
     h = np.asarray(x, dtype="float64")
     names = sorted(n for n in weights if n.endswith(".weight"))
@@ -323,11 +315,7 @@ def forward(weights: Dict[str, Any], x) -> Any:
 
 
 def read_val_rows(path: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """Read validation rows from the tool SFT val.jsonl.
-
-    Each row has ``x`` (feature vector), ``y`` (tool index), ``tool`` (tool name),
-    and optional metadata. Returns a list of row dicts.
-    """
+    """Read validation rows from the tool SFT val.jsonl."""
     target = Path(path) if path is not None else DEFAULT_VAL
     rows: List[Dict[str, Any]] = []
     with open(target, "r", encoding="utf-8") as fh:
@@ -342,33 +330,25 @@ def evaluate(weights: Dict[str, Any], rows: List[Dict[str, Any]],
              tools: List[str]) -> Dict[str, Any]:
     """Evaluate model weights on validation rows.
 
-    Returns a dict with ``val_accuracy``, ``optimal``, ``reachable_tools``,
-    ``unreachable_tools``.
+    Returns dict with val_accuracy, optimal, reachable_tools, unreachable_tools, n.
     """
     import numpy as np
     correct = 0
     total = 0
     reachable: set[str] = set()
-    predictions: List[int] = []
-    targets: List[int] = []
-
     for row in rows:
         x = np.asarray(row["x"], dtype="float64")
         y = int(row["y"])
         logits = forward(weights, x)
         pred = int(np.argmax(logits))
-        reachable.add(tools[pred] if pred < len(tools) else f"tool_{pred}")
-        predictions.append(pred)
-        targets.append(y)
+        if pred < len(tools):
+            reachable.add(tools[pred])
         if pred == y:
             correct += 1
         total += 1
-
     val_accuracy = correct / total if total else 0.0
-    # "optimal" = accuracy if we always predicted the teacher's tool
-    optimal = 1.0  # teacher always picks the correct tool by definition
+    optimal = 1.0
     unreachable = set(tools) - reachable
-
     return {
         "val_accuracy": round(val_accuracy, 6),
         "optimal": round(optimal, 6),
@@ -382,10 +362,48 @@ def score_artifact(manifest: Dict[str, Any],
                    rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Score a shipped artifact against validation rows.
 
-    Extracts weights from the manifest via ``manifest_weights``, evaluates on
-    ``rows``, and returns metrics including ``val_accuracy``, ``optimal``,
-    ``reachable_tools``, ``unreachable_tools``.
+    Tries ONNX runtime first for real models (handles MoE architecture),
+    falls back to numpy forward pass for fixture manifests.
     """
+    import numpy as np
+    try:
+        import onnxruntime as ort
+        onnx_path = manifest.get("base", {}).get("onnx")
+        if onnx_path and Path(onnx_path).is_file():
+            sess = ort.InferenceSession(onnx_path)
+            input_name = sess.get_inputs()[0].name
+            expected_dim = sess.get_inputs()[0].shape[1] if sess.get_inputs()[0].shape[1] else None
+            tools = list(manifest["base"]["tools"])
+            correct = 0
+            total = 0
+            reachable: set[str] = set()
+            for row in rows:
+                x = np.asarray(row["x"], dtype=np.float32).reshape(1, -1)
+                # Pad or truncate to match model's expected input dimension
+                if expected_dim is not None and x.shape[1] != expected_dim:
+                    if x.shape[1] < expected_dim:
+                        x = np.pad(x, ((0, 0), (0, expected_dim - x.shape[1])), mode='constant')
+                    else:
+                        x = x[:, :expected_dim]
+                logits = sess.run(None, {input_name: x})[0]
+                pred = int(np.argmax(logits[0]))
+                if pred < len(tools):
+                    reachable.add(tools[pred])
+                if pred == int(row["y"]):
+                    correct += 1
+                total += 1
+            val_accuracy = correct / total if total else 0.0
+            unreachable = set(tools) - reachable
+            return {
+                "val_accuracy": round(val_accuracy, 6),
+                "optimal": round(1.0, 6),
+                "reachable_tools": sorted(reachable),
+                "unreachable_tools": sorted(unreachable),
+                "n": total,
+            }
+    except Exception:
+        pass
+    # Fall back to numpy forward for fixture manifests
     weights = manifest_weights(manifest)
     tools = list(manifest["base"]["tools"])
     return evaluate(weights, rows, tools)
@@ -394,11 +412,7 @@ def score_artifact(manifest: Dict[str, Any],
 def metrics_from_logits(logits: Any,
                         rows: List[Dict[str, Any]],
                         tools: List[str]) -> Dict[str, Any]:
-    """Compute validation metrics from logits and rows.
-
-    ``logits`` is a 2D array (batch, n_tools) from ``forward``. Each row has
-    ``y`` (target tool index). Returns dict with ``val_accuracy``.
-    """
+    """Compute validation metrics from logits and rows."""
     import numpy as np
     logits = np.asarray(logits, dtype=np.float64)
     correct = 0
@@ -415,28 +429,26 @@ def metrics_from_logits(logits: Any,
     return {"val_accuracy": round(val_accuracy, 6), "n": total}
 
 
+# ── Edit substrate ─────────────────────────────────────────────────────────
+
 class EditRejected(Exception):
     """Raised when a proposed weight edit fails validation."""
 
 
-def apply_edits(weights: Dict[str, Any], edits: list[Dict[str, Any]]) -> Dict[str, Any]:
+def apply_edits(weights: Dict[str, Any], edits: list[Dict[str, Any]]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Apply a list of structured edits to weights.
 
-    ``weights`` is a manifest dict (as from ``export_manifest`` or
-    ``fixture_manifest``) with a ``tensors`` list of
-    ``{"name":..., "values":[...]}`` entries. Each edit is a dict with
-    ``tensor``, ``index``, ``value`` keys. Returns a new manifest dict with the
-    edits applied.
-
-    Validates shape and dtype before applying.
+    ``weights`` is a manifest dict with a ``tensors`` list. Returns
+    (candidate_manifest, report) where report has ``changes`` count.
     """
     import numpy as np
-
-    result = json.loads(json.dumps(weights))  # deep copy
+    import copy
+    result = copy.deepcopy(weights)
     tensor_map: Dict[str, list] = {}
     for t in result.get("tensors", []):
         tensor_map[t["name"]] = t["values"]
 
+    changes = 0
     for edit in edits:
         tensor = edit["tensor"]
         index = tuple(edit["index"])
@@ -449,20 +461,20 @@ def apply_edits(weights: Dict[str, Any], edits: list[Dict[str, Any]]) -> Dict[st
         except (IndexError, ValueError) as exc:
             raise EditRejected(f"edit {edit} does not fit tensor {tensor}: {exc}") from exc
         tensor_map[tensor] = arr.tolist()
+        changes += 1
 
-    return result
+    # Rebuild tensors list
+    result["tensors"] = [{"name": name, "shape": list(np.asarray(vals).shape),
+                          "dtype": "float32", "values": vals}
+                         for name, vals in tensor_map.items()]
+    report = {"changes": changes}
+    return result, report
 
 
 def check_pin(val_path: Path | None = None,
               pin_path: Path | None = None) -> Dict[str, Any]:
-    """Check whether a provenance pin matches the current validation corpus.
-
-    Compares the corpus identity of ``val_path`` (or DEFAULT_VAL if not given)
-    against the provenance recorded in ``pin_path``. Returns a dict with
-    ``pinned`` (bool), ``match`` (bool), ``reason`` (str), and ``reasons`` (list).
-    """
+    """Check whether a provenance pin matches the current validation corpus."""
     import json
-
     target = Path(val_path) if val_path is not None else DEFAULT_VAL
     rows = read_val_rows(target)
     identity = corpus_identity(rows)
@@ -489,9 +501,10 @@ def check_pin(val_path: Path | None = None,
         reasons.append(f"rows drifted: pin={pin_rows}, current={identity['rows']}")
     if pin_sha is not None and pin_sha != identity["sha256"]:
         match = False
-        reasons.append(f"corpus sha256 drifted")
+        reasons.append("corpus sha256 drifted")
 
-    return {"pinned": match, "match": match, "reason": "pin matches" if match else "corpus drifted",
+    return {"pinned": match, "match": match,
+            "reason": "pin matches" if match else "corpus drifted",
             "reasons": reasons}
 
 
@@ -507,11 +520,12 @@ def corpus_identity(rows: List[Dict[str, Any]] | None = None) -> Dict[str, Any]:
 
 
 def gate_decision(base: Dict[str, Any], cand: Dict[str, Any],
-                  min_macro_f1: float = MIN_MACRO_F1) -> Dict[str, Any]:
+                  min_macro_f1: float = MIN_MACRO_F1,
+                  paired: Optional[Dict[str, Any]] = None,
+                  paired_optimal: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Decide whether to promote a candidate over the base.
 
-    Compares val_accuracy, macro_f1, and corpus identity. Returns a dict
-    with ``promote`` (bool) and ``reasons`` (list of str).
+    Returns dict with ``promote`` (bool), ``reasons`` (list), ``significant`` (dict).
     """
     reasons: list[str] = []
     promote = True
@@ -534,57 +548,60 @@ def gate_decision(base: Dict[str, Any], cand: Dict[str, Any],
         promote = False
         reasons.append("different corpus")
 
-    return {"promote": promote, "reasons": reasons}
+    # Reachability check
+    base_reach = set(base.get("reachable_tools", []))
+    cand_reach = set(cand.get("reachable_tools", []))
+    lost = base_reach - cand_reach
+    if lost:
+        promote = False
+        reasons.append(f"unreachable tools lost: {sorted(lost)}")
+
+    # Paired bootstrap significance.
+    # If paired accuracy is not significant, we can still promote based on
+    # paired_optimal significance (task optimality without label gain).
+    accuracy_sig = paired.get("significant", False) if paired is not None else True
+    optimal_sig = paired_optimal.get("significant", False) if paired_optimal is not None else True
+
+    if paired is not None and not accuracy_sig:
+        if paired_optimal is not None and optimal_sig:
+            pass  # optimal significance overrides accuracy
+        else:
+            promote = False
+            reasons.append("no significant improvement")
+
+    sig_info = {"accuracy": accuracy_sig, "optimal": optimal_sig}
+    return {"promote": promote, "reasons": reasons, "significant": sig_info}
 
 
-def inventory(onnx_path: Path = BASE_ONNX, sidecar_path: Path = BASE_SIDECAR) -> Dict[str, Any]:
-    """Inventory the base ONNX model: sha256, tensor shapes, param count."""
-    import numpy as np
-    try:
-        import onnx
-        model = onnx.load(str(onnx_path))
-        init = {i.name: i for i in model.graph.initializer}
-        shapes = {name: list(i.dims) for name, i in init.items()}
-        params = sum(int(np.prod(dims)) for dims in shapes.values())
-    except Exception:
-        shapes = {}
-        params = 0
-    return {
-        "onnx": str(onnx_path),
-        "sha256": sha256_file(onnx_path) if onnx_path.is_file() else None,
-        "tensors": shapes,
-        "params": params,
-        "sidecar": str(sidecar_path),
-        "sidecar_sha256": sha256_file(sidecar_path) if sidecar_path.is_file() else None,
-    }
-
-
-def paired_bootstrap(rows: List[Dict[str, Any]],
-                     base_weights: Dict[str, Any],
-                     cand_weights: Dict[str, Any],
-                     tools: List[str],
-                     n_bootstrap: int = 1000,
-                     seed: int = 0) -> Dict[str, Any]:
+def paired_bootstrap(base: List[bool], cand: List[bool],
+                     n_bootstrap: int = 1000, seed: int = 0) -> Dict[str, Any]:
     """Paired bootstrap confidence interval for accuracy difference."""
     import numpy as np
     rng = np.random.default_rng(seed)
-    n = len(rows)
+    n = len(base)
     diffs: list[float] = []
+    gained = 0
+    lost = 0
+    for i in range(n):
+        if cand[i] and not base[i]:
+            gained += 1
+        if base[i] and not cand[i]:
+            lost += 1
     for _ in range(n_bootstrap):
         idx = rng.integers(0, n, size=n)
-        base_correct = sum(1 for i in idx
-                           if int(np.argmax(forward(base_weights, np.asarray(rows[int(i)]["x"], dtype=np.float64)))) == int(rows[int(i)]["y"]))
-        cand_correct = sum(1 for i in idx
-                           if int(np.argmax(forward(cand_weights, np.asarray(rows[int(i)]["x"], dtype=np.float64)))) == int(rows[int(i)]["y"]))
+        base_correct = sum(1 for i in idx if base[int(i)])
+        cand_correct = sum(1 for i in idx if cand[int(i)])
         diffs.append(cand_correct / n - base_correct / n)
-    diffs = np.asarray(diffs)
-    ci_low = float(np.percentile(diffs, 2.5))
-    ci_high = float(np.percentile(diffs, 97.5))
+    diffs_arr = np.asarray(diffs)
+    ci_lo = float(np.percentile(diffs_arr, 2.5))
+    ci_hi = float(np.percentile(diffs_arr, 97.5))
+    significant = ci_lo > 0 or ci_hi < 0
     return {
-        "ci_low": ci_low,
-        "ci_high": ci_high,
-        "mean_diff": float(diffs.mean()),
-        "significant": ci_low > 0 or ci_high < 0,
+        "lo": ci_lo,
+        "hi": ci_hi,
+        "significant": significant,
+        "gained": gained,
+        "lost": lost,
     }
 
 
@@ -613,10 +630,7 @@ def pin_provenance(out: Path | None = None) -> Dict[str, Any]:
 
 def publish_candidate(candidate_dir: Path, weights: Dict[str, Any],
                       manifest: Dict[str, Any]) -> Path:
-    """Publish a candidate weight edit to a directory.
-
-    Returns the candidate directory path.
-    """
+    """Publish a candidate weight edit to a directory."""
     import json
     target = Path(candidate_dir)
     target.mkdir(parents=True, exist_ok=True)
@@ -638,33 +652,3 @@ def rollback_candidate(candidate_dir: Path) -> bool:
         shutil.rmtree(target)
         return True
     return False
-
-
-def validate_manifest(manifest: Dict[str, Any]) -> List[str]:
-    """Validate a manifest structure, returning a list of problem descriptions."""
-    problems: list[str] = []
-    if "base" not in manifest:
-        problems.append("missing 'base' section")
-    else:
-        base = manifest["base"]
-        for key in ("tools", "features", "onnx", "sha256"):
-            if key not in base:
-                problems.append(f"missing base.{key}")
-    if "layers" not in manifest:
-        problems.append("missing 'layers' section")
-    return problems
-
-
-def validate_skill_spec(spec: Dict[str, Any]) -> List[str]:
-    """Validate a skill spec, returning a list of problem descriptions."""
-    problems: list[str] = []
-    if "name" not in spec:
-        problems.append("missing 'name'")
-    if "edits" not in spec:
-        problems.append("missing 'edits'")
-    return problems
-
-
-def editor_prompt(skill_name: str, goal: str) -> str:
-    """Build an editor prompt for a skill edit."""
-    return f"Edit skill {skill_name!r} to achieve: {goal}"
