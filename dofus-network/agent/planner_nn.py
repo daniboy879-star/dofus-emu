@@ -179,21 +179,34 @@ class NNPlanner:
     def choose(self, goal: Any, observation: Dict[str, Any], tools: Any = None,
                objective: Optional[Dict[str, Any]] = None) -> Any:
         """Select the top-ranked ToolCall for the current goal and observation."""
+        import json as _json
         from agent.runtime import ToolCall
+        obs = observation or {}
+        pos = obs.get("position") or {}
+        state_key = (pos.get("map_id"), pos.get("cell"))
+        if getattr(self, "_last_choose_state", None) != state_key:
+            self._last_choose_state = state_key
+            self._tried_at_state = set()
         goal_str = str(goal or "")
         quest = {"name": goal_str, "goal": goal_str}
         obj = objective if isinstance(objective, dict) else {"goal": goal_str, "text": goal_str}
-        candidates = self.plan_objective(quest, 0, obj, observation or {})
+        candidates = self.plan_objective(quest, 0, obj, obs)
         if not candidates:
             return None
-        top = candidates[0]
-        if isinstance(top, ToolCall):
-            return top
-        tool_name = top.get("tool") or top.get("name") or ""
-        args = top.get("args") or {}
-        if not tool_name:
-            return None
-        return ToolCall(tool=tool_name, args=args)
+        for cand in candidates:
+            if isinstance(cand, ToolCall):
+                tc = cand
+            else:
+                tool_name = cand.get("tool") or cand.get("name") or ""
+                args = cand.get("args") or {}
+                if not tool_name:
+                    continue
+                tc = ToolCall(tool=tool_name, args=args)
+            sig = (tc.tool, _json.dumps(tc.args or {}, sort_keys=True, default=str))
+            if sig not in self._tried_at_state:
+                self._tried_at_state.add(sig)
+                return tc
+        return None
 
     def _obs_to_features(self, obs: Dict[str, Any]) -> List[float]:
         """Build a 42-dim feature vector from an observation dict.

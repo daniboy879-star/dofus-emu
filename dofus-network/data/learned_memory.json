@@ -19,9 +19,35 @@
     "last": 1796426076.764,
     "tool": "quest.advance"
    }
+  },
+  "4278\u001f5\u001f4960\u001f145490432": {
+   "quest.advance|{\"npc_id\": 3950, \"quest_id\": 4278}": {
+    "args": {
+     "npc_id": 3950,
+     "quest_id": 4278
+    },
+    "count": 2,
+    "last": 1796427853.347,
+    "tool": "quest.advance"
+   }
   }
  },
  "evidence_outcomes": {
+  "05ecc5fa314c40dfb070494c9e0d89c0": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 23,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
   "0bf3a3188e284cf1969a7d3984db5668": {
    "args": {
     "npc_id": 3922,
@@ -160,6 +186,36 @@
    "tool": "nav.goto",
    "verdict": "advanced"
   },
+  "58de1c17cac74c8e956df9910c75092b": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 21,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "602aa1053c09411eba59f08f3da6c91d": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 24,
+   "revision": 2,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
   "648f26616db64b148c9b040015f47286": {
    "args": {
     "npc_id": 3922,
@@ -207,6 +263,21 @@
    "tool": "quest.advance",
    "verdict": null
   },
+  "9247a7c9eec84b6c865c492cc10f496e": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 20,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
   "a987cd12e79b4d218c0f5eb389c063d4": {
    "args": {
     "npc_id": 3922,
@@ -222,6 +293,36 @@
    "revision": 2,
    "tool": "quest.advance",
    "verdict": null
+  },
+  "b65ff3eeef64472a97c3acd1f6910ba2": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 22,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "ba668bc1c0334b468f94ac27b94ebc2c": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 19,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
   },
   "bfe82b8262b548558dead0adcf4d4d75": {
    "args": {
@@ -301,7 +402,7 @@
    "verdict": null
   }
  },
- "saved_at": 1796426755.559,
+ "saved_at": 1796427907.956,
  "solutions": {},
  "version": 1
 }
