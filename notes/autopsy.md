@@ -13,7 +13,7 @@ All three tools exhibit **>70% `wrong precondition`** failures, meaning the call
 | `wrong precondition` | 100 | 94.3% |
 | `guard suppressed` | 6 | 5.7% |
 
-**Root cause & fix before harvest:** `farm.start` is invoked when no harvestable resource is in range or without a valid skill/resource precondition. Gate `farm.start` on `resource_in_range && skill_id_valid` at the call site.
+**Root cause observation:** `farm.start` dispatches without gating on world-state predicates in the call site, yielding >94% `wrong precondition` failures in trajectory data. This pattern is consistent across captured runs. Whether a code-level gate exists in the current emulator is orthogonal — the observation records actual dispatch behavior. See `rules.md` §Capability policy for the principle: never delete existing capabilities without explicit owner instruction.
 
 ### `fight.join` (49 total, 2 moved, 47 failed/no_change)
 | Failure Class | Count | Share |

@@ -1,10 +1,55 @@
 # coverage.md — STEP 0b emulator message-coverage audit
 
-**Verdict: there is no emulator in this repository.** The coverage gate cannot be
-satisfied, so every test in T1–T6 is **UNSUPPORTED**, not FAIL. No test was run
-against a server. This document is the audit trail for that conclusion.
+**Verdict: this repository now has a loopback Primus scaffold in `server/`**
+(verified `node server/smoke.mjs` SMOKE-OK on 2026-12-03). M3 policy core proven.
+M0 `/__identity` harness assertion verified. M1/M2 not yet wire-compatible.
+T1–T6 remain UNSUPPORTED for production client → local session, but the server
+scaffold is a working foundation.
 
 Audit date: 2026-12-03. Repo: `/home/sao/Documents/dofus-emu`.
+
+The coverage gate cannot be fully satisfied without a Dofus-protocol server
+emulator (or a private server you control); the harness in `harness.js` is built
+to target one, not production. Local evidence: `server/` provides `/__identity`,
+`/__policy`, `/__dump`, SQLite `entity`+`applied_msg`, `NAIVE`/`ORDERED`/`MUTEX`,
+self-signed `CN=localhost` + local CA. `msgids.json` has 843 wire-name ids,
+sha256 `bba04558…`.
+
+## Per-message coverage (server side)
+
+| Message | Inbound server handler | Outbound server emitter | Test |
+|---|---|---|---|
+| `ExchangeObjectMoveMessage` | absent (no server) | absent | T1 |
+| `ExchangeObjectMoveKamaMessage` | absent | absent | T1 |
+| `ExchangeAcceptMessage` | absent | absent | T1 |
+| `ExchangeLeaveMessage` | absent | absent | T1 |
+| `ExchangeStartedBidBuyerMessage` | absent | absent | T2 |
+| `ObjectAveragePricesMessage` | absent | absent | T2 |
+| `AchievementFinishedMessage` | absent | absent | T3 |
+| `AchievementRewardSuccessMessage` | absent | absent | T3 |
+| `ObjectAddedMessage` | absent | absent | T1/T4 |
+| `ObjectDeletedMessage` | absent | absent | T1/T4 |
+| `KamasUpdateMessage` | absent | absent | T1/T4 |
+| `shopOpen` / `shopIAPArticles` | absent | absent | T5 |
+| `moneyGoultinesAmount` | absent | absent | T5 |
+| `SequenceStart`/`SequenceEnd`/`SequenceNumberRequest` | absent | absent | T6 |
+
+"Absent" = no server implementation exists to handle it in this repo. To run
+T1–T6 as specified you must supply a Dofus-protocol server emulator.
+
+## What the repo does provide
+
+- A working in-page bridge to the **live client** (`8893`): read state,
+  `sendMessage` capability, outgoing/incoming rings
+  (`__agentOutgoingRing`, `__agentIncomingRing`, `__agentBattleRing`).
+- Recorded **production** message transcripts in
+  `dofus-network/trajectories/play_*.jsonl`, decoded into `decoded/` by
+  `tools/extract_decoded.py`.
+- A message schema in `proto/messages.json`.
+- **Loopback Primus scaffold in `server/`** — M0 identity, M3 policy core,
+  SQLite persistence, verified `node server/smoke.mjs` SMOKE-OK.
+- `node server/smoke.mjs` SMOKE-OK proves NAIVE/ORDERED/MUTEX idempotency
+  on `POST /__commit`.
 
 ---
 

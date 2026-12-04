@@ -19,9 +19,9 @@ FAIL. Full evidence in `coverage.md`. No production testing was performed.
    **wire-name ids, NO numeric ids**, sha256 `bba04558…`). NOT done: M1/M2
    wire-compatible 1.75 handshake + map (real client → local session), raw
    `wire/` byte capture to verify Primus/Dofus framing, M4 paths, M5. Bolgrot
-   seed is Dofus 2.X proto 1594 + netcoreapp3.1 + no id table; no .NET Core
-   3.1 runtime; treat as scaffolding only. Order: M0→M1→M2→M3→M4→M5, report
-   each gate. `matrix.md` has the cell skeleton. Host override:
+   seed is Dofus 2.X protocol 1594 + netcoreapp3.1, not a 1.75 base;
+   only .NET Core 3.1 runtime + new `primus`/`primus-client` runtime; treat as
+   scaffolding only. Order: M0→M1→M2→M3→M4→M5, report each gate.
    `DOFUS_LOGIN_HOST` / `network.ini login_host=` → `127.0.0.1`. TLS: trust
    `server/tls/ca.crt` in WebKitGTK or use app TLS bypass + record which.
    `harness.js` needs updated `scripts/mobile-disguise.js` loaded + reload so
@@ -33,7 +33,7 @@ FAIL. Full evidence in `coverage.md`. No production testing was performed.
 3. **Wire armed-send safely.** On the emulator only:
    `HARNESS_ALLOW_RAW_SEND=1 node harness.js allow-send --allow`, then
    `node harness.js send <Name> '<json>' --yes`. `armSend` independently re-checks
-   that `debug.connection_info` reports a verifiable local/private peer and
+   that `debug.connection_info` proves a verifiable local/private emulator peer and
    refuses production. Keep `confirm===name`. ≤5 msg/sec unless a test needs a
    burst; stop on rate-limit/kick.
 4. **Persistence truth.** On the emulator, read the world store directly

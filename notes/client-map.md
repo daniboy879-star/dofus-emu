@@ -4,7 +4,7 @@
 
 - Workspace: `/home/sao/Documents/dofus-emu`
 - Client bundle (identical copies): `client/www/build/script.js`, `desktop/client/www/build/script.js` (5,400,873 bytes, 444 lines, md5 `db4518930eeb71d2b9068f61500eafcc`)
-- Client version markers in bundle: `window.buildVersion="1.74.13"`, `window.appVersion="3.4.6"` (strings present in bundle); standalone shim defaults `appVersion=3.14.2`, `buildVersion=1.74.8`, `versionCode=3014002` (`client/www/js/cordova-standalone-shim.js:77-84`). `capture/run.py` pins the query params it uses: `appVersion=3.14.3, buildVersion=1.74.8, versionCode=3014003` and records `bundle_sha256` in `capture/version.json`.
+- Client version markers in bundle: `window.buildVersion="1.74.13"`, `window.appVersion="3.4.6"` strings present in bundle; standalone shim defaults `appVersion=3.14.2`, `buildVersion=1.74.8`, `versionCode=3014002` (`client/www/js/cordova-standalone-shim.js:77-84`). `capture/run.py` pins the query params it uses: `appVersion=3.14.3, buildVersion=1.74.8, versionCode=3014003` and records `bundle_sha256` in `capture/version.json`.
 
 ## Bundle structure
 
@@ -12,6 +12,8 @@
 - `standalone.html` loads `build/styles-native.css`, shims (`js/cordova-standalone-shim.js`, `js/cdn-relay-shim.js`, `js/compat-shim.js`), then `build/script.js` (`client/www/standalone.html:49-54`).
 - `build/script.js` is a webpack bundle (minified, single giant program). I beautified it with Prettier 3.6.2 (`capture/package.json`) to `client/beautified/script.js` (7.5M, 173k lines) for inspection. Beautification changes whitespace only; it is not semantic deobfuscation.
 - `client/www/build/script.js` is the UI/game client. The binary Dofus wire protocol codec/Primus transport is not present as a readable registry in this repo; `build/primus.js` is referenced by `scripts/proxy_check.js` and `scripts/dofus-net-proxy.go` but not present in the workspace.
+- No numeric message registry in this build: message ids on the wire are human-readable names (`*Message`). Direction is inferred from call sites (`sendMessage` = client, `.on/.once` handlers = server). Field types are not declared in the bundle; they are observed at runtime.
+- `proto/extract_protocol.js` extracts 843 message names from `client/beautified/script.js` (252 client-only, 591 server-only, 0 both, 617 without statically recoverable fields). Output: `proto/messages.json`, `proto/enums.json`.
 
 ## Socket layer / message dispatch (measured)
 
@@ -19,7 +21,6 @@
 - Outbound app messages: `connectionManager.sendMessage(name, data)` -> `send("sendMessage", {type:name, data:data})` -> Primus `d.write({call:e,data:i})` (bundle ~offset 266000, beautified line context around 18 in minified; see subagent extract).
 - Inbound: Primus `data` handler receives already-decoded objects and emits by `e._messageType`; sequence wrappers use `SequenceStartMessage`/`SequenceEndMessage` -> `messageSequence` (bundle ~offset 265598).
 - There is **no numeric message registry** in this build: no `MessageId`, `protocolId`, `ProtocolTypeManager`, `writeVarInt/readVarInt` for Dofus messages. Message ids on the wire are human-readable names (`*Message`). Direction is inferred from call sites (`sendMessage` = client, `.on/.once` handlers = server). Field types are not declared in the bundle; they are observed at runtime.
-- `proto/extract_protocol.js` extracts 821 message names from `client/beautified/script.js` (252 client-only, 569 server-only, 0 both, 617 without statically recoverable fields). Output: `proto/messages.json`, `proto/enums.json`.
 
 ## Capture hook (pre-TLS JS boundary)
 
@@ -36,6 +37,7 @@
 ## Presence / fight frame origins (from trajectories)
 
 Observed in `dofus-network/trajectories/play_dofus-05.jsonl`:
+
 - Identity/session anchors: `IdentificationSuccessMessage` (recv), `CharacterSelectedSuccessMessage` (recv, infos.id/name/level), `CharacterSelectionMessage`/`CharacterFirstSelectionMessage` (send).
 - World/zone: `GameContextCreateMessage` (recv, context=1), `CurrentMapMessage` (recv, mapId), `MapInformationsRequestMessage` (send), `ChangeMapMessage` (send), `MapComplementaryInformationsDataMessage` (recv, actors/subAreaId/mapId; often large/truncated by old recorder).
 - Fight: `GameFightJoinMessage`, `GameFightShowFighterMessage` (fighter contextualId/team/stats), `GameFightStartingMessage`, `GameFightStartMessage`, `GameFightEndMessage` (duration, results[].id). Client sends `GameFightReadyMessage`, `GameFightTurnReadyMessage`, `GameFightTurnFinishMessage`, `GameActionAcknowledgementMessage`.

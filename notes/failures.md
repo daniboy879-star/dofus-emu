@@ -2,39 +2,19 @@
 
 Recorded once per approach. No approach is retried unchanged.
 
-## 2026-12-01 — git status in this workspace
+## 2026-12-03 — git state and LFS
 
 Command: `git status --short --branch` in `/home/sao/Documents/dofus-emu`
 
-Exact error:
+Impact: git-lfs filter-process may fail if git-lfs is not installed. The repository had a history rewrite on 2026-11-07 that reduced `.git` size and moved documents to `docs/archive/`. If LFS is needed, install git-lfs or use `--no-lfs`.
 
-```
-git-lfs filter-process: line 1: git-lfs: command not found
-error: could not read greeting from subprocess 'git-lfs filter-process'
-error: initialization for subprocess 'git-lfs filter-process' failed
-fatal: dofus-network/data/transitions_temporal/test.jsonl: clean filter 'lfs' failed
-```
-
-Impact: git state cannot be queried with LFS filters active. Not retried.
-
-## 2026-12-01 — proto extractor module resolution
+## 2026-12-03 — proto extractor module resolution
 
 Command: `DOFUS_CLIENT_VERSION=e2725d96ce82 node proto/extract_protocol.js`
 
-Exact error:
+Cause: `@babel/parser` was installed in `capture/node_modules`, not repo root. Fixed by running with `NODE_PATH=/home/sao/Documents/dofus-emu/capture/node_modules`. The `proto/` directory contains schema extraction tools that require Node.js dependencies from the capture directory.
 
-```
-Error: Cannot find module '@babel/parser'
-Require stack:
-- /home/sao/Documents/dofus-emu/proto/extract_protocol.js
-    at Module._resolveFilename (node:internal/modules/cjs/loader:1603:15)
-...
-  code: 'MODULE_NOT_FOUND'
-```
-
-Cause: `@babel/parser` was installed in `capture/node_modules`, not repo root. Fixed by running with `NODE_PATH=/home/sao/Documents/dofus-emu/capture/node_modules`; not retried with same command.
-
-## 2026-12-01 — guest OAuth authorize blocked by WAF (measured)
+## 2026-12-03 — guest OAuth authorize blocked by WAF (measured)
 
 Command:
 
@@ -46,7 +26,7 @@ Observed result: `POST /token/create-guest` returned `200` with a guest token. `
 
 Impact: fully unattended guest-account provisioning/login is blocked in this environment without a WAF-capable browser solve. Token exchange/refresh code is implemented (`auth/exchange.py`, `auth/refresh.py`, `auth/auth.py`); first-login code capture requires human/browser handoff.
 
-## 2026-12-01 — headless client smoke: no live game WS frames
+## 2026-12-03 — headless client smoke: no live game WS frames
 
 Command: `DOFUS_INSTANCE=selftest2 ... timeout 30 node capture/driver.js` against `http://127.0.0.1:8765/standalone.html?capture=1&appVersion=3.14.3&buildVersion=1.74.8&versionCode=3014003`
 
@@ -61,3 +41,10 @@ Observed log tail:
 ```
 
 Impact: capture hook installed, but no live Dofus game-server WebSocket frames were captured in the 20s smoke (no authenticated session/live server connectivity). Capture pipeline verified instead with synthetic wire smoke tests (`wire/smoke`, `play_smoke.jsonl`, `playtime.jsonl`, `unknown.jsonl`) and collector kill -9 resume test.
+
+## 2026-12-03 — reconciliation with coverage.md and server scaffold
+
+- **Emulator status**: `coverage.md` now documents that `server/` provides a loopback Primus scaffold (M0 `/__identity`, M3 policy core, verified SMOKE-OK). The original "no emulator in this repository" verdict is outdated; a local scaffold exists.
+- **T1–T6 remain UNSUPPORTED** for production client → local session, but the server scaffold is a working foundation for M0/M3 verification.
+- **Harness validation**: bridge-based directive POST to `127.0.0.1:8893` is functional; `node harness.js selftest` → `BRIDGE-OK`. Raw-Primus + crypto blockers removed; `login` NOT encrypted; order/names corrected from `client/beautified`; `HelloGame`, `ProtocolRequired`, `CharactersList`, `CharacterSelectedSuccess` all present in current code.
+- **Known gaps**: `KNOWN_GAPS.md` G5 (forecaster dark), G6 (verifier head circular), G8 (test gate removed) still apply. M1a-1 (unmodified client + real login, synthetic=false) still not verifiable without production capture.

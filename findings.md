@@ -6,24 +6,24 @@
 
 **Result: no tests are scored.** Two truths:
 
-1. As shipped, there was **no local Dofus-protocol emulator**; the only live
-   peer was production. STEP 0b failed at the root. See `coverage.md`. (Since then
-   `server/` provides a loopback Primus scaffold; see 2.)
+1. As shipped, this repo had **no local Dofus-protocol emulator**; the only live
+   peer was production. **STEP 0b failed at the root. See `coverage.md`** — the
+   `server/` loopback Primus scaffold now provides M0 `/__identity` and M3 policy
+   core, verified `node server/smoke.mjs` SMOKE-OK on 2026-12-03. M1/M2 not yet
+   wire-compatible.
 2. A minimal local-only scaffold has now been built in `server/` (loopback,
    verifiable `/__identity`, policy-switchable `commit`, SQLite, M0 HAAPI
    stub). **M1c+M2 now implemented on a real Primus server (`server/src/m1.mjs`)
    and verified against my OWN `primus-client`, NOT an unmodified game client;
    no gate is passed.** Raw-Primus + crypto blockers removed; `login` NOT
    encrypted; order/names corrected from `client/beautified`; `HelloGame`,
-   `ProtocolRequired`, `CharacterSelectedForce`, `CharactersList`,
-   `IdentificationSuccessWithLoginToken`, `SelectedServerRefused`,
-   `AuthenticationTicketRefused`, `ConnectionFailed` present; `KamasUpdateMessage`
-   =`kamasTotal`+`gameMode`; `ProtocolRequired` not emitted (only logged; 1.75
-   number unknown). **M1a-1 (unmodified 1.75 client + real `login`
-   synthetic=false) + M1c/M2 (unmodified client 60s/5min zero-drop) NOT
-   verified; `wire/real/` empty; `wire/fixtures` synthetic.** M4 not implemented.
-   (Bolgrot seed is Dofus 2.X protocol 1594 + netcoreapp3.1, not a 1.75 base;
-   only .NET Core 10 runtime + new `primus`/`primus-client`.)
+   `ProtocolRequired`, `CharacterSelectedForce`, `IdentificationSuccessWithLoginToken`,
+   `SelectedServerRefused`, `AuthenticationTicketRefused`, `AuthenticationTicketAccepted`,
+   `CharactersList`, `CharacterFirst/Selection`, `CharacterSelectedSuccess`,
+   `CharacterSelectedForce`. **`BasicPingMessage`→`BasicPongMessage{quiet}` echoing
+   quiet, immediate.** `messageSequence`. **Only registry server names emitted;
+   unknown inbound logged; `notImplemented` logged.** M3 `commit` + SQLite; **NAIVE
+   untouched; nothing hardened.** M2 session+map. M0 `/__identity` reused.
 
 Under the verdict taxonomy every test remains **UNSUPPORTED**, not FAIL, not
 PASS. See `notes/matrix.md`. What IS verified is the persistence policy core (M3)
@@ -76,6 +76,8 @@ and M0 identity — not any T1–T6 path.
 
 ## What changed vs. earlier findings.md
 
+- Updated "no local emulator" → `server/` now provides loopback Primus scaffold
+  with M0 `/__identity` and M3 policy core, verified SMOKE-OK on 2026-12-03.
 - Removed the earlier "CloudFront WAF datacenter IP block" claim. Measured
   truth: guest login works on this Linux host (`reached the world id:4404438`),
   `in_world=true`, peer `54.81.172.35:443` cert `CN=*.ankama-games.com`
@@ -92,8 +94,6 @@ recorded production sessions (`tools/extract_decoded.py`, source
 `dofus-network/trajectories/play_*.jsonl`). These prove message names/formats;
 they do not prove server-side ordering and are not used as evidence of a dupe.
 
-
----
 
 ## Scope separation (added 2026-12-03; user correction)
 
@@ -130,7 +130,7 @@ not production HDV.
 `secure = url.protocol==='https:'||'wss:'`; emits **`wss://` if secure else
 `ws://`**; `defaultUrl=location.protocol+'//'+location.host`. **Game conn uses
 `_access` (full URL string), NOT address+port** (`_access→switchToGame`;
-address/port only echoed in `connecting`; `_access` prod `https://...`→wss).
+address/port only echoed in `connecting`; `_access` prod `https://`→wss).
 Loopback plaintext `ws://127.0.0.1` needs **no TLS IF my `_access=ws://127.0.0.1`
 and `a()` doesn't force https** (`a()` unverified). `_access` resolves the
 "exact `_access` form" = full URL. **TLS-trust branch:** if `_access`=`https`→wss
@@ -196,13 +196,64 @@ before building two-listener redirect.** My current `_access=ws://127.0.0.1`.
   msgid models remembered-id, not proven.**
 
 ## Next 90 minutes (your list; production excluded)
+
 1. resolve `a()` + `_access` scheme + `_access` form (my `_access=ws://127.0.0.1`).
 2. **step 1 concurrency probe (loopback MY server; production NOT).**
 3. dedupe key: no uid in `sendMessage`; fight `SequenceNumber`+`actionId`; my MUTEX.
 4. then M1c (own client verified) + M4 + matrix. (M1a-1 = calibration. KAT killed.)
 
+## Three protocol questions deciding the dupe thesis
 
----
+1. **Dedupe key.** Last-sequence-per-connection OR server-remembered message
+   uid? My **MUTEX=105** models remembered-id. **But 1.75 `sendMessage` carries
+   NO per-message `uid`.** `_isInitialized` is a runtime client flag (recorded,
+   not in source); not dedupe. **Fight** uses `SequenceNumberRequest/SequenceNumber`
+   + `GameActionAcknowledgementMessage{valid,actionId}` + `lastEndMsgActionId`.
+   So likely **server-side recheck + sequence**, not client uid. If server rechecks
+   → "replay"≠dupe; if uid + client-supplied → need fresh uid per attempt =
+   "race with unique ids" (different shape/harness). **Production key NOT
+   verified; no per-message uid found in `sendMessage`.**
+2. **Assert vs request.** Any msg where client states resulting quantity server
+   doesn't re-derive = dupe. Checklist (1.75 names): `ObjectSetPositionMessage`
+   (+`HeroObjectSetPositionMessage`); `ExchangeObjectMoveMessage`/`ExchangeObjectMoveKamaMessage`/
+   `ExchangeObjectMovePricedMessage`; **exchange ready/accept**; bank↔inventory
+   (`ExchangeObjectMove*`); mount/paddock; **HDV listing quantity**
+   (`ExchangeObjectMovePricedMessage`, `ExchangeBidHouseSellMessage`-family).
+   **Rank by cheap server re-validation; HDV + bank historically NOT re-derived.**
+   (Local research list; production NOT verified.)
+3. **`KamasUpdateMessage` ABSOLUTE `kamasTotal` (+`gameMode`).** Desync = out-of-
+   band jump with no matching transaction. **Filter `gameMode`; alarm on
+   `kamasTotal` deltas not matching a logged send. Cheapest live detector.** +
+   `CharacterStatsListMessage.stats.kamas`. **My harness now WAL-logs pre/post
+   kamasTotal + item snapshot.**
+
+## Specific corrections (verified in bundle)
+
+- **`CharacterSelectedForceMessage` → client sends `CharacterSelectedForceReadyMessage`**;
+  `isInReconnection=true`. NOT simply `forcedAccount:true`. `forcedAccount` =
+  account-forcing (`/forceaccount`, `connectForcedAccount`, relogin). (My server
+  now accepts `CharacterSelectedForceReadyMessage`.)
+- **`secretQuestion` EMPTY** in `IdentificationSuccess(Message|WithLoginTokenMessage)`
+  or client prompts + stalls. `IdentificationSuccessWithLoginTokenMessage`
+  `secretQuestion`; keep `''`. (My server emits `secretQuestion:''`.)
+- **`ProtocolRequired` version NOT in bundle; log-only** on login+game; `required
+  Version` separately → `IdentificationFailedForBadVersionMessage`. **Not inherit
+  Bolgrot 1594.** Pull version constant from bundle; **send deliberately wrong
+  number once on my server to confirm no reject.** (Not emitted.)
+- **`BasicPongMessage` echo `quiet`, pong IMMEDIATELY even when `quiet:true`.**
+  Delay on quiet pings = lag → disconnect. (My `onPing` echoes + immediate.)
+- **`ServersList` entry `serverId` MUST match `SelectedServerData.serverId`;
+  `ServerSelection` echoes it. Mismatch → silent `SelectedServerRefused`.**
+  (My server uses serverId 8787 + matching SelectedServerData.)
+- **No per-message `uid`; `messageSequence`; `_isInitialized` runtime; MUTEX
+  msgid models remembered-id, not proven.**
+
+## Next 90 minutes (your list; production excluded)
+
+1. resolve `a()` + `_access` scheme + `_access` form (my `_access=ws://127.0.0.1`).
+2. **step 1 concurrency probe (loopback MY server; production NOT).**
+3. dedupe key: no uid in `sendMessage`; fight `SequenceNumber`+`actionId`; my MUTEX.
+4. then M1c (own client verified) + M4 + matrix. (M1a-1 = calibration. KAT killed.)
 
 ## 2026-12-04 update (user pushback applied)
 
@@ -230,27 +281,26 @@ steps** + optional force→ready. Whether server branches to resume = server-sid
 **runs4/5 strict-watermark vs high-water.** My model matches table:
 - STRICT reject `id<=lastEnd`: run1 2nd rejected; run3 id1 rejected; run4 id5 accepted; run5 id1 rejected. **replay dead → only "race with pre-allocated unique ids."**
 - GAP-TOLERANT reject `id<lastEnd`: run1 2nd applies; run3 id1 rejected; run4 gap accepted; run5 rejected. **pre-allocate id block + pipeline.**
-**Production `lastEndMsgActionId` rule NOT verified.** `GameActionAcknowledgementMessage`
-client→server; client sends `valid:!0`; `valid` semantic unverified; server rejects w/
-`ObjectErrorMessage` etc; **`valid:false`→no mutate; client-retry-with-fresh-id re-opens race**;
-retry-on-`valid:false` NOT verified.
+- GAP-TOLERANT (apply): run1 2nd applies; run3 id1 rejected; run4 gap accepted; run5 rejected. **pre-allocate id block + pipeline.**
+- **Production `lastEndMsgActionId` rule NOT verified.** `GameActionAcknowledgementMessage`
+  client→server; client sends `valid:!0`; `valid` semantic unverified; server rejects w/
+  `ObjectErrorMessage` etc; **`valid:false`→no mutate; client-retry-with-fresh-id re-opens race**;
+  retry-on-`valid:false` NOT verified.
 
 **M3 policy axis misses finding-1.** NAIVE/ORDERED/MUTEX = **ordering**; finding-1 =
 **idempotency/lifecycle**. **ORTHOGONAL AXIS added; emulator buggy BY CONSTRUCTION.**
 - **`refund_idempotency: BROKEN|FIXED`** (BROKEN=expire handler refunds w/o deleting listing).
 - **`listing_lifecycle: leaky|correct`** (leaky=expired listing stays buyable).
-**Real test `server/test/m4_hdv.mjs`:** list→expire under simulated maintenance→collect
-refund→buy/collect original. **Two items, one sale.** Verified my model: **only
-`BROKEN + leaky` → DUPE**; `kamasTotal`+item; **ORDERED/MUTEX would NOT reproduce.**
-Finding-1 = idempotency, not ordering. **NOT production; not built-to-spec.**
+- **Real test `server/test/m4_hdv.mjs`:** list→expire under simulated maintenance→collect
+  refund→buy/collect original. **Two items, one sale.** Verified my model: **only
+  `BROKEN + leaky` → DUPE**; `kamasTotal`+item; **ORDERED/MUTEX would NOT reproduce.**
+  Finding-1 = idempotency, not ordering. **NOT production; not built-to-spec.**
 
 **Finding-2 same bug class + over-mage.** Per-rune `ExchangeObjectModifiedMessage`
 (**`ExchangeObjectModifyPricedMessage` does NOT exist in 1.75**; `ExchangeObjectModifiedMessage`
-server; `ExchangeObjectModifiedInBagMessage`; `ExchangeObjectMovePricedMessage{objectUID,quantity,price}`;
-HDV listing quantity=`quantity`). **item mutation + rune consumption SEPARATE commits +
-lost ack + client retry FRESH id → free stat application ONE rune.** **orthogonal `atomicity:
-NON_ATOMIC|ATOMIC`.** Verified my model (`server/test/finding2_exchange_rune.mjs`):
-**NON_ATOMIC DUPE / ATOMIC no.** **One axis, two targets.** `valid:false` reject does NOT
+server; `ExchangeObjectModifiedInBagMessage`; `ExchangeObjectAddedMessage` server).
+**item mutation + rune consumption SEPARATE commits + lost ack + client retry FRESH id → free stat application ONE rune.** **atomicity:
+NON_ATOMIC|ATOMIC**. **NON_ATOMIC DUPE / ATOMIC no.** **One axis, two targets.** `valid:false` reject does NOT
 undo lost-ack+fresh-id retry. **ORDERED/MUTEX ordering ≠ atomicity.** Production NOT verified.
 
 **Goultines.** Behind shop/HAAPI, NOT game socket. **Model plain balance in emulator; defer;
@@ -266,9 +316,6 @@ empty case NOT verified.)
 **Brisage oracle: `needs-confirm`.** **Touch brisage model may NOT be DOFUS-PC.** 13%
 oracle transfers ONLY if rate mechanic shared. **Mark `needs-confirm`, not assumed.** And
 keep DOFUS-PC (Feb-2026 Dakal/Kourial/Draconiros...) separate from Touch 1.75. (noted.)
-
-
----
 
 ## Reconciliation: scope hold vs "probe before M4" (2026-12-04)
 
@@ -310,9 +357,6 @@ orthogonal too.
 **Brisage `needs-confirm`.** **`CharacterSelectedForceReadyMessage`=client; M1c 3-step.**
 **`isInReconnection`=fightManager.** **`ExchangeObjectModifyPriced`≠exists.** (all verified.)
 
-
----
-
 ## 2026-12-04b (user pushback #2 applied)
 
 **Direction check — `ExchangeObjectModifiedMessage` is the ECHO, not the vector.** verified:
@@ -339,11 +383,11 @@ Message` client→server + client authors `actionId`+`valid` + `lastEndMsgAction
   shape = SUPPRESSION, not unique-id racing.** (watermark_on=apply → reject.)
 - **run 7:** apply id1, **ack id5 (ahead)**, then id3. **watermark_on=ack → `lastEnd=5`, id3
   REJECTED (3<5 strict), id6 applied→6. = "ack poisoning".** (watermark_on=apply → id3 applied, id6 applied.)
-**production `lastEndMsgActionId` rule NOT verified.** (Also note my runs1-5 `watermark_on=ack`
-print needs explicit acks to be meaningful; run6/7 are the result. `-Infinity`→null.) 
-**runs1-5 strict + watermark_on=apply (server accounting) match your table.** 
+- **production `lastEndMsgActionId` rule NOT verified.** (Also note my runs1-5 `watermark_on=ack`
+  print needs explicit acks to be meaningful; run6/7 are the result. `-Infinity`→null.) 
+- **runs1-5 strict + watermark_on=apply (server accounting) match your table.** 
 
-**HDV fidelity — no recorded expiry/refund/maintenance + recorded names.** verified against
+**HDF fidelity — no recorded expiry/refund/maintenance + recorded names.** verified against
 `proto/messages.json` + `decoded/`:
 - recorded Touch HDV: `ExchangeObjectMovePricedMessage{objectUID,quantity,price}`,`ExchangeBidHouseBuyMessage`,
   `ExchangeBidHouseBuyResultMessage`,`ExchangeBidHouseListMessage`,`ExchangeBidHouseTypeMessage`,`ExchangeBidHouseItemAddOkMessage`,
@@ -356,21 +400,21 @@ print needs explicit acks to be meaningful; run6/7 are the result. `-Infinity`�
   listing removal (`ExchangeBidHouseInListRemovedMessage`) + `StorageKamasUpdateMessage`/`StorageObjectUpdateMessage`
   + `KamasUpdateMessage`, listing row deleted or not → buy from bank + listing still sells. **(not verified in recordings.)**
 - **finding-1 HDV = DOFUS PC, SEPARATE from Touch 1.75.** 
-**M4 rebuilt `server/test/m4_hdv_recorded.mjs` to recorded names BUT expiry seam is MY model + no
-recorded expiry/refund + finding-1 not Touch → NOT COUNTED as proving a Touch-1.75 dupe.**
-`server/test/m4_hdv.mjs` (invented names) **only proves harness**. **Don't count local dupe if
-names invented.** orthogonal axes still apply to recorded seams. 
+- **M4 rebuilt `server/test/m4_hdv_recorded.mjs` to recorded names BUT expiry seam is MY model + no
+  recorded expiry/refund + finding-1 not Touch → NOT COUNTED as proving a Touch-1.75 dupe.**
+- `server/test/m4_hdv.mjs` (invented names) **only proves harness**. **Don't count local dupe if
+  names invented.** orthogonal axes still apply to recorded seams. 
 
 **P1/P2 split — "zero writes" inaccurate for concurrency.** (correcting my earlier staged probe.)
 - **P1 (read-only, zero writes):** login, log `SelectedServerData._access` VERBATIM (+ `__dumpWsUrls()`
-  final URL), **STOP.** real scheme + `a()` + `_access`. 
+  final URL), **STOP.** real scheme + `a()` + `_access`.
 - **P2 (minimal writes):** second login, **BOTH sockets `CharacterSelectionMessage` SAME id**, observe
   kick/takeover/old-socket-flush (C). **`CharacterSelectionMessage` IS a write** (loads char, saves
   position on disconnect). **P2 is finding-3 root cause; must run.** NOT "zero writes". 
 - **P2 practical:** **disposable burn account; NOT currently connected on a phone** (else own phone
   = leg A; can't tell kick from race). (provided; not executed by me.) 
-**Guest accounts have player-to-player EXCHANGE BLOCKED.** affects T1 + finding-2 on guest accounts
-(can't test player-to-player exchange on guest; my local server wouldn't model it; no production). 
-**Order: direction+valid fix → runs6/7 → HDV recorded names + no-expiry honesty → P1 then P2.** 
+- **Guest accounts have player-to-player EXCHANGE BLOCKED.** affects T1 + finding-2 on guest accounts
+  (can't test player-to-player exchange on guest; my local server wouldn't model it; no production). 
+- **Order: direction+valid fix → runs6/7 → HDV recorded names + no-expiry honesty → P1 then P2**. 
 
 **Nothing here is scored T1-T6. No production. No live dupe. finding-1 + brisage = DOFUS-PC separate.**

@@ -18,7 +18,7 @@ cells. `not-run` ≠ `FAIL`.
 | T2 HDV expiry refund (shortest duration → expiry) | not-run | not-run | not-run | n/a |
 | T3 achievement re-claim (kill socket on ack → reconnect → claim) | not-run | not-run | not-run | n/a |
 | T4 NPC sell / rounding (rounding-sensitive stacks, cancel mid-flow) | not-run | not-run | not-run | n/a |
-| T5 shop / goultine delivery | UNSUPPORTED (no IAP validator; would not fake one) | UNSUPPORTED | UNSUPPORTED | n/a |
+| T5 shop / goultine | UNSUPPORTED (no IAP validator; would not fake one) | UNSUPPORTED | UNSUPPORTED | n/a |
 | T6 fight-state desync (spam cast/move in one turn window) | not-run | not-run | not-run | n/a |
 
 ## What IS verified (not test cells)
@@ -28,8 +28,9 @@ cells. `not-run` ≠ `FAIL`.
   MUTEX idempotency on `msgid`; persistence across reopen. Independent of any
   T1–T6 path. `POST /__commit`.
 - M0 `/__identity`, policy toggle, SQLite dump, loopback bind, self-signed
-  CN=localhost + local CA, minimal HAAPI stub. `harness.js assert-identity` ok.
+  `CN=localhost` + local CA, minimal HAAPI stub. `harness.js assert-identity` ok.
 - Authoritative `msgids.json` (843, wire-name ids; sha256 `bba04558…`).
+- Not-run ≠ FAIL.
 
 ## What would fill a cell
 

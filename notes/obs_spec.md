@@ -2,7 +2,8 @@
 
 ## 1. UI Observation Capture Contract
 
-Every capture record MUST include the following UI observation fields at capture time (before tool dispatch):
+Every capture record MUST include the following UI observation fields at capture time
+(before tool dispatch):
 
 ```json
 "ui": {
@@ -15,7 +16,8 @@ Every capture record MUST include the following UI observation fields at capture
 }
 ```
 
-This makes the 7 rule-only UI/economy tools (`hdv.buy`, `inv.equip`, `hdv.prices`, `tap.interactive`, `ui.tap`, `ui.icons`, `shop.buy`) observable and learnable.
+This makes the 7 rule-only UI/economy tools (`hdv.buy`, `inv.equip`, `hdv.prices`,
+`tap.interactive`, `ui.tap`, `ui.icons`, `shop.buy`) observable and learnable.
 
 ## 2. Per-Tool Gating Predicates
 

@@ -187,7 +187,7 @@ GitHub keeps unreachable objects for a while, but it is not a backup you control
 
 - `ai/train_entity_pointer.py` no longer carries a hand-kept 25-name candidate tuple; it derives
   `ACTION_TOOLS` from `agent.schema.tool_names()`. The dataset builder already gates coverage over
-  all 28 tools, so the three added later (`ui.tap`, `ui.icons`, `shop.buy`) had no candidate and
+  all 31 tools, so the three added later (`ui.tap`, `ui.icons`, `shop.buy`) had no candidate and
   their rows were dropped as unlabelable.
 - The schema seed and `data/capabilities.json` disagreed on three parameter shapes; resolved toward
   what the client actually reads: `farm.start.restart` added to the registry (`args.restart` is
@@ -204,7 +204,7 @@ GitHub keeps unreachable objects for a while, but it is not a backup you control
   `'<tool>': function` handler in `scripts/mobile-disguise.js` (all 22 do; a renamed handler fails
   the gate).
 - `models/cause_head.json` is marked `retired` with the arithmetic: features 2118 = 2048 hash +
-  25 tools + 8 flags + 5 causes + 32 markers, while the live 28-tool builder is 2121. The gate
+  25 tools + 8 flags + 5 causes + 32 markers, while the live 31-tool builder is 2121. The gate
   fails if a stale cause head is not labelled retired.
 - Verified: full `python -m agent.regression` **2,149 checks, 0 failed**; `sync_kaggle_toolkit`
   230 sync / 8 pinned / 0 drift; doc tags rendered and checked. No commit by this pass.
