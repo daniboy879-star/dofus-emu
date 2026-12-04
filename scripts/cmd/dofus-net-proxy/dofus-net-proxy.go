@@ -103,8 +103,6 @@ func headerSet(keys ...string) map[string]struct{} {
 	return m
 }
 
-type closeWriter interface{ CloseWrite() error }
-
 type ConnDialer struct{ net.Conn }
 
 func (d ConnDialer) Dial(_, _ string) (net.Conn, error) { return d.Conn, nil }
@@ -1066,7 +1064,19 @@ func (p *ProxyServer) validateExitAtStartup() {
 		p.exitURL = nil
 		return
 	}
-	if isLoopbackHost(exit.Hostname()) && slices.ContainsFunc(hops, func(h *url.URL) bool { return h != nil && !isLoopbackHost(h.Hostname()) }) {
+	if exitHostLower := strings.ToLower(strings.TrimSpace(exit.Hostname())); exitHostLower == "localhost" || exitHostLower == "::1" || exitHostLower == "0.0.0.0" || (func() bool { addr, err := netip.ParseAddr(exitHostLower); return err == nil && addr.IsLoopback() }()) {
+		// exit is loopback
+	} else if slices.ContainsFunc(hops, func(h *url.URL) bool {
+		if h == nil {
+			return false
+		}
+		hh := strings.ToLower(strings.TrimSpace(h.Hostname()))
+		if hh == "localhost" || hh == "::1" || hh == "0.0.0.0" {
+			return false
+		}
+		addr, err := netip.ParseAddr(hh)
+		return err == nil && addr.IsLoopback()
+	}) {
 		log.Printf("[UPSTREAM] fixed exit %s is local; a remote hop cannot reach it (it would dial its own localhost). Use it as the plain upstream instead of an exit.", exit.Redacted())
 		p.exitURL = nil
 		return
@@ -1154,22 +1164,6 @@ func (p *ProxyServer) dialViaExit(ctx context.Context, exit *url.URL, dest strin
 	}
 	p.setPinnedUpstream(exit)
 	return conn, exit, nil
-}
-
-func (p *ProxyServer) dialUpstreamHttp(u *url.URL, dest string, timeout time.Duration) (net.Conn, error) {
-	defPort := "80"
-	if strings.EqualFold(u.Scheme, "https") {
-		defPort = "443"
-	}
-	conn, err := net.DialTimeout("tcp", ensureHostPort(u.Host, defPort), timeout)
-	if err != nil {
-		return nil, err
-	}
-	if err := httpConnect(conn, dest, userOf(u), p.ua, timeout); err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
-	return conn, nil
 }
 
 func (p *ProxyServer) dialUpstreamAny(ctx context.Context, dest string, timeout time.Duration) (net.Conn, *url.URL, error) {
@@ -1339,33 +1333,6 @@ func connectThrough(conn net.Conn, scheme, host string, port int, userinfo, ua s
 	return readConnectResponse(conn)
 }
 
-func readConnectResponse(conn net.Conn) error {
-	var buf [1]byte
-	var cur []byte
-	for total := 0; total <= 8192; {
-		if _, err := conn.Read(buf[:]); err != nil {
-			return err
-		}
-		total++
-		switch buf[0] {
-		case '\r':
-		case '\n':
-			if len(cur) == 0 {
-				return nil
-			}
-			if s := string(cur); strings.HasPrefix(s, "HTTP/") {
-				if f := strings.Fields(s); len(f) >= 2 && f[1] != "200" {
-					return fmt.Errorf("proxy answered %s", s)
-				}
-			}
-			cur = cur[:0]
-		default:
-			cur = append(cur, buf[0])
-		}
-	}
-	return errors.New("CONNECT reply too long")
-}
-
 func (p *ProxyServer) rememberDest(dest string) {
 	p.destMu.Lock()
 	defer p.destMu.Unlock()
@@ -1422,7 +1389,7 @@ func (p *ProxyServer) openViaHop(hop, exit *url.URL, dest string, timeout time.D
 		p.recordHop(hop, false, time.Since(started))
 		return nil, err
 	}
-	if err = connectThrough(conn, exit.Scheme, targetHost, targetPort, userOf(exit), p.ua); err != nil {
+	if err = connectThrough(conn, exit.Scheme, targetHost, targetPort, func() string { if exit != nil && exit.User != nil { return exit.User.String() }; return "" }(), p.ua); err != nil {
 		_ = conn.Close()
 		p.recordHop(hop, false, time.Since(started))
 		return nil, err
@@ -1879,26 +1846,15 @@ func (p *ProxyServer) auditOutboundIP() []byte {
 	return res
 }
 
-func tuneTCPConn(c net.Conn) {
-	_ = c.SetDeadline(time.Time{})
-	if tc, ok := c.(*net.TCPConn); ok {
-		_ = tc.SetKeepAlive(true)
-		_ = tc.SetKeepAlivePeriod(30 * time.Second)
-		_ = tc.SetNoDelay(true)
-	}
-}
-
-func halfCloseOrClose(c net.Conn) {
-	if cw, ok := c.(closeWriter); ok {
-		_ = cw.CloseWrite()
-	} else {
-		_ = c.Close()
-	}
-}
-
 func (p *ProxyServer) pipeTunnel(clientConn net.Conn, clientBuf *bufio.ReadWriter, destConn net.Conn, tunnel *GameTunnel, pre *Prelude) {
-	tuneTCPConn(clientConn)
-	tuneTCPConn(destConn)
+	for _, c := range []net.Conn{clientConn, destConn} {
+		_ = c.SetDeadline(time.Time{})
+		if tc, ok := c.(*net.TCPConn); ok {
+			_ = tc.SetKeepAlive(true)
+			_ = tc.SetKeepAlivePeriod(30 * time.Second)
+			_ = tc.SetNoDelay(true)
+		}
+	}
 	var sentBytes, recvBytes int64
 	done := make(chan struct{}, 2)
 	copyDir := func(dst, src net.Conn, counter *int64, lead []byte, buffered *bufio.ReadWriter, touch func()) {
@@ -1918,7 +1874,11 @@ func (p *ProxyServer) pipeTunnel(clientConn net.Conn, clientBuf *bufio.ReadWrite
 		n, _ := io.CopyBuffer(out, src, buf)
 		atomic.AddInt64(counter, n)
 		bufPool.Put(buf)
-		halfCloseOrClose(dst)
+		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		} else {
+			_ = dst.Close()
+		}
 		done <- struct{}{}
 	}
 	var leadServer, leadClient []byte
@@ -1939,11 +1899,7 @@ func (p *ProxyServer) pipeTunnel(clientConn net.Conn, clientBuf *bufio.ReadWrite
 	p.telemetry.recordClose(atomic.LoadInt64(&sentBytes), atomic.LoadInt64(&recvBytes))
 }
 
-func readClientPrelude(c net.Conn, clientBuf *bufio.ReadWriter) []byte {
-	return readClientPreludeRaw(c, clientBuf, firstClientPayloadWait)
-}
-
-func readClientPreludeRaw(c net.Conn, clientBuf *bufio.ReadWriter, firstWait time.Duration) []byte {
+func readClientPrelude(c net.Conn, clientBuf *bufio.ReadWriter, firstWait time.Duration) []byte {
 	var out []byte
 	if clientBuf != nil && clientBuf.Reader.Buffered() > 0 {
 		n := clientBuf.Reader.Buffered()
@@ -1991,7 +1947,7 @@ func proveRoute(destConn net.Conn, payload []byte) ([]byte, bool) {
 }
 
 func (p *ProxyServer) proveGameUpstream(clientConn net.Conn, clientBuf *bufio.ReadWriter, destConn net.Conn, routed *url.URL, dest string) (net.Conn, *url.URL, *Prelude) {
-	first := readClientPrelude(clientConn, clientBuf)
+	first := readClientPrelude(clientConn, clientBuf, firstClientPayloadWait)
 	pre := &Prelude{ToServer: first}
 	if len(first) == 0 {
 		return destConn, routed, nil
@@ -2026,19 +1982,15 @@ func (p *ProxyServer) proveGameUpstream(clientConn net.Conn, clientBuf *bufio.Re
 	return destConn, routed, pre
 }
 
-func (p *ProxyServer) dialTunnel(host, defPort string) (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
-	defer cancel()
-	return p.dialUpstreamOrDirect(ctx, ensureHostPort(host, defPort))
-}
-
 func (p *ProxyServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if !isAllowedDestination(r.Host) {
 		http.Error(w, "Destination not allowed", http.StatusForbidden)
 		return
 	}
 	dest := ensureHostPort(r.Host, "443")
-	destConn, err := p.dialTunnel(r.Host, "443")
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
+	defer cancel()
+	destConn, err := p.dialUpstreamOrDirect(ctx, dest)
 	if err != nil {
 		http.Error(w, "Connection Failed: "+err.Error(), http.StatusBadGateway)
 		return
@@ -2083,7 +2035,9 @@ func (p *ProxyServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	destConn, err := p.dialTunnel(r.Host, "80")
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
+	defer cancel()
+	destConn, err := p.dialUpstreamOrDirect(ctx, ensureHostPort(r.Host, "80"))
 	if err != nil {
 		_ = clientConn.Close()
 		return
@@ -3961,7 +3915,21 @@ func NewProxyServer(resolver *Resolver, upstream, cacheDir string, quiet bool, p
 		IdleConnTimeout:     90 * time.Second,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if isSocks {
-				return dialUpstreamSocks5(upstreamPrimary, addr, 6*time.Second)
+				base := &net.Dialer{Timeout: 6 * time.Second, KeepAlive: 30 * time.Second}
+				dialer, err := xproxy.SOCKS5("tcp", ensureHostPort(upstreamPrimary.Host, "1080"), func() *xproxy.Auth {
+					if upstreamPrimary == nil || upstreamPrimary.User == nil {
+						return nil
+					}
+					pass, _ := upstreamPrimary.User.Password()
+					return &xproxy.Auth{User: upstreamPrimary.User.Username(), Password: pass}
+				}(), base)
+				if err != nil {
+					return nil, err
+				}
+				if cd, ok := dialer.(xproxy.ContextDialer); ok {
+					return cd.DialContext(ctx, "tcp", addr)
+				}
+				return dialer.Dial("tcp", addr)
 			}
 			return dialer.DialContext(ctx, network, resolver.ResolveAddr(ctx, addr, "80"))
 		},
@@ -4019,7 +3987,21 @@ func newAssetClient(ups []*url.URL, resolver *Resolver) *http.Client {
 				return dialer.DialContext(ctx, network, addr)
 			}
 			if strings.HasPrefix(strings.ToLower(u.Scheme), "socks5") {
-				return dialUpstreamSocks5(u, addr, 8*time.Second)
+				base := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}
+				dialer2, err := xproxy.SOCKS5("tcp", ensureHostPort(u.Host, "1080"), func() *xproxy.Auth {
+					if u == nil || u.User == nil {
+						return nil
+					}
+					pass, _ := u.User.Password()
+					return &xproxy.Auth{User: u.User.Username(), Password: pass}
+				}(), base)
+				if err != nil {
+					return nil, err
+				}
+				if cd, ok := dialer2.(xproxy.ContextDialer); ok {
+					return cd.DialContext(ctx, "tcp", addr)
+				}
+				return dialer2.Dial("tcp", addr)
 			}
 			host, portStr, err := net.SplitHostPort(addr)
 			if err != nil {
@@ -4034,7 +4016,15 @@ func newAssetClient(ups []*url.URL, resolver *Resolver) *http.Client {
 				_ = conn.Close()
 				return nil, err
 			}
-			if err := connectThrough(conn, u.Scheme, host, portStrInt(portStr), userOf(u), ""); err != nil {
+			port := 80
+			if n, err := strconv.Atoi(portStr); err == nil && n > 0 && n <= 65535 {
+				port = n
+			}
+			userinfo := ""
+			if u != nil && u.User != nil {
+				userinfo = u.User.String()
+			}
+			if err := connectThrough(conn, u.Scheme, host, port, userinfo, ""); err != nil {
 				_ = conn.Close()
 				return nil, err
 			}
@@ -4045,13 +4035,6 @@ func newAssetClient(ups []*url.URL, resolver *Resolver) *http.Client {
 		},
 	}
 	return &http.Client{Transport: transport, Timeout: 60 * time.Second}
-}
-
-func portStrInt(s string) int {
-	if n, err := strconv.Atoi(s); err == nil && n > 0 && n <= 65535 {
-		return n
-	}
-	return 80
 }
 
 func main() {
