@@ -63,7 +63,7 @@ namespace DofusBuild
                 // Building the package compiles the generated contract together
                 // with the relay; naming loose files was the old flat-layout way.
                 string moduleDir = Path.Combine(RepoRoot, "scripts");
-                int code = Run(goExe, string.Format("build -ldflags=\"-s -w\" -o \"{0}\" ./cmd/dofus-net-proxy", proxyOut), moduleDir);
+                int code = Run(goExe, string.Format("build -trimpath -ldflags=\"-s -w\" -o \"{0}\" ./cmd/dofus-net-proxy", proxyOut), moduleDir);
                 if (code != 0)
                 {
                     Console.ForegroundColor = ConsoleColor.Red;
@@ -393,6 +393,15 @@ namespace DofusBuild
                 || p.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)
                 || p.EndsWith(".orig", StringComparison.OrdinalIgnoreCase)
                 || p.EndsWith("gate_run.json", StringComparison.OrdinalIgnoreCase)
+                // Process ownership and previous runs belong to the installed machine.
+                // The owning tools recreate these files and report directories on demand.
+                || p.EndsWith("/dofus-network/data/run_token.json", StringComparison.OrdinalIgnoreCase)
+                || p.EndsWith("/dofus-network/data/net_status.json", StringComparison.OrdinalIgnoreCase)
+                || p.EndsWith("/dofus-network/data/session_close_state.json", StringComparison.OrdinalIgnoreCase)
+                || p.IndexOf("/dofus-network/data/live_test_results/", StringComparison.OrdinalIgnoreCase) >= 0
+                || p.EndsWith("/dofus-network/data/live_test_results", StringComparison.OrdinalIgnoreCase)
+                || p.IndexOf("/dofus-network/reports/", StringComparison.OrdinalIgnoreCase) >= 0
+                || p.EndsWith("/dofus-network/reports", StringComparison.OrdinalIgnoreCase)
                 || p.IndexOf("/models/encoder30_v15/encoder.report.json", StringComparison.OrdinalIgnoreCase) >= 0
                 || p.IndexOf("/models/encoder30_v15/metrics.json", StringComparison.OrdinalIgnoreCase) >= 0
                 // Dev-tool droppings: this box's linter and test caches, its editor settings and

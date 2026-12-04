@@ -5,6 +5,26 @@
 - Client not an emulator: Cordova bundle served over local origin, Edge renders it, shim makes it look like Android phone
 
 ## 2. Quick start
+
+### Windows installer
+
+With Git and Git LFS installed, open PowerShell and run:
+
+```powershell
+git lfs install
+git clone https://github.com/saoxdxd2/dofus-emu.git
+cd dofus-emu
+git lfs pull
+& ".\windows setup.exe"
+```
+
+The installer targets Windows x64; Windows 11 x64 is the tested installation platform. Allow the Windows administrator prompt and keep an internet connection available for WebView2 and Python dependency downloads. No .NET SDK, Go, Node or system Python installation is needed to run the prebuilt installer.
+
+The executable is stored with Git LFS. If an existing clone contains only a small text pointer instead of the installer, run `git lfs pull` in that clone before opening it.
+
+The initial installer uses source revision `f383f5d` plus the accompanying Windows build and packaging fixes. The EXE is a prebuilt snapshot. Updating the source checkout does not rebuild it; a new installer must be built and committed to include later source changes. Configure your own accounts and network settings after installation.
+
+### Build and run from source
 - Build: `compile.bat` (Go relay + DofusFarm.exe + uninstall.exe + setup.exe); `--include-legacy-emulator` adds Android path
 - Run: `DofusFarm.exe`, Settings → Network → Auto, Test for healthy candidate
 - Instances: slot n → relay port base_port(8880)+n, profile dir %LOCALAPPDATA%\DofusFarm\webview2_profiles\<instance>
