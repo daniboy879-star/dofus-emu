@@ -150,33 +150,6 @@ def compute_baselines(series_map: dict[tuple, dict[str, Any]], split_index: list
     return baselines
 
 
-def rolling_zscore_anomaly(series: list[dict], window: int = 32,
-                           threshold: float = 3.0) -> list[float]:
-    """Robust rolling anomaly score: |z| using median/MAD of the trailing window.
-
-    Returns a score per observation (0.0 when insufficient history). This is the
-    "simple statistical anomaly detection" comparison and also the deterministic
-    fallback used in Phase 6 — a score is only ever a *flag*, never an attack
-    verdict.
-    """
-    scores: list[float] = []
-    history: list[float] = []
-    for row in series:
-        rtt = row.get("rtt_ms")
-        if rtt is None or not history:
-            scores.append(0.0)
-        else:
-            med = float(np.median(history))
-            mad = float(np.median([abs(v - med) for v in history]))
-            scale = mad * 1.4826 if mad > 1e-9 else float(np.std(history)) or 1.0
-            scores.append(abs(math.log1p(rtt) - med) / scale)
-        if rtt is not None:
-            history.append(math.log1p(rtt))
-            if len(history) > window:
-                history.pop(0)
-    return scores
-
-
 def _safe_mae(pred: list[float], true: list[float], mask: list[float]) -> float | None:
     pairs = [(p, t) for p, t, m in zip(pred, true, mask) if m > 0.5]
     if not pairs:
@@ -212,36 +185,3 @@ class MetricBundle:
 
     def as_dict(self) -> dict[str, Any]:
         return {"horizons": self.per_horizon}
-
-
-def compute_metrics(rtt_log: dict[str, list[float]], rtt_true: dict[str, list[float]],
-                    rtt_mask: dict[str, list[float]], jitter_log: dict[str, list[float]],
-                    loss_prob: dict[str, list[float]], loss_true: dict[str, list[float]],
-                    *, horizon_seconds: dict[str, list[float]] | None = None,
-                    horizons: tuple[int, ...] = HORIZONS) -> MetricBundle:
-    bundle = MetricBundle()
-    for horizon in horizons:
-        hkey = str(horizon)
-        rtt_pred = rtt_log.get(hkey, [])
-        true = rtt_true.get(hkey, [])
-        mask = rtt_mask.get(hkey, [])
-        jitter = jitter_log.get(hkey, [])
-        prob = loss_prob.get(hkey, [])
-        truth = loss_true.get(hkey, [])
-        seconds = horizon_seconds.get(hkey, []) if horizon_seconds else []
-        rtt_mae = _safe_mae(rtt_pred, true, mask)
-        loss_accuracy = _safe_accuracy(prob, truth)
-        event_rate = _mean(truth)
-        bundle.per_horizon[hkey] = {
-            "horizon_observations": horizon,
-            "horizon_seconds_median": _mean(seconds) if seconds else None,
-            "n_rtt_targets": int(sum(1 for m in mask if m > 0.5)),
-            "n_loss_targets": len(truth),
-            "rtt_log_mae": rtt_mae,
-            "rtt_log_rmse": _safe_rmse(rtt_pred, true, mask),
-            "rtt_log_bias": _safe_bias(rtt_pred, true, mask),
-            "jitter_log_mae": _safe_mae(jitter, true, mask),
-            "loss_accuracy": loss_accuracy,
-            "loss_event_rate": event_rate,
-        }
-    return bundle

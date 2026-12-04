@@ -520,10 +520,3 @@ class ToolStack:
         ranked = self.rank(policy_logits, foresight, tools, context)
         return ranked[0] if ranked else None
 
-
-def policy_choice(policy_logits: Sequence[float],
-                  tools: Sequence[str]) -> Optional[str]:
-    if not policy_logits or len(policy_logits) != len(tools):
-        return None
-    index = max(range(len(policy_logits)), key=lambda i: float(policy_logits[i]))
-    return tools[index]

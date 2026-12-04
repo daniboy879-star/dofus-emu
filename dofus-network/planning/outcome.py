@@ -217,26 +217,3 @@ def extract(
         raw_bytes=size,
     )
 
-
-def intent_achieved(tool: str, outcome: Outcome, expected: Optional[Dict[str, Any]] = None) -> Optional[bool]:
-    """Did the action satisfy its intent? Separate from "did it run".
-
-    Used by the graph memory, which needs a boolean per (strategy, entity) rather
-    than a bag of numbers.
-    """
-    if outcome.signal == "failed":
-        return False
-    if outcome.signal == "unverified":
-        return None
-    expected = expected or {}
-    if tool == "farm.start":
-        want = int(expected.get("kill_count") or 0)
-        got = outcome.get("kills")
-        if want and got:
-            return got >= 0.8 * want
-        return got > 0
-    if tool in ("hdv.scan", "hdv.list"):
-        return outcome.get("price") is not None
-    if tool == "fight.join":
-        return outcome.get("wins", 0) > 0 or outcome.get("fights", 0) > 0
-    return True

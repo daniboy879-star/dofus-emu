@@ -573,18 +573,6 @@ def direction_hint(obj: Dict[str, Any]) -> Optional[str]:
     return hits[0] if len(hits) == 1 else None
 
 
-def cell_hint(obj: Dict[str, Any]) -> Optional[int]:
-    """A cell number named by the objective's own text, if it is a map cell."""
-    match = _CELL_RE.search(_fold(objective_text(obj)))
-    if not match:
-        return None
-    try:
-        cell = int(match.group(1))
-    except (TypeError, ValueError):
-        return None
-    return cell if 0 <= cell <= 559 else None
-
-
 def _err_slot(note: Optional[str]) -> str:
     if not note:
         return "none"
@@ -699,19 +687,6 @@ FEATURE_COUNT = len(FEATURE_NAMES)
 def objective_features_world(state: Dict[str, Any]) -> List[float]:
     from agent.world_context import world_feature_vector
     return world_feature_vector(state)
-
-
-def objective_features_full(obj: Dict[str, Any], quest_level: int, step_index: int,
-                            state: Dict[str, Any],
-                            ctx: Optional[Dict[str, Any]] = None) -> List[float]:
-    """The 42 base features followed by the world block -- for a widened head."""
-    return (objective_features(obj, quest_level, step_index, state, ctx)
-            + objective_features_world(state))
-
-
-def feature_count_full() -> int:
-    from agent.world_context import WORLD_FEATURE_NAMES
-    return FEATURE_COUNT + len(WORLD_FEATURE_NAMES)
 
 
 # --- decision-history block (opt-in; the shipped 42-wide head stays 42) ------

@@ -122,15 +122,3 @@ class QuestAdvanceProbe:
                         encoding="utf-8")
         return path
 
-
-def classify_quest_advance(frames: list[InboundFrame], pre_dialog_open: bool) -> str:
-    """Back-compat wrapper; prefer QuestAdvanceProbe.classify()."""
-    probe = QuestAdvanceProbe(
-        decision_id="legacy",
-        t_dispatch=frames[0].t_recv if frames else time.monotonic(),
-        pre_dialog_open=pre_dialog_open,
-        frames=list(frames),
-        closed=True,
-    )
-    return probe.classify(socket_live=True, last_frame_age_s=0.0)
-

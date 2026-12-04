@@ -195,28 +195,6 @@ def precision_blend(
     return (1.0 - rho) * fast + rho * slow
 
 
-def pondernet_halting_probs(
-    halting_logits: Sequence[float],
-) -> np.ndarray:
-    """PonderNet / ACT geometric halting probabilities.
-
-    At each thinking step ``n = 1 .. N_max``, emit ``lambda_n = sigma(h_n)`` so
-    the expected representation is a smooth sum ``y = sum(p_n * y_n)`` with
-    ``p_n = lambda_n * prod_{j < n} (1 - lambda_j)``.
-
-    Returns halting probabilities ``p_n`` of length ``N_max`` (sums to <= 1;
-    the remainder is the "did not halt within budget" mass).
-    """
-    lambdas = sigmoid(np.asarray(halting_logits, dtype=np.float64))
-    n = len(lambdas)
-    probs = np.empty(n, dtype=np.float64)
-    survival = 1.0
-    for i in range(n):
-        probs[i] = lambdas[i] * survival
-        survival *= (1.0 - lambdas[i])
-    return probs
-
-
 # ---------------------------------------------------------------------------
 # 4. Learned Termination Gates & ALER Slot Memory
 # ---------------------------------------------------------------------------

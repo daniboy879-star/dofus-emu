@@ -195,10 +195,6 @@ def status() -> dict:
     return out
 
 
-def is_broken() -> bool:
-    return any(row.get("broken") for row in status().values())
-
-
 class _NullWriter(object):
     """Stand-in for a process started with no console at all."""
 
