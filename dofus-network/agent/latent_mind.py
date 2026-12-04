@@ -486,7 +486,7 @@ class LatentMind:
 def load_if_configured(env: Optional[Dict[str, str]] = None,
                        path: Optional[Path] = None) -> Optional[LatentMind]:
     environ = env if env is not None else os.environ
-    if str(environ.get(ENABLE_ENV, "0")).strip().lower() in ("0", "off", "false", "no", ""):
+    if str(environ.get(ENABLE_ENV, "0")).strip().lower() in {"0", "off", "false", "no", ""}:
         return None
     return LatentMind.load(path)
 

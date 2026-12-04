@@ -17,7 +17,7 @@ Three hardcoded cuts on a probability: 0.20 twice, 0.25 once. They are only mean
 0.20 means "one in five". Measured on the real transitions, it does not.
 
 What is actually wrong (measured 2026-11-13)
---------------------------------------------
+-------------------------------------------
 The artifact already carries a fitted `move_temperature` (`models/foresight_v1`: 2.5002), so
 this is *not* a missing-temperature problem, and adding another scalar does nothing. The
 defect is that the calibration was fitted on the era it was trained on, and the world moved:
@@ -34,7 +34,7 @@ the whole error. On the fit era the model is already excellent (ECE 0.0086); the
 entirely drift.
 
 The drift has one cause, and it is not the model
-------------------------------------------------
+-----------------------------------------------
 Per tool, on either side of the same boundary:
 
     tool            fit era (1,485 rows)      report era (730 rows)
@@ -49,7 +49,7 @@ been fixed, not a model failure -- and the model is the last thing still acting 
 not been.
 
 What recalibration buys, measured out of sample
------------------------------------------------
+----------------------------------------------
 Newest 1,100 actionable rows (base rate 0.645), calibrator fitted on the 1,100 before them:
 
     map                  ECE      AUC     log loss   rows below 0.25 that moved
@@ -61,10 +61,9 @@ Newest 1,100 actionable rows (base rate 0.645), calibrator fitted on the 1,100 b
 Two things to read off that table. A refitted **temperature alone makes things worse**
 (0.5516 -> 0.5689), because the error is a level shift and a slope cannot move a level; the
 intercept is the part that matters, which is why Platt wins and temperature does not.
-**Isotonic is the worst of the four out of sample** (log loss 1.04) even though it is perfect
-in sample (ECE 0.0000): its blocks are fitted to the noise of the window and do not transfer.
-That is the argument against the non-parametric option, made with a number instead of a
-preference.
+**Isotonic is the worst of the four out of sample** (log loss 1.04): its blocks are fitted to the
+noise of the window and do not transfer. That is the argument against the non-parametric option,
+made with a number instead of a preference.
 
 On the deployed artifact the shipped sidecar takes the newest era from ECE 0.2189 to 0.0802
 and log loss 0.5516 to 0.4071, and `nav.goto` from a predicted 0.465 to 0.701 against a true
@@ -79,7 +78,7 @@ recalibration pays when it is refitted on the current era, which is what a sessi
 can do, and it does not substitute for retraining the net on current data.
 
 Why Platt and not isotonic
---------------------------
+---------------------------
 Platt scaling `p = sigmoid(a * z + b)` is strictly monotone in the logit `z`, so it leaves the
 **ranking untouched**: AUC is invariant by construction. Isotonic regression is the monotone
 projection of a *non*-monotone curve, so it necessarily pools bins -- it can only coarsen the
@@ -92,7 +91,7 @@ gain: `sigmoid` saturates below z = -60, the raw scores therefore contain ties, 
 map breaks them in a favourable direction. Ties score 0.5, so breaking them can only help.
 
 Per-tool (Mondrian) offsets
----------------------------
+----------------------------
 A single `(a, b)` assumes every tool's probability is wrong in the same direction. They are
 not: `nav.goto` needs an intercept of +1.37 and `quest.advance` only +0.17. A per-tool pair is
 fitted where the tool has at least `MIN_GROUP` rows and the global pair is used otherwise, the
@@ -100,7 +99,7 @@ same guard `ai/conformal.py` uses for class-conditional coverage. `safe.stop` (w
 moved in either era) gets its own pair and is driven to 0.000, which is the correct answer.
 
 What this module does not do
-----------------------------
+-----------------------------
 It does not retrain the net, does not touch `foresight.json`, and does not change any
 threshold in `planner_nn.py`. It produces a sidecar `calibration.json` next to the artifact;
 `agent/foresight.py` applies it only when that file exists, and `DOFUS_FORESIGHT_CALIBRATION=0`
@@ -130,11 +129,6 @@ METHODS = ("identity", "temperature", "platt", "isotonic")
 DEFAULT_METHOD = "platt"
 MIN_GROUP = 60
 DEFAULT_RIDGE = 1e-3
-# A calibrator may flatten a probability but must never reverse one. If the unconstrained fit
-# wants `a <= 0` the model is anti-correlated with its own label, and honouring that would make
-# `planner_nn` prefer the candidate it is most confident will not work. The objective is convex
-# and the feasible set `a >= MIN_SLOPE` is convex, so stopping on that boundary is the
-# constrained optimum rather than a hack.
 MIN_SLOPE = 1e-3
 EPS = 1e-12
 
@@ -159,11 +153,6 @@ def _bin_picks(p: Sequence[float], bins: int) -> List[List[int]]:
 
 
 def ece(probs: Iterable[float], labels: Iterable[float], bins: int = 10) -> Optional[float]:
-    """Expected calibration error, the number the review asked to minimise.
-
-    Empty bins are skipped rather than counted as zero error -- counting them would make a
-    degenerate all-0.5 predictor look perfect on a bimodal score distribution.
-    """
     p, y = _as_arrays(probs, labels)
     if not p:
         return None
@@ -194,20 +183,13 @@ def brier(probs: Iterable[float], labels: Iterable[float]) -> Optional[float]:
 
 
 def log_loss(probs: Iterable[float], labels: Iterable[float]) -> Optional[float]:
-    """Proper scoring rule; used to *select* between calibrators, because ECE is bin-dependent
-    and can be gamed by coarsening."""
     p, y = _as_arrays(probs, labels)
     if not p:
         return None
-    total = 0.0
-    for a, b in zip(p, y):
-        a = min(1.0 - EPS, max(EPS, a))
-        total -= b * math.log(a) + (1.0 - b) * math.log(1.0 - a)
-    return total / len(p)
+    return -sum((b * math.log(min(1.0 - EPS, max(EPS, a))) + (1.0 - b) * math.log(1.0 - min(1.0 - EPS, max(EPS, a)))) for a, b in zip(p, y)) / len(p)
 
 
 def auc(probs: Sequence[float], labels: Sequence[float]) -> Optional[float]:
-    """Rank AUC with tie handling; None when one class is absent."""
     pairs = sorted(zip([float(v) for v in probs], [1 if v else 0 for v in labels]))
     pos = sum(y for _, y in pairs)
     neg = len(pairs) - pos
@@ -294,19 +276,6 @@ class Platt:
 
 def fit_platt(logits: Sequence[float], labels: Sequence[float],
               ridge: float = DEFAULT_RIDGE, iterations: int = 60) -> Platt:
-    """Two-parameter logistic fit by Newton/IRLS with a backtracking line search.
-
-    Convex in `(a, b)`, so Newton from the identity converges in a handful of steps -- *if*
-    every step is accepted only when it lowers the objective. The first version of this
-    accepted any step inside a box, and on the real logits (which reach -133) it oscillated and
-    returned parameters whose in-sample log loss was 5.65 against 0.84 for the identity. A
-    calibrator that is worse than doing nothing in-sample is not a calibrator, so the line
-    search is what makes the guarantee "never worse than identity" true rather than hoped for.
-
-    The ridge pulls `(a, b)` toward `(1, 0)` and keeps the fit finite under separation -- a
-    tool that never moved has no finite MLE intercept, and returning `b = -800` would make the
-    gate permanently inert on the strength of 8 rows.
-    """
     z, y = [float(v) for v in logits], [1.0 if v else 0.0 for v in labels]
     n = len(z)
     if not n:
@@ -343,8 +312,6 @@ def fit_platt(logits: Sequence[float], labels: Sequence[float],
         step, accepted = 1.0, False
         for _ in range(30):
             na, nb = a - step * da, b - step * db
-            # The slope constraint is enforced inside the search, so every accepted point is
-            # feasible and the objective is still non-increasing.
             if math.isfinite(na) and math.isfinite(nb) and na >= MIN_SLOPE:
                 cand = objective(na, nb)
                 if cand <= current:
@@ -358,12 +325,6 @@ def fit_platt(logits: Sequence[float], labels: Sequence[float],
 
 def fit_temperature(logits: Sequence[float], labels: Sequence[float],
                     ridge: float = DEFAULT_RIDGE, iterations: int = 60) -> Platt:
-    """`p = sigmoid(a * z)` with the intercept pinned at zero -- a pure temperature, `a = 1/T`.
-
-    Kept separate from `fit_platt` because a method called "temperature" that quietly fits an
-    intercept is not a temperature, and the whole reason to compare the two is to find out how
-    much of the error is a level shift (the intercept) rather than a scale error (the slope).
-    """
     z, y = [float(v) for v in logits], [1.0 if v else 0.0 for v in labels]
     n = len(z)
     if not n:
@@ -569,13 +530,13 @@ class Calibrator:
     meta: Dict[str, Any] = field(default_factory=dict)
 
     def apply_logit(self, z: float, group: Optional[str] = None) -> float:
+        if self.method == "isotonic":
+            base = sigmoid(z)
+            return self.isotonic.apply(base) if self.isotonic else base
         if self.method in ("identity", "hierarchical"):
             if self.hierarchical is not None and (self.method == "hierarchical" or group):
                 return sigmoid(self.hierarchical.recalibrate_logit(group or "", z))
             return sigmoid(z)
-        if self.method == "isotonic":
-            base = sigmoid(z)
-            return self.isotonic.apply(base) if self.isotonic else base
         model = (self.groups.get(group) if group else None) or self.global_
         base_p = model.apply_logit(z) if model else sigmoid(z)
         if self.hierarchical is not None and group:

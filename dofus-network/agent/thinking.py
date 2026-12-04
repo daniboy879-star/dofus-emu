@@ -336,6 +336,7 @@ class ThinkingLayer:
         if not isinstance(obj, dict):
             obj = {}
         quest_id = _quest_id(obs, obj)
+        came_from = _came_from(obs)
 
         # The scripted gate is the strongest evidence in the state.
         if tutorial.get("active"):
@@ -382,7 +383,7 @@ class ThinkingLayer:
             if need and need != _map_id_of(obs):
                 yield Thought("nav.goto", {"map_id": need},
                               "the objective names a different map")
-            for direction in _exits(obs, avoid=_came_from(obs)):
+            for direction in _exits(obs, avoid=came_from):
                 yield Thought("nav.goto", {"direction": direction},
                               "try the %s exit" % direction)
             yield Thought("state.snapshot", {},
@@ -401,14 +402,14 @@ class ThinkingLayer:
                         yield Thought("quest.advance",
                                       {"quest_id": quest_id, "npc_id": other},
                                       "try another map NPC for this step")
-            for direction in _exits(obs, avoid=_came_from(obs)):
+            for direction in _exits(obs, avoid=came_from):
                 yield Thought("nav.goto", {"direction": direction},
                               "the NPC may be on the next map")
             yield Thought("state.snapshot", {}, "wait for the NPC or a state change")
             return
 
         if type_id == 4:               # discover a map
-            for direction in _exits(obs, avoid=_came_from(obs)):
+            for direction in _exits(obs, avoid=came_from):
                 yield Thought("nav.goto", {"direction": direction},
                               "discover by taking the %s exit" % direction)
             yield Thought("state.snapshot", {}, "wait for a map change")
@@ -434,12 +435,14 @@ class ThinkingLayer:
                 yield Thought("state.snapshot", {},
                               "wait for the free-form step's own event")
                 return
+
             if monster is not None:
                 yield Thought("fight.join", {"monster": monster},
                               "join the target's group")
                 yield Thought("farm.start", {"monster": monster},
                               "farm the target if no group is joinable")
-            for direction in _exits(obs, avoid=_came_from(obs)):
+
+            for direction in _exits(obs, avoid=came_from):
                 yield Thought("nav.goto", {"direction": direction},
                               "search the next map for the target")
             yield Thought("state.snapshot", {}, "wait for the target to spawn")
@@ -451,7 +454,7 @@ class ThinkingLayer:
                 yield Thought("quest.advance",
                               {"quest_id": quest_id, "npc_id": npc},
                               "ask a map NPC about the step")
-        for direction in _exits(obs, avoid=_came_from(obs)):
+        for direction in _exits(obs, avoid=came_from):
             yield Thought("nav.goto", {"direction": direction},
                           "explore the %s exit" % direction)
         yield Thought("state.snapshot", {}, "refresh the observation")

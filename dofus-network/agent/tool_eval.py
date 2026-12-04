@@ -160,8 +160,10 @@ def score_one(case: Dict[str, Any], prediction: Optional[Dict[str, Any]]) -> Tup
     expected = canonicalize_args(case["tool"], case.get("args") or {})
     actual = canonicalize_args(case["tool"], prediction.get("args") or {})
     if not isinstance(actual, dict):
-        return True, not expected
-    return True, all(_match_arg(k, v, actual.get(k)) for k, v in expected.items())
+        call_ok = not expected
+    else:
+        call_ok = all(_match_arg(k, v, actual.get(k)) for k, v in expected.items())
+    return True, call_ok
 
 
 def evaluate(predictions: Dict[str, Dict[str, Any]], cases: Optional[Sequence[Dict[str, Any]]] = None) -> Dict[str, Any]:

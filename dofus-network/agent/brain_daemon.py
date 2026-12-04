@@ -30,7 +30,6 @@ from agent.recorder import TrajectoryRecorder
 from agent.runtime import AgentRuntime
 
 logger = logging.getLogger(__name__)
-REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_LOG_DIR = state_dir()
 # Moment this module was imported: files newer than this are invisible to this process.
 PROCESS_START = time.time()
@@ -46,18 +45,18 @@ def stale_modules(start: Optional[float] = None,
                   modules: Optional[Dict[str, Any]] = None,
                   root: Optional[Path] = None) -> List[Dict[str, Any]]:
     """Repo modules whose file is newer than this process's import moment."""
-    started = PROCESS_START if start is None else start
+    started = start if start is not None else PROCESS_START
     table = sys.modules if modules is None else modules
-    base = (REPO_ROOT if root is None else root).resolve()
+    base = root.resolve() if root is not None else REPO_ROOT.resolve()
     out: List[Dict[str, Any]] = []
     for name, mod in list(table.items()):
         path = getattr(mod, "__file__", None)
-        if not path or not str(path).endswith(".py"):
+        if not path or not path.endswith(".py"):
             continue
         try:
             resolved = Path(path).resolve()
-            mtime = resolved.stat().st_mtime
             resolved.relative_to(base)
+            mtime = resolved.stat().st_mtime
         except (OSError, ValueError):
             continue
         if mtime > started + 1.0:
@@ -91,35 +90,25 @@ def _last_step_line(path: Path) -> Optional[str]:
 class _DaemonAutopilot(Autopilot):
     """Autopilot that does not own the shared autopilot.lock (daemon owns it)."""
 
-    def _write_lock(self) -> None:
-        return
-
-    def _clear_lock(self) -> None:
-        return
+    _write_lock = _clear_lock = lambda self: None
 
 
 class BrainInstance:
     def __init__(self, instance: str, goals: List[str], log_path: Path,
                  stop_path: Path, pilot: Optional[Autopilot]) -> None:
-        self.instance = instance
-        self.goals = goals
-        self.log_path = log_path
-        self.stop_path = stop_path
-        self.pilot = pilot
-        self.thread: Optional[threading.Thread] = None
+        self.instance, self.goals, self.log_path, self.stop_path, self.pilot = instance, goals, log_path, stop_path, pilot
+        self.thread = None
         self.state = "starting"
-        self.error: Optional[str] = None
-        self.traceback: Optional[str] = None
-        self.summary: Optional[Dict[str, Any]] = None
-        self.counters: Dict[str, Any] = {}
+        self.error = self.traceback = self.summary = None
+        self.counters = {}
         self.started_at = time.time()
-        self.finished_at: Optional[float] = None
+        self.finished_at = None
 
     def alive(self) -> bool:
         return bool(self.thread and self.thread.is_alive())
 
     def status(self) -> Dict[str, Any]:
-        row: Dict[str, Any] = {
+        row = {
             "instance": self.instance, "state": self.state, "alive": self.alive(),
             "started_at": self.started_at, "finished_at": self.finished_at,
             "log": str(self.log_path), "stop_file": str(self.stop_path),
@@ -132,8 +121,7 @@ class BrainInstance:
                 row[name] = getattr(pilot, attr)
             elif name in self.counters:
                 row[name] = self.counters[name]
-        last = _last_step_line(self.log_path)
-        if last:
+        if last := _last_step_line(self.log_path):
             row["last_step"] = last
         if self.error:
             row["error"] = self.error

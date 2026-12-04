@@ -115,13 +115,10 @@ class ComputeTree:
 
     # -- evaluation --------------------------------------------------------
 
-    def _dep_versions(self, node: Node) -> tuple[int, ...]:
-        return tuple(self._nodes[d].version for d in node.deps)
-
     def _fresh(self, node: Node) -> bool:
         if node.dirty or any(self._nodes[d].dirty for d in node.deps):
             return False
-        if node.dep_versions != self._dep_versions(node):
+        if node.dep_versions != tuple(self._nodes[d].version for d in node.deps):
             return False
         return node.ttl <= 0.0 or (self._clock() - node.computed_at) < node.ttl
 
@@ -136,7 +133,7 @@ class ComputeTree:
         # Dependencies first: a clean parent must still see a moved dependency.
         for dep in node.deps:
             self.get(dep)
-        dep_versions = self._dep_versions(node)
+        dep_versions = tuple(self._nodes[d].version for d in node.deps)
         self._computing.add(key)
         try:
             value = node.compute(self, self._context)
