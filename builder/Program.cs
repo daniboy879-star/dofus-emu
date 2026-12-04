@@ -39,7 +39,8 @@ namespace DofusBuild
             RepoRoot = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
             if (!File.Exists(Path.Combine(RepoRoot, "builder", "Program.cs")))
             {
-                string parent = Directory.GetParent(RepoRoot)?.FullName;
+                DirectoryInfo parentInfo = Directory.GetParent(RepoRoot);
+                string parent = parentInfo == null ? null : parentInfo.FullName;
                 if (parent != null && File.Exists(Path.Combine(parent, "builder", "Program.cs"))) RepoRoot = parent;
             }
 
@@ -112,3 +113,4 @@ namespace DofusBuild
         }
     }
 }
+

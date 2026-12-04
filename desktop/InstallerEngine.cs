@@ -763,7 +763,7 @@ namespace DofusStandaloneSetup
                     }
                     if (targetBackup != null && Directory.Exists(targetBackup))
                     {
-                        try { FarmEngine.ForceDeleteDirectory(targetBackup); } catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
+                        Report(50, "Previous installation kept at " + targetBackup);
                     }
 
 
@@ -793,7 +793,7 @@ namespace DofusStandaloneSetup
 
                     {
 
-                        string dest = Path.Combine(targetScripts, sName);
+                        string dest = Path.Combine(TargetDir, "scripts", sName);
 
                         if (!File.Exists(dest))
 
@@ -1821,3 +1821,4 @@ namespace DofusStandaloneSetup
 
 
 }
+
