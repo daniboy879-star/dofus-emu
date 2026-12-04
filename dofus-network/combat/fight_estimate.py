@@ -28,6 +28,7 @@ instead of a live client.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -88,6 +89,17 @@ BOOTSTRAP_MIN_HP_RATIO = float(os.environ.get("DOFUS_BOOTSTRAP_MIN_HP_RATIO", "0
 BOOTSTRAP_MIN_RAW_SCORE = float(os.environ.get("DOFUS_BOOTSTRAP_MIN_RAW_SCORE", "0.65"))
 BOOTSTRAP_MAX_HP_LOSS_FRACTION = float(os.environ.get("DOFUS_BOOTSTRAP_MAX_HP_LOSS", "0.30"))
 BOOTSTRAP_MAX_EXPECTED_TURNS = float(os.environ.get("DOFUS_BOOTSTRAP_MAX_TURNS", "20.0"))
+
+# Exploration quota: the share of *envelope-refused* fights to authorise anyway,
+# so the ledger can contain losses. Without it the guard records only the fights
+# it expects to win, `fit_calibrator` never sees a negative, and the live
+# calibrator is unreachable no matter how many sessions run -- measured
+# 2026-12-04: 13 resolved live outcomes, 13 wins, 0 losses, against a
+# `online_learn.MIN_FIGHTS` of 40 and a fit that refuses a one-class set.
+# Default 0 is deliberate: this spends a lost fight to buy a label, which is the
+# operator's trade to make, not a default. Set DOFUS_BOOTSTRAP_EXPLORE=0.1 to
+# take roughly one refused fight in ten.
+BOOTSTRAP_EXPLORE_RATE = float(os.environ.get("DOFUS_BOOTSTRAP_EXPLORE", "0"))
 BOOTSTRAP_TOLERATED_MISSING = (
     "monster:",          # no cached row for this monster id
     "monster_hp:",       # row exists but has no HP
@@ -501,40 +513,111 @@ def _tutorial_refusal(player: PlayerFacts, enemy: EnemyFacts,
     return None
 
 
+def _bootstrap_failures(player: PlayerFacts, enemy: EnemyFacts, hp_ratio: float,
+                        raw_score: float, hp_loss_fraction: float,
+                        expected_turns: float,
+                        boss: bool) -> List[Tuple[str, str, float]]:
+    """Every bootstrap rule this fight fails, as ``(code, message, margin)``.
+
+    All of them, not just the first: the exploration quota below only takes a
+    fight that misses by *one* small margin, because that is the row a
+    calibrator most needs and the row most likely to still be winnable. A fight
+    that fails three rules is not a near miss, it is a bad idea.
+    """
+    failures: List[Tuple[str, str, float]] = []
+    if boss:
+        failures.append(("boss", "a boss needs the explicit opt-in", 0.0))
+    if int(player.level or 0) <= 0:
+        failures.append(("player_level", "player level is unknown", 0.0))
+    if player.damage_per_turn <= 0:
+        failures.append(("no_damage", "player damage is unknown", 0.0))
+    if not enemy.members:
+        failures.append(("no_members", "no group members", 0.0))
+    if len(enemy.members) > BOOTSTRAP_MAX_MEMBERS:
+        failures.append((
+            "members",
+            "%d members is more than the %d the bootstrap envelope allows"
+            % (len(enemy.members), BOOTSTRAP_MAX_MEMBERS),
+            float(len(enemy.members) - BOOTSTRAP_MAX_MEMBERS)))
+    levels = _member_levels(enemy)
+    if levels is None:
+        failures.append(("member_level", "a member has no level", 0.0))
+    elif levels and max(levels) > int(player.level) + BOOTSTRAP_MAX_LEVEL_GAP:
+        failures.append((
+            "level_gap",
+            "group level %d is above player level %d"
+            % (max(levels), int(player.level)),
+            float(max(levels) - int(player.level) - BOOTSTRAP_MAX_LEVEL_GAP)))
+    if hp_ratio < BOOTSTRAP_MIN_HP_RATIO:
+        failures.append((
+            "hp_floor",
+            "HP %.0f%% is below the bootstrap floor of %.0f%%"
+            % (hp_ratio * 100.0, BOOTSTRAP_MIN_HP_RATIO * 100.0),
+            BOOTSTRAP_MIN_HP_RATIO - hp_ratio))
+    if raw_score < BOOTSTRAP_MIN_RAW_SCORE:
+        failures.append((
+            "raw_score",
+            "raw score %.3f is below the bootstrap floor of %.2f"
+            % (raw_score, BOOTSTRAP_MIN_RAW_SCORE),
+            BOOTSTRAP_MIN_RAW_SCORE - raw_score))
+    if hp_loss_fraction > BOOTSTRAP_MAX_HP_LOSS_FRACTION:
+        failures.append((
+            "hp_loss",
+            "expected HP loss %.0f%% exceeds the bootstrap limit of %.0f%%"
+            % (hp_loss_fraction * 100.0,
+               BOOTSTRAP_MAX_HP_LOSS_FRACTION * 100.0),
+            hp_loss_fraction - BOOTSTRAP_MAX_HP_LOSS_FRACTION))
+    if expected_turns > BOOTSTRAP_MAX_EXPECTED_TURNS:
+        failures.append((
+            "turns",
+            "expected %.1f turns exceeds the bootstrap limit of %.0f"
+            % (expected_turns, BOOTSTRAP_MAX_EXPECTED_TURNS),
+            expected_turns - BOOTSTRAP_MAX_EXPECTED_TURNS))
+    return failures
+
+
 def _bootstrap_refusal(player: PlayerFacts, enemy: EnemyFacts, hp_ratio: float,
                        raw_score: float, hp_loss_fraction: float,
                        expected_turns: float, boss: bool) -> Optional[str]:
     """Why the conservative no-calibrator envelope should refuse, or None."""
-    if boss:
-        return "a boss needs the explicit opt-in"
-    if int(player.level or 0) <= 0:
-        return "player level is unknown"
-    if player.damage_per_turn <= 0:
-        return "player damage is unknown"
-    if not enemy.members:
-        return "no group members"
-    if len(enemy.members) > BOOTSTRAP_MAX_MEMBERS:
-        return ("%d members is more than the %d the bootstrap envelope allows"
-                % (len(enemy.members), BOOTSTRAP_MAX_MEMBERS))
-    levels = _member_levels(enemy)
-    if levels is None:
-        return "a member has no level"
-    if max(levels) > int(player.level) + BOOTSTRAP_MAX_LEVEL_GAP:
-        return ("group level %d is above player level %d"
-                % (max(levels), int(player.level)))
-    if hp_ratio < BOOTSTRAP_MIN_HP_RATIO:
-        return ("HP %.0f%% is below the bootstrap floor of %.0f%%"
-                % (hp_ratio * 100.0, BOOTSTRAP_MIN_HP_RATIO * 100.0))
-    if raw_score < BOOTSTRAP_MIN_RAW_SCORE:
-        return ("raw score %.3f is below the bootstrap floor of %.2f"
-                % (raw_score, BOOTSTRAP_MIN_RAW_SCORE))
-    if hp_loss_fraction > BOOTSTRAP_MAX_HP_LOSS_FRACTION:
-        return ("expected HP loss %.0f%% exceeds the bootstrap limit of %.0f%%"
-                % (hp_loss_fraction * 100.0, BOOTSTRAP_MAX_HP_LOSS_FRACTION * 100.0))
-    if expected_turns > BOOTSTRAP_MAX_EXPECTED_TURNS:
-        return ("expected %.1f turns exceeds the bootstrap limit of %.0f"
-                % (expected_turns, BOOTSTRAP_MAX_EXPECTED_TURNS))
-    return None
+    failures = _bootstrap_failures(player, enemy, hp_ratio, raw_score,
+                                   hp_loss_fraction, expected_turns, boss)
+    return failures[0][1] if failures else None
+
+
+# How far past a rule a fight may sit and still be worth taking as a deliberate
+# loss, in that rule's own units. Only these four are here on purpose:
+#   - "members" is excluded because 4-member groups win 10.4% of the time in the
+#     calibration corpus, so the rule is right and exploring it is just losses;
+#   - "hp_floor" is excluded because it fires when the *player* is already hurt,
+#     which is a state to recover from, not a group to learn about.
+# Measured on the 2026-12-04 corpus: exploring 10% of these near misses adds 345
+# fights for 38 losses (89% of them still won); exploring 10% of *all* refusals
+# adds 1,772 fights for 900 losses, because the general refusal population wins
+# only 51%.
+EXPLORE_BANDS = {
+    "level_gap": 2.0,
+    "raw_score": 0.15,
+    "hp_loss": 0.10,
+    "turns": 5.0,
+}
+
+
+def _explore_draw(features: Dict[str, float], enemy: EnemyFacts) -> float:
+    """A stable uniform in [0, 1) for one board.
+
+    Stable matters more than random here. The brain re-estimates the same group
+    several times while deciding, so a fresh draw per call would flap between
+    authorised and refused and the agent would start and abandon the same fight.
+    Hashing the board's own numbers gives one board one verdict for as long as
+    it exists, and a threshold on that uniform means raising the rate only ever
+    adds boards instead of reshuffling them.
+    """
+    key = "|".join(
+        [f"{name}={features[name]:.4f}" for name in sorted(features)]
+        + [f"level={member.level}" for member in enemy.members])
+    digest = hashlib.blake2b(key.encode("utf-8"), digest_size=8).digest()
+    return int.from_bytes(digest, "big") / float(1 << 64)
 
 
 def estimate_from_facts(
@@ -672,6 +755,7 @@ def estimate_from_facts(
                        if tutorial else None)
     blocked_reason: Optional[str] = None
     authorization: Optional[str] = None
+    exploration_of: Optional[str] = None
 
     # A fitted probability that clears both limits is the only authority for a
     # normal fight, and a fitted no is final: the heuristic modes below never
@@ -695,12 +779,25 @@ def estimate_from_facts(
             blocked_reason = (f"expected HP loss {hp_loss_fraction:.0%} exceeds the "
                               f"{float(max_hp_loss_fraction):.0%} limit")
     elif bootstrap:
-        reason = _bootstrap_refusal(player, enemy, hp_ratio, raw_score,
-                                    hp_loss_fraction, expected_turns, boss)
-        if reason is None:
+        failures = _bootstrap_failures(player, enemy, hp_ratio, raw_score,
+                                       hp_loss_fraction, expected_turns, boss)
+        if not failures:
             authorization = "bootstrap"
         else:
-            blocked_reason = "bootstrap refused — " + reason
+            code, reason, margin = failures[0]
+            band = EXPLORE_BANDS.get(code)
+            if (BOOTSTRAP_EXPLORE_RATE > 0.0
+                    and len(failures) == 1
+                    and band is not None
+                    and margin <= band
+                    and _explore_draw(features, enemy) < BOOTSTRAP_EXPLORE_RATE):
+                # A deliberate loss for a label: this fight misses one rule by a
+                # small margin, which is exactly the row a calibrator needs and
+                # the row most likely to still be winnable.
+                authorization = "exploration"
+                exploration_of = reason
+            else:
+                blocked_reason = "bootstrap refused — " + reason
     elif tutorial_reason is not None:
         blocked_reason = "tutorial refused — " + tutorial_reason
     else:
@@ -711,6 +808,10 @@ def estimate_from_facts(
     if authorization == "bootstrap":
         notes.append("bootstrap authorisation: no calibrator, strict level/HP envelope; "
                      "this row is tagged and is not a calibrated claim")
+    if authorization == "exploration":
+        notes.append("exploration authorisation: the envelope refused this fight "
+                     f"({exploration_of}) and it was taken anyway to obtain a "
+                     "losing sample; this row is not a calibrated claim")
     if authorization == "tutorial":
         notes.append("tutorial authorisation: the scripted scenario guarantees this fight")
 
@@ -759,6 +860,8 @@ def estimate_from_facts(
         "features": features,
         "authorization": authorization,
         "bootstrap": authorization == "bootstrap",
+        "exploration": authorization == "exploration",
+        "exploration_of": exploration_of,
         "tutorial_fight": authorization == "tutorial",
         "thresholds": {
             "min_p_win": float(min_p_win),

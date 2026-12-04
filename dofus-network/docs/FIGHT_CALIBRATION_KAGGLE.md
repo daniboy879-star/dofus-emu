@@ -216,21 +216,27 @@ parity against the pure-Python `fit_calibrator` on the same 500 rows:
 Class balance was healthy enough to fit (wins per family: solo 4,845/8,192,
 boss 4,591, groups 3,395, ood 4,126), so no one-class refusal.
 
-### 11a. The bootstrap shadow is the actionable number
+### 11a. Where the guard actually bites
 
-The current live guard, applied to the sim corpus:
+Every refusal, grouped by the rule that fired first (validation corpus, 24,576
+boards):
 
-| corpus | allowed | refused | win rate when allowed | wins thrown away |
-|---|---|---|---|---|
-| val | 1,798 (7.3%) | 22,778 | 94.3% (0.74% losses) | **10,842** (86.5% of refusals were winnable) |
-| ood 61-80 | 1,475 (9.0%) | 14,909 | 94.1% (0.89% losses) | 6,903 (83.3%) |
+| rule | n | win% | reading |
+|---|---|---|---|
+| level gap (`-level_gap > 0`) | 12,493 | 62.6% | over-conservative |
+| boss opt-in | 5,285 | 46.2% | preference, not safety |
+| group size (>3) | 4,812 | **10.4%** | earning its keep |
+| expected HP loss | 110 | 62.7% | marginal |
+| raw score floor (0.65) | 77 | **18.2%** | earning its keep |
+| expected turns (>20) | 1 | 0% | inert |
+| *allowed* | 1,798 | 94.3% | 0.74% of these lost |
 
-Refusal reasons are dominated by two envelope rules, not by the estimator:
-`boss or wanted monster: opt-in is required` (5,285) and `4 members is more than
-the 3 the bootstrap envelope allows` (4,812). The guard is precise (0.7-0.9%
-allowed-loss rate) but it declines roughly nine of every ten fights it is shown,
-most of which the policy wins. That is the case for widening the envelope, and
-it is a policy decision, not a calibration one.
+The aggregate "86.5% of refusals were winnable" is true but misleading. The
+group-size rule looks like the obvious thing to relax, and it is the one rule
+that should not be: those 4-member groups win 10.4% of the time, and lifting the
+cap alone adds 14 fights (1,798 -> 1,812) because the survivors then fail the
+raw-score and HP-loss limits behind it. The level gap is the only lever with
+real reach.
 
 ### 11b. What the live rows say, and why they do not promote anything
 
@@ -239,4 +245,42 @@ it is a policy decision, not a calibration one.
 selection-biased toward successful fights, or the sim opponent is harder than
 live play. Either way `combat/online_learn.py` still owns promotion, and the
 sim calibrator stays out of `models/`.
+
+## 12. Envelope settings, measured
+
+`tools/fight_envelope_sweep.py` replays the envelope over the labelled corpus at
+other constants. It refuses to print a table unless it first reproduces every
+recorded decision at the current settings — it does, 0 mismatches on 24,576
+boards — so the numbers below are the same rule order the product runs, not an
+approximation of it.
+
+`DOFUS_BOOTSTRAP_LEVEL_GAP` is already an environment override
+(`combat/fight_estimate.py:86`), so every row here is a restart, not a patch.
+
+| `--gap` | fights allowed | win% | loss% | vs today |
+|---|---|---|---|---|
+| 0 (today) | 1,798 | 94.3% | 5.7% | 1.00x |
+| 1 | 3,230 | 91.5% | 8.5% | 1.80x |
+| 2 | 5,117 | 88.2% | 11.8% | 2.85x |
+| 3 | 6,872 | 86.3% | 13.7% | 3.82x |
+| 4 | 8,429 | 85.0% | 15.0% | 4.69x |
+| 6 | 10,101 | 83.2% | 16.8% | 5.62x |
+
+Reading: the first point of gap is the cheapest — 1.8x the fights for 2.8 points
+of loss rate. Beyond gap 2 the curve flattens, and each further point buys less
+coverage for more losses. The shape holds inside each family rather than being
+carried by one of them (gap 1 loss rate: solo 8.2%, boss 7.8%, groups 10.1%;
+gap 2: 10.4%, 10.8%, 15.8%), so this is not an artefact of mixing distributions.
+
+**Recommendation:** set `DOFUS_BOOTSTRAP_LEVEL_GAP=1` first, run it live for a
+session, and compare the realised loss rate against the 8.5% predicted here.
+Step to 2 only if live comes in under that. Do not touch the group-size cap: it
+is the one rule the data defends.
+
+Two limits on the transfer. Sim boards start at full HP, so the envelope's HP
+term is 1.0 in every row and the sweep cannot speak to damaged players starting
+a fight. And the opponent is the scripted heuristic, not a player, so the
+absolute loss rates will not carry over — the monotone shape should. This is an
+authorization-policy change, not a model change; it does not make the estimator
+more accurate, it makes the guard less pessimistic.
 

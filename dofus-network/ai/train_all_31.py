@@ -265,19 +265,39 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     vx_orig, vy_orig = read_jsonl_xy(DATA_DIR / "val.jsonl")
     print("tool_sft_v3: train %d  val(orig) %d" % (len(ty), len(vy_orig)))
 
-    # Sim data
+    # Sim data — keep only rows for RARE tools (fewer than 200 real examples).
+    # Sim data is dominated by nav.goto (71%); including all of it overwhelms
+    # the original distribution and causes forgetting of the big four.
+    real_counts = {int(y): 0 for y in ty}
+    for y in ty:
+        real_counts[int(y)] = real_counts.get(int(y), 0) + 1
+    rare_tools = {i for i, c in real_counts.items() if c < 200}
+    print("rare tools (<200 real examples): %d" % len(rare_tools))
+
     sim_train = args.sim_dir / "train.jsonl"
     sim_val = args.sim_dir / "val.jsonl"
+    stx_filtered, sty_filtered = [], []
     if sim_train.exists():
-        stx, sty = read_jsonl_xy(sim_train)
-        tx = np.concatenate([tx, stx], axis=0)
-        ty = np.concatenate([ty, sty], axis=0)
-        print("sim train: +%d rows" % len(sty))
+        stx_all, sty_all = read_jsonl_xy(sim_train)
+        for x, y in zip(stx_all, sty_all):
+            if int(y) in rare_tools:
+                stx_filtered.append(x)
+                sty_filtered.append(int(y))
+        if stx_filtered:
+            tx = np.concatenate([tx, np.asarray(stx_filtered, dtype="float32")], axis=0)
+            ty = np.concatenate([ty, np.asarray(sty_filtered, dtype="int64")], axis=0)
+            print("sim train (rare tools only): +%d rows" % len(sty_filtered))
+    svx_filtered, svy_filtered = [], []
     if sim_val.exists():
-        svx, svy = read_jsonl_xy(sim_val)
-        vx = np.concatenate([vx_orig, svx], axis=0)
-        vy = np.concatenate([vy_orig, svy], axis=0)
-        print("sim val: +%d rows" % len(svy))
+        svx_all, svy_all = read_jsonl_xy(sim_val)
+        for x, y in zip(svx_all, svy_all):
+            if int(y) in rare_tools:
+                svx_filtered.append(x)
+                svy_filtered.append(int(y))
+        if svx_filtered:
+            vx = np.concatenate([vx_orig, np.asarray(svx_filtered, dtype="float32")], axis=0)
+            vy = np.concatenate([vy_orig, np.asarray(svy_filtered, dtype="int64")], axis=0)
+            print("sim val (rare tools only): +%d rows" % len(svy_filtered))
     else:
         vx, vy = vx_orig, vy_orig
 
@@ -314,6 +334,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                              hidden=int(sidecar["router_hidden"]),
                              expert_hidden=int(sidecar["expert_hidden"]))
     warm_start(model, ONNX_PATH)
+    # Warm-start preserves the 4 common tools; rare-tool-only sim data then
+    # adds signal for the 23 tools without causing catastrophic forgetting.
 
     # Baseline on original val
     base = evaluate(model, vx_orig, vy_orig, tool_names)

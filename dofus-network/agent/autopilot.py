@@ -1026,9 +1026,7 @@ class Autopilot:
         # normal frame costs nothing. `_settle_timed_out` is set by `_settle` when
         # its deadline expires without the promise arriving.
         self._settle_timed_out = False
-        self._frame_route = ""
         self._frame_guard_at = 0.0
-        self._waf_blocked = 0
         # Whether the policy's choose() accepts the §C objective keyword. A
         # hand-built test shim may not; the decision must keep working for it.
         self._policy_takes_objective: Optional[bool] = None
@@ -1369,12 +1367,9 @@ class Autopilot:
         # same refusal three times in a row is a dead end for the goal.
         self._refusals: List[str] = []
         self._index = 0
-        self._log_path().parent.mkdir(parents=True, exist_ok=True)
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
 
     # -- plumbing ------------------------------------------------------------
-
-    def _log_path(self) -> Path:
-        return self.log_path
 
     def _rotate_log(self) -> None:
         """Keep an unlimited run from producing one unbounded step log."""
@@ -1640,16 +1635,6 @@ class Autopilot:
 
     # -- observation ---------------------------------------------------------
 
-    @staticmethod
-    def _obs_map(obs: Any) -> Optional[int]:
-        """Extract the map id from an observation."""
-        return _obs_map(obs)
-
-    @staticmethod
-    def _obs_cell(obs: Any) -> Optional[int]:
-        """Extract the cell number from an observation."""
-        return _obs_cell(obs)
-
     @classmethod
     def _world_key(cls, obs: Any) -> Tuple[Any, ...]:
         """World key from observation."""
@@ -1660,16 +1645,6 @@ class Autopilot:
         return (_obs_map(obs), _obs_cell(obs), bool(obs.get("in_dialog")),
                 bool(obs.get("in_fight")), objective_id,
                 obs.get("objectives_completed"), bool(obs.get("auto_fight")))
-
-    @staticmethod
-    def _dialog_signature(dialog: Dict[str, Any]) -> Tuple[Any, ...]:
-        """The parts of a dialog block that only change when the page does."""
-        return _dialog_signature(dialog)
-
-    @classmethod
-    def _action_complete(cls, call: Any, before: Any, after: Any) -> bool:
-        """Has the action reached the state it promised, not just started?"""
-        return _action_complete(call, before, after)
 
     def _pause(self, seconds: float) -> bool:
         """Spend a wait: run due compute first, then sleep the requested time.
@@ -1764,7 +1739,7 @@ class Autopilot:
                 if pending is not None and self._action_signal(pending, best)[0] is not None:
                     self._record_settled(best, after)
                     return best
-                if self._action_complete(call, before, best):
+                if _action_complete(call, before, best):
                     self._record_settled(best, after)
                     return best
                 key = self._world_key(best)
@@ -1808,9 +1783,6 @@ class Autopilot:
                 best = nxt
         self._record_settled(best, after)
         return best
-
-    def _record_observation(self, observation: Any) -> None:
-        return None
 
     def _sync_evidence_credit(self) -> None:
         drain = getattr(self.runtime, "drain_evidence_revisions", None)
@@ -1895,7 +1867,7 @@ class Autopilot:
                         pending.status, pending.error = status, error
                         break
                     belief = memory.belief(action_id) if memory is not None else None
-                    if (not belief or belief["status"] != "conflicted") and self._action_complete(call, before, after):
+                    if (not belief or belief["status"] != "conflicted") and _action_complete(call, before, after):
                         pending.status = "observed"
                         break
                 if self._obs_source == "stale" and memory is not None and memory.belief(action_id) is not None:
@@ -2367,11 +2339,6 @@ class Autopilot:
         _activate_observation(self, observation)
         _pause_owner(self, 1.0)
 
-    @staticmethod
-    def _farm_counters(observation: Dict[str, Any]) -> Optional[tuple]:
-        """(fights, kills, xp, kamas, drops) from the page session, if present."""
-        return _farm_counters(observation)
-
     def _wait_out_farm(self, observation: Dict[str, Any],
                        goal: Optional[str] = None) -> None:
         """Hold the goal while the page's FarmBot is playing.
@@ -2392,18 +2359,17 @@ class Autopilot:
         if not observation.get("auto_fight"):
             if self._farm_wait:
                 logger.debug("[autopilot] the farm stopped; resuming planning")
-                self._record_observation(observation)
             self._farm_wait = False
             self._farm_wait_since = None
             return
         if self._farm_wait_since is None:
             self._farm_wait_since = now
             self._farm_wait_report = now
-            self._farm_progress = self._farm_counters(observation)
+            self._farm_progress = _farm_counters(observation)
             self._farm_progress_at = now
             self._farm_objective = observation.get("objectives_completed")
             logger.debug("[autopilot] farm is running; holding the goal and watching progress")
-        counters = self._farm_counters(observation)
+        counters = _farm_counters(observation)
         moved = counters is not None and counters != self._farm_progress
         if moved:
             self._farm_progress = counters
@@ -2413,14 +2379,12 @@ class Autopilot:
                 and isinstance(self._farm_objective, (int, float))
                 and progress > self._farm_objective):
             logger.debug("[autopilot] farm advanced the objective; resuming planning")
-            self._record_observation(observation)
             self._farm_wait = False
             self._farm_wait_since = None
             return
         if now - self._farm_progress_at >= FARM_IDLE_S:
             logger.debug(f"[autopilot] the farm produced no kills/xp/kamas for "
                   f"{FARM_IDLE_S:.0f}s; resuming planning")
-            self._record_observation(observation)
             self._farm_wait = False
             self._farm_wait_since = None
             return
@@ -2687,7 +2651,7 @@ class Autopilot:
                     # a record: this branch emits a step (and `_emit` clears the reason
                     # in the same pass) instead of falling through to a wait.
                 if call is not None and call.tool == "farm.start" \
-                        and not self._farm_allowed(goal, before):
+                        and not _farm_allowed(goal, before):
                     # The learned planner has this gate too, but the ThinkingLayer
                     # and controller can force a call around it. This is the one
                     # invariant every source must respect: a quests prompt never
@@ -2719,7 +2683,7 @@ class Autopilot:
                     # while quests 3841 and 4260 were active minutes earlier. The policy returned
                     # no call, the controller called the goal unmappable, and a 14-step run ended
                     # after one step. Waiting is the correct answer; retiring the goal is not.
-                    if (self._quest_data_pending(before)
+                    if (_quest_data_pending(before)
                             and self._quest_data_waits < QUEST_DATA_WAIT_LIMIT):
                         self._quest_data_waits += 1
                         logger.debug("[autopilot] no quest data in the observation yet "
@@ -3073,7 +3037,7 @@ class Autopilot:
                     self._farm_wait = True
                     self._farm_wait_since = time.time()
                     self._farm_wait_report = self._farm_wait_since
-                    self._farm_progress = self._farm_counters(
+                    self._farm_progress = _farm_counters(
                         after if isinstance(after, dict) else {})
                     self._farm_progress_at = self._farm_wait_since
                     self._farm_objective = ((after or {}).get("objectives_completed")
@@ -3760,12 +3724,12 @@ class Autopilot:
             reason = self._should_stop()
             if reason:
                 logger.debug("[autopilot] stopping while waiting for the world: %s (last screen: %s)"
-                      % (reason, self._screen_text(getattr(self, "_last_world_screen", None))))
+                      % (reason, _screen_text(getattr(self, "_last_world_screen", None))))
                 return False
             # A recovery wait must not trust the snapshot from before the kick:
             # it can still say in_world=true for a session that is already gone.
             obs = self.observe(max_age_ms=-1.0 if fresh else OBS_FRESH_MS)
-            screen = self._world_screen(obs)
+            screen = _world_screen(obs)
             self._last_world_screen = screen
             if not self._check_identity(obs):
                 logger.debug("[autopilot] stopping: " + str(self._should_stop()))
@@ -3774,7 +3738,7 @@ class Autopilot:
             # pressed login for good, and each press is another auth attempt. Only a
             # per-slot reset (a fresh guest) changes the answer, so say that and end
             # instead of parking the loop in front of a popup that cannot change.
-            if self._login_banned(obs):
+            if _login_banned(obs):
                 block = obs.get("login") if isinstance(obs, dict) else None
                 text = block.get("text") if isinstance(block, dict) else None
                 logger.debug("[autopilot] the login screen reports a permanent ban (%s); "
@@ -3790,7 +3754,7 @@ class Autopilot:
             # silent "still waiting for the world" line for that hour is the
             # "server busy keeps coming back" report. Name it and end; the daemon
             # status and the recovery row carry the reason.
-            lockout = self._login_lockout(obs)
+            lockout = _login_lockout(obs)
             if lockout:
                 logger.debug("[autopilot] the guest login is locked out (%s; %.0f min left "
                       "after %s refused attempts); ending the run -- wait out the "
@@ -3808,7 +3772,7 @@ class Autopilot:
                 return True
             # A stale snapshot with no bridge behind it is a closed client, not a
             # slow login; waiting there would park the run forever.
-            if self._obs_source != "call" and not self._bridge_alive():
+            if self._obs_source != "call" and not _bridge_alive():
                 logger.debug("[autopilot] the client stopped answering while waiting for "
                       "the world; stopping")
                 return False
@@ -3864,13 +3828,13 @@ class Autopilot:
             if not announced:
                 logger.debug("[autopilot] the character is not in the world yet (login "
                       "screen or loading); waiting until a map appears [%s]"
-                      % self._screen_text(screen))
+                      % _screen_text(screen))
                 announced = True
                 last_report = now
             elif now - last_report >= self.world_report_s:
                 logger.debug("[autopilot] still waiting for the world (%ds, %s; login %d/%d, "
                       "enter %d/%d); log in and stand on a map"
-                      % (int(now - waiting_since), self._screen_text(screen),
+                      % (int(now - waiting_since), _screen_text(screen),
                          login["tries"], login["max"], enter["tries"], enter["max"]))
                 last_report = now
             # A press is the one moment the screen is expected to change, so poll
@@ -3878,31 +3842,6 @@ class Autopilot:
             # off to `world_poll_s`, which is the cadence this loop had.
             floor = min(1.0, self.world_poll_s)
             _rest_owner(self, "world", floor, self.world_poll_s, changed=pressed)
-
-    @staticmethod
-    def _world_screen(obs: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-        """Name the screen the world wait is looking at."""
-        return _world_screen(obs)
-
-    @staticmethod
-    def _screen_text(screen: Optional[Dict[str, Any]]) -> str:
-        """Format screen info as text."""
-        return _screen_text(screen)
-
-    @staticmethod
-    def _login_banned(obs: Optional[Dict[str, Any]]) -> bool:
-        """Whether the page's login screen is refusing this account for good."""
-        return _login_banned(obs)
-
-    @staticmethod
-    def _login_lockout(obs: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-        """The page's login cooldown once it has escalated past a slow server."""
-        return _login_lockout(obs)
-
-    @staticmethod
-    def _farm_allowed(goal: str, obs: Optional[Dict[str, Any]]) -> bool:
-        """A quests prompt may farm only to gather a delivery item."""
-        return _farm_allowed(goal, obs)
 
     def _play_fallback(self, before: Optional[Dict[str, Any]], goal: str) -> bool:
         """Let the AI make the goal when quest mode is unplannable.
@@ -3988,11 +3927,6 @@ class Autopilot:
             return ToolCall("nav.goto", {"cell": cell}, goal)
         return ToolCall("farm.start", {}, goal)
 
-    @staticmethod
-    def _bridge_alive() -> bool:
-        """Whether the bridge is currently alive."""
-        return _bridge_alive()
-
     def _wait_for_window(self) -> bool:
         """Wait until the host has a client window again.
 
@@ -4017,7 +3951,7 @@ class Autopilot:
             if self._should_stop():
                 return False
             count = client_count()
-            if count is None and not self._bridge_alive():
+            if count is None and not _bridge_alive():
                 logger.debug("[autopilot] the host stopped answering; ending the run")
                 return False
             if count:
@@ -4080,7 +4014,7 @@ class Autopilot:
         }) + b"\n")
         if not recovered:
             logger.debug("[autopilot] the world did not come back after %.1f s (last screen: %s)"
-                  % (waited, self._screen_text(getattr(self, "_last_world_screen", None))))
+                  % (waited, _screen_text(getattr(self, "_last_world_screen", None))))
             return False
         logger.debug("[autopilot] the world is back after %.1f s; resuming" % waited)
         self._recent.clear()
@@ -4296,7 +4230,7 @@ class Autopilot:
                 break
             if candidate.tool in idle or candidate.tool == "-":
                 continue
-            if candidate.tool == "farm.start" and not self._farm_allowed(goal, obs):
+            if candidate.tool == "farm.start" and not _farm_allowed(goal, obs):
                 continue
             return candidate
         # The board search came back empty. Settle whatever the ledger proposed last time against
@@ -4350,11 +4284,6 @@ class Autopilot:
         except Exception as exc:  # noqa: BLE001 - a ledger fault must not stop the loop
             logger.debug("[autopilot] objective ledger skipped: %s: %s" % (type(exc).__name__, exc))
         return None
-
-    @staticmethod
-    def _quest_data_pending(obs: Any) -> bool:
-        """In the world with no quest block at all -- a snapshot taken too early."""
-        return _quest_data_pending(obs)
 
     def _hold_wait(self, goal: str, before: Any) -> bool:
         """Spend time, not a step, on a wait the policy asked for.
@@ -5121,9 +5050,6 @@ class Autopilot:
             return None
         self._frame_guard_at = now
         self._settle_timed_out = False
-        self._frame_route = route
-        if route == "white_waf":
-            self._waf_blocked = getattr(self, "_waf_blocked", 0) + 1
         self._append_log_line(_fast_dumps({
             "kind": "frame_stall", "session": self.session, "route": route,
             "read_streak": getattr(self, "_read_streak", 0),
@@ -5529,7 +5455,7 @@ class Autopilot:
             return None
         # A half-loaded observation has no objective in it, so its context key is the
         # empty one -- replaying there would be answering a question nobody asked.
-        if self._quest_data_pending(before):
+        if _quest_data_pending(before):
             return None
         vetoed = getattr(self._memory, "known_failure", None)
         for solution in lookup(context) or []:

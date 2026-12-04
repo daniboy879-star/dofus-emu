@@ -104,8 +104,6 @@ POLICY_UNEMITTABLE = sorted(["hdv.buy", "hdv.prices", "inv.equip", "shop.buy",
 # The Windows host can be cross-compiled by the .NET SDK, but the executable
 # probes below require Windows/.NET Framework. Non-Windows environments may
 # report those probes as explicit skips; dedicated CI validates SDK publishing.
-_WINDOWS_TOOLCHAIN = frozenset({"C# host compile", "recorder regex probe",
-                                "bundle restore probe", "net pill probe", "boot state probe"})
 # Wall time per test, recorded by `_run_test` as the gate runs: the only honest timing is
 # the one that does not run the test a second time.
 DURATIONS: Dict[str, float] = {}
@@ -4575,23 +4573,6 @@ def test_docs_indexes_match_their_headings() -> None:
           proc.returncode == 0, out[-600:])
     check("all three indexed documents were found and checked",
           out.count("index matches") == 3, out[-600:])
-
-def _gap_text() -> str:
-    """Every gap entry, whether it sits in the register or in the archive.
-
-    On 2026-11-13 the register was split: `docs/KNOWN_GAPS.md` keeps the entries that are
-    still open plus a generated index, and the entries whose own heading says `(fixed ...)`
-    moved to `docs/archive/KNOWN_GAPS_closed.md` verbatim. A check that asserted an archived
-    entry's text against the register alone would have started failing for a reason that is
-    not a defect -- so the checks read the union and keep asserting the same thing: the
-    corrected arithmetic is still in the documentation, wherever the documentation lives.
-    """
-    parts = []
-    for path in [REPO_ROOT / "docs" / "KNOWN_GAPS.md"] + sorted(
-            (REPO_ROOT / "docs" / "archive").glob("*.md")):
-        if path.exists():
-            parts.append(path.read_text(encoding="utf-8", errors="replace"))
-    return "\n".join(parts)
 
 def test_intervention_instrument() -> None:
     section("Manual-intervention instrument (criterion 5: zero manual interventions)")

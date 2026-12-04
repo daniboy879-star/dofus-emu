@@ -50,9 +50,8 @@ from agent.features import (CRAFT_TYPES, DELIVER_TYPES, FIGHT_TYPES,  # noqa: E4
                             KILL_TYPES, MAP_TYPES, OBJECTIVE_TYPES,
                             ObsTracker, TALK_TYPES,
                             _params, declares_monster_target, direction_hint,
-                            known_map, map_graph, map_walk, required_map,
-                            route_distance, route_first_hop, travel_hops,
-                            walkable_border_cells)
+                            known_map, map_graph, required_map,
+                            route_distance, route_first_hop, travel_hops)
 from agent.map_utils import (
     cell_distance as _cell_distance,
     groups_here as _groups_here,
@@ -63,25 +62,9 @@ from agent.map_utils import (
 )
 
 from agent.planner_utils import (
-    _AUTO_GOALS,
-    _AUTO_PLAY_PATTERNS,
-    _FARM_LEGACY_PATTERNS,
-    _FARM_PATTERNS,
-    _FARM_TARGET_STRIP,
-    _GOAL_LEXICON_PATH,
-    _LEXICON,
-    _QUEST_PATTERNS,
-    _QUEST_TABLE,
-    _QUEST_TABLE_LOCK,
-    _RE_GOAL_AUTO_PLAY,
-    _RE_GOAL_FARM,
-    _RE_GOAL_FARM_LEGACY,
-    _RE_GOAL_QUEST,
-    _STRIP_PATTERNS,
     _farm_target,
     _goal_mode,
     ACTIVE_PLAN_NONE_LIMIT,
-    CACHE,
     CLAIM_ACTION_LIMIT,
     CLAIM_FAILURE_LIMIT,
     CROSSING_ASK_LIMIT,
@@ -104,7 +87,6 @@ from agent.planner_utils import (
     dialog_offer,
     group_refusal_outcome,
     names_target,
-    refusal_payload,
     shared_quest_table,
 )
 
@@ -2010,9 +1992,6 @@ class QuestPlanner:
                 adopted += 1
         return adopted
 
-    def surface_labels(self) -> Dict[str, str]:
-        return dict(self._surface_labels)
-
     # -- which window a menu key opens (learned, not asserted) -----------------
 
     def menu_window_for(self, menu: Any) -> Optional[str]:
@@ -2046,10 +2025,6 @@ class QuestPlanner:
             if self.learn_menu_window(menu, window):
                 adopted += 1
         return adopted
-
-    def menu_windows(self) -> Dict[str, str]:
-        """A copy of what this planner currently believes, for persistence."""
-        return dict(self._menu_windows)
 
     def _ui_step(self, obs: Dict[str, Any],
                  qid: int) -> Optional[Tuple[str, Dict[str, Any], int]]:

@@ -79,3 +79,42 @@
 - **10 files deleted** (5 subpackages + tests + contracts_gen.go)
 - **go build ./...**, **go vet ./...**, **go test ./...** — all green
 - All trigger-to-sink paths preserved: CONNECT/WebSocket/HTTP relay, `/__cdn/` asset relay, admin control plane, disk cache, mod rules, prefetch/crawl. Only internal structure, dead aliases, unused types, and write-only state were removed.
+
+---
+
+# Second God File — `dofus-network/agent/autopilot.py` (6,148 → 6,074 lines)
+
+## Removed — `_record_observation` no-op method
+Defined but only `return None`. Called at 3 sites inside `_wait_out_farm`; all call sites removed with it. Write-only scaffolding with no observable effect.
+
+## Removed — 12 delegate static/class methods (pass-through middlemen)
+Each just forwarded to a module-level function of the same name with no transformation:
+
+| Method | Module target | Call sites | Status |
+|--------|--------------|------------|--------|
+| `_farm_counters` | `_farm_counters` | 3 | removed |
+| `_farm_allowed` | `_farm_allowed` | 3 | removed |
+| `_world_screen` | `_world_screen` | 2 | removed |
+| `_screen_text` | `_screen_text` | 4 | removed |
+| `_login_banned` | `_login_banned` | 2 | removed |
+| `_login_lockout` | `_login_lockout` | 2 | removed |
+| `_quest_data_pending` | `_quest_data_pending` | 2 | removed |
+| `_obs_map` | `_obs_map` | 0 (never called) | removed |
+| `_obs_cell` | `_obs_cell` | 0 (never called) | removed |
+| `_dialog_signature` | `_dialog_signature` | 0 (never called) | removed |
+| `_action_complete` | `_action_complete` | 2 | removed |
+| `_bridge_alive` | `_bridge_alive` | 2 | removed |
+
+All call sites rewritten to call the module-level function directly.
+
+## Removed — `_log_path` trivial wrapper
+Returned `self.log_path`. Called once at `self._log_path().parent.mkdir(...)`; inlined to `self.log_path.parent.mkdir(...)`.
+
+## Removed — write-only state
+- `_frame_route` — set at init and in `_check_frame_stall`, never read
+- `_waf_blocked` — incremented in `_check_frame_stall`, never read
+
+## Verification
+- Python AST parse: OK
+- All call sites updated, no dangling `self._xxx` references remain
+- 74 lines removed (6,148 → 6,074)
