@@ -243,26 +243,6 @@ def refresh_capability_anchors(
     return anchors
 
 
-def grow_capabilities(
-    model: EncoderPolicy,
-    tokenizer: Any,
-    new_descriptions: Sequence[str],
-) -> int:
-    """Append capabilities to a live model without retraining the trunk."""
-    with torch.no_grad():
-        existing = model.tool_head.weight.detach().clone()
-        count_before = existing.shape[0]
-        # Temporarily widen the head so the refresh routine can fill it.
-        widened = torch.nn.Linear(model.config.d_model, count_before + len(new_descriptions),
-                                  bias=True).to(existing.device)
-        widened.weight.data[:count_before] = existing
-        model.tool_head = widened
-        from agent.schema import capability_descriptions
-
-        refresh_capability_anchors(model, tokenizer, capability_descriptions())
-    return count_before + len(new_descriptions)
-
-
 def _read_rows(path: Path) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     with path.open("r", encoding="utf-8") as handle:

@@ -320,28 +320,6 @@ namespace DofusFarm.UI
             return l;
         }
 
-        private void AddNumber(Control parent, string label, int x, int y, decimal min, decimal max, int decimals, out NumericUpDown box)
-        {
-            var lbl = new Label();
-            lbl.Text = label;
-            lbl.ForeColor = Color.FromArgb(148, 163, 184);
-            lbl.AutoSize = true;
-            lbl.Location = new Point(x, y - 18);
-            parent.Controls.Add(lbl);
-
-            box = new NumericUpDown();
-            box.Location = new Point(x, y);
-            box.Size = new Size(96, 24);
-            box.Minimum = min;
-            box.Maximum = max;
-            box.DecimalPlaces = decimals;
-            box.Increment = decimals > 0 ? 0.5m : 1m;
-            box.BackColor = Color.FromArgb(28, 30, 40);
-            box.ForeColor = Color.White;
-            box.BorderStyle = BorderStyle.FixedSingle;
-            parent.Controls.Add(box);
-        }
-
         private static ComboBox MakeCombo(int x, int y, int w, object[] items)
         {
             var c = new ComboBox();
@@ -543,13 +521,6 @@ namespace DofusFarm.UI
             // A selection made while a loop runs changes what Start may do, and the
             // button's enable state is derived from exactly that.
             SetRunningUi(RunningNow);
-        }
-
-        private static decimal Clamp(decimal v, decimal lo, decimal hi)
-        {
-            if (v < lo) return lo;
-            if (v > hi) return hi;
-            return v;
         }
 
         private void HarvestUiIntoSettings()

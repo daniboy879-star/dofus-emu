@@ -616,12 +616,6 @@ namespace DofusFarm
             catch (Exception ex) { Console.WriteLine("[DEPS] shell failed: " + ex.Message); return -1; }
         }
 
-        private static string QuoteBash(string s)
-        {
-            if (s == null) return "''";
-            return "'" + s.Replace("'", "'\"'\"'") + "'";
-        }
-
         private static void RunOAuthWindowProcess(string oauthUrl)
         {
             Photino.NET.PhotinoWindow win = null;
@@ -653,8 +647,6 @@ namespace DofusFarm
         }
 
         private static string FindRepoRoot() => RepoRootLocator.Resolve();
-        private static bool IsRepoRoot(string dir) => RepoRootLocator.IsRepoRoot(dir);
-        private static string WalkUpForRepo(string start) => RepoRootLocator.WalkUpForRepo(start);
 
         private static void Shutdown()
         {

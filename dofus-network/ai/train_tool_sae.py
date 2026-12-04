@@ -208,16 +208,6 @@ def _base_logits(model_path: Path, features: np.ndarray) -> np.ndarray:
     return np.asarray(session.run([output], {name: features})[0], dtype=np.float32)
 
 
-def _steered_logits(base: np.ndarray, hidden: np.ndarray, direction: np.ndarray,
-                    alpha: float, weight: np.ndarray, scale: float) -> np.ndarray:
-    d = np.asarray(direction, dtype=np.float32)
-    d = d / max(float(np.linalg.norm(d)), 1e-8)
-    proj = np.maximum(0.0, hidden @ d)
-    steered = hidden - (alpha * proj)[:, None] * d[None, :]
-    delta = ((steered - hidden) @ weight.T) * scale
-    return base + delta.astype(np.float32)
-
-
 def _apply_steering(base: np.ndarray, projection: np.ndarray,
                     effect: np.ndarray, alpha: float,
                     mask: np.ndarray) -> np.ndarray:

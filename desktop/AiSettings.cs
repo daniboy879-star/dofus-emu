@@ -206,13 +206,6 @@ namespace DofusFarm.UI
             return int.TryParse(v, out r) ? r : fallback;
         }
 
-        private static double ParseDouble(string v, double fallback)
-        {
-            double r;
-            return double.TryParse(v, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out r) ? r : fallback;
-        }
-
         // Newlines are the one thing that cannot survive a line-based file.
         private static string Escape(string v)
         {

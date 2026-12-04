@@ -90,7 +90,6 @@ namespace DofusFarm.Engine
         private static readonly Regex RxDebloatLine = new Regex(@"debloat:[^\r\n]*", RegexOptions.Compiled);
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
 
-        private static readonly string RegKeyPath = Environment.GetEnvironmentVariable("DOFUS_REG_KEY_PATH") ?? (@"HKEY_CURRENT_USER\" + @"Software\DofusFarm");
         private static readonly string SysImgSubPath = Environment.GetEnvironmentVariable("DOFUS_SYS_IMG_SUBPATH") ?? Path.Combine("system-images", "android-29", "default", "x86_64");
         private static readonly string WakeAndStartCmd = Environment.GetEnvironmentVariable("DOFUS_WAKE_CMD") ?? ("input " + "keyevent 224 2>/dev/null || true; wm dismiss-keyguard 2>/dev/null || true; am start -n com.ankama.dofustouch/.MainActivity");
         private static readonly string[] AuxImages = { "encryptionkey.img", "cache.img", "sdcard.img" };
@@ -379,10 +378,6 @@ namespace DofusFarm.Engine
             return File.Exists(Path.Combine(avdDir, "cold_run_completed.flag"));
         }
 
-        private static readonly string[] GpuModeProbeOrder = (Environment.GetEnvironmentVariable("DOFUS_GPU_PROBE_ORDER") != null)
-            ? Environment.GetEnvironmentVariable("DOFUS_GPU_PROBE_ORDER").Split(',')
-            : new string[] { "host", "angle_indirect", "swiftshader_indirect" };
-
         public string DetectBestGpuMode() {
             try {
                 var sb = new StringBuilder();
@@ -441,26 +436,6 @@ namespace DofusFarm.Engine
             ForceDeleteDirectory(Path.Combine(avdDir, "snapshots"));
         }
 
-        private static bool _vulkanProbeChecked;
-        private static bool _vulkanProbeAvailable;
-
-        private bool IsHostVulkanAvailable() {
-            if (_vulkanProbeChecked) return _vulkanProbeAvailable;
-            _vulkanProbeChecked = true;
-            try {
-                object val = Platform.Host.ConfigGetValue("Vulkan:Drivers", null)
-                    ?? Platform.Host.ConfigGetValue("Vulkan:ImplicitLayers", null);
-                if (val != null && val.ToString().Trim().Length > 0) {
-                    _vulkanProbeAvailable = true;
-                    return true;
-                }
-#if WINDOWS
-                string root = Environment.GetFolderPath(Environment.SpecialFolder.System);
-                _vulkanProbeAvailable = !string.IsNullOrEmpty(root) && File.Exists(Path.Combine(root, "vulkan-1.dll"));
-#endif
-            } catch { _vulkanProbeAvailable = false; }
-            return _vulkanProbeAvailable;
-        }
 
         public void EnsureAdvancedFeatures() {
             try {

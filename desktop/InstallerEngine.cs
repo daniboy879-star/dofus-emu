@@ -685,15 +685,6 @@ namespace DofusStandaloneSetup
                     ", got " + actual + ". Aborting install.");
         }
 
-        private void RollbackStaging(string stagingRoot)
-        {
-            try
-            {
-                if (Directory.Exists(stagingRoot))
-                    FarmEngine.ForceDeleteDirectory(stagingRoot);
-            }
-            catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
-        }
         public void RunInstall(Action onComplete, Action<Exception> onError)
 
         {

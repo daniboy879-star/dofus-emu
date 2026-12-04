@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import glob
 import json
-import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -29,35 +28,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from agent.command_shadow import DEFAULT_MODEL, load_command_model, shadow_row  # noqa: E402
-
-
-def default_logs() -> List[Path]:
-    patterns = []
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        patterns.append(str(Path(local) / "DofusFarm" / "autopilot*.jsonl"))
-    patterns.append(str(ROOT / "trajectories" / "autopilot*.jsonl"))
-    paths: List[Path] = []
-    for pattern in patterns:
-        paths.extend(Path(match) for match in glob.glob(pattern))
-    return sorted({path for path in paths if path.is_file()})
+from tools.command_log_utils import default_command_logs, iter_jsonl_dicts  # noqa: E402
 
 
 def extract_goals(paths: Sequence[Path]) -> Counter:
     """Distinct goal strings and their recorded uses. Malformed lines are skipped."""
     goals: Counter = Counter()
     for path in paths:
-        try:
-            lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            try:
-                row = json.loads(line)
-            except (TypeError, ValueError):
-                continue
-            if not isinstance(row, dict):
-                continue
+        for row in iter_jsonl_dicts(path):
             goal = row.get("goal")
             if not isinstance(goal, str):
                 continue
@@ -139,7 +117,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                  for path in (glob.glob(pattern) or [pattern])]
         paths = [Path(path) for path in paths if Path(path).is_file()]
     else:
-        paths = default_logs()
+        paths = default_command_logs()
     if not paths:
         print("command shadow: no autopilot logs found")
         return 0

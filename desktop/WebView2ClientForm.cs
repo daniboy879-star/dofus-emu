@@ -160,7 +160,6 @@ namespace DofusFarm.Engine
         // Compiled once: OnWebMessageReceived runs for every bridged message.
         private static readonly Regex WmConsoleTextRe = new Regex("\"text\"\\s*:\\s*\"((?:\\\\\"|[^\"])*)\"", RegexOptions.Compiled);
         private static readonly Regex WmConsoleLevelRe = new Regex("\"level\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
-        private static readonly Regex WmEnabledRe = new Regex("\"enabled\"\\s*:\\s*(true|false)", RegexOptions.Compiled);
         private static readonly Regex WmUrlRe = new Regex("\"url\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
         private static readonly Regex WmCodeRe = new Regex("\"code\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
         private static readonly Regex WmLoginRe = new Regex("\"login\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);

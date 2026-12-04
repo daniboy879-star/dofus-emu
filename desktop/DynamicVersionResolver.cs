@@ -30,7 +30,6 @@ namespace DofusFarm.Engine
     /// </summary>
     public static class DynamicVersionResolver
     {
-        private const string PackageId = "com.ankama.dofustouch";
         private static readonly string StoreUrl = Environment.GetEnvironmentVariable("DOFUS_STORE_URL") ?? ("https://play." + "google.com/store/apps/details?id=com.ankama.dofustouch&hl=en");
         // Last-resort bootstrap values, never the authority. Each is read from the
         // environment first (DOFUS_APP_VERSION / DOFUS_VERSION_CODE /

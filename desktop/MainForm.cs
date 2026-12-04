@@ -287,8 +287,6 @@ namespace DofusFarm.UI
 
         private readonly ConcurrentDictionary<string, byte> _inFlightOps = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
 
-        private readonly object _opsLock = new object();
-
         private readonly object _logFileLock = new object();
 
         private static readonly string LogFilePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "DofusFarm.log");

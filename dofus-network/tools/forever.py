@@ -216,10 +216,6 @@ class FarmingCheck:
                                                                  int(self.idle_seconds))
 
 
-def check_farming() -> tuple:
-    """A fresh, stateless farming check. Prefer `FarmingCheck` when supervising."""
-    return FarmingCheck(idle_seconds=0.0)()
-
 
 # -- the supervisor ----------------------------------------------------------
 

@@ -22,7 +22,6 @@ from __future__ import annotations
 import argparse
 import glob
 import json
-import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -33,37 +32,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from agent.command_shadow import DEFAULT_MODEL, load_command_model, shadow_row  # noqa: E402
+from tools.command_log_utils import default_command_logs, iter_jsonl_dicts  # noqa: E402
 
 READ_TOOLS = {"state.snapshot", "quest.list", "inv.list", "hdv.scan",
               "knowledge.search"}
 
 
-def default_logs() -> List[Path]:
-    patterns = []
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        patterns.append(str(Path(local) / "DofusFarm" / "autopilot*.jsonl"))
-    patterns.append(str(ROOT / "trajectories" / "autopilot*.jsonl"))
-    paths: List[Path] = []
-    for pattern in patterns:
-        paths.extend(Path(match) for match in glob.glob(pattern))
-    return sorted({path for path in paths if path.is_file()})
 
-
-def _read(path: Path) -> List[Dict[str, Any]]:
-    rows: List[Dict[str, Any]] = []
-    try:
-        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return rows
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except (TypeError, ValueError):
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
-    return rows
 
 
 def _obs_number(obs: Any, key: str) -> Optional[float]:
@@ -258,13 +233,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                  for path in (glob.glob(pattern) or [pattern])]
         paths = [Path(path) for path in paths if Path(path).is_file()]
     else:
-        paths = default_logs()
+        paths = default_command_logs()
     if not paths:
         print("command replay: no autopilot logs found")
         return 0
     groups: List[Dict[str, Any]] = []
     for path in paths:
-        groups.extend(group_steps(path, _read(path)))
+        groups.extend(group_steps(path, iter_jsonl_dicts(path)))
     if not groups:
         print("command replay: %d log(s), no executable goal groups" % len(paths))
         return 0

@@ -242,17 +242,6 @@ def merged_tool_order(learned: Sequence[str],
     return ordered
 
 
-def scores_from_embeddings(states: np.ndarray, descriptors: np.ndarray,
-                           scale: float = 10.0) -> np.ndarray:
-    """Dot-product scores for serving paths that do not use onnxruntime."""
-    states = np.asarray(states, dtype=np.float32)
-    descriptors = np.asarray(descriptors, dtype=np.float32)
-    states = states / np.maximum(np.linalg.norm(states, axis=-1, keepdims=True), 1e-9)
-    descriptors = descriptors / np.maximum(
-        np.linalg.norm(descriptors, axis=-1, keepdims=True), 1e-9)
-    return (states @ descriptors.T) * float(scale)
-
-
 def descriptor_manifest(names: Sequence[str],
                         records: Optional[Sequence[Dict[str, Any]]] = None
                         ) -> Dict[str, Any]:

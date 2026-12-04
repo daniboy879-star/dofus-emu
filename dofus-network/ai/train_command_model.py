@@ -37,6 +37,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from agent.commands import INTENTS, SLOT_KEYS  # noqa: E402
+from ai.jsonl_rows import read_jsonl_rows  # noqa: E402
 import logging
 logger = logging.getLogger(__name__)
 
@@ -327,8 +328,7 @@ def evaluate(model: CommandModel, data: Data, indices: List[int],
 
 
 def load_rows(path: Path) -> List[Dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()]
+    return read_jsonl_rows(path)
 
 
 def train(args: argparse.Namespace) -> Dict[str, Any]:

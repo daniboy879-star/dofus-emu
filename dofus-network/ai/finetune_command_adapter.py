@@ -31,6 +31,7 @@ if str(ROOT) not in sys.path:
 
 from agent.command_shadow import adapter_accepts, canary_accepts  # noqa: E402
 from agent.commands import intent_tool  # noqa: E402
+from ai.jsonl_rows import read_jsonl_rows  # noqa: E402
 from ai.train_command_encoder import (  # noqa: E402
     CommandData,
     CommandHeads,
@@ -49,8 +50,7 @@ CANARY = ["list my quests", "liste les quêtes", "fais les quêtes à Bonta",
 
 
 def read_rows(path: Path) -> List[Dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()]
+    return read_jsonl_rows(path)
 
 
 def base_counts(*metrics: Dict[str, Any]) -> Dict[str, int]:

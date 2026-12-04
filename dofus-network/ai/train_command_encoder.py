@@ -48,6 +48,7 @@ from ai.encoder_policy import EncoderConfig, _char_range_to_tokens  # noqa: E402
 from ai.transformer import build_trunk  # noqa: E402
 from ai.tool_policy import BOS, EOS, PAD, _special_id  # noqa: E402
 from tokenizers import Tokenizer  # noqa: E402
+from ai.jsonl_rows import read_jsonl_rows  # noqa: E402
 from ai.train_command_model import (  # noqa: E402
     ALL_CUES,
     CHANNEL_ALIASES,
@@ -435,8 +436,7 @@ def evaluate(heads: CommandHeads, data: CommandData,
 
 
 def _read_rows(path: Path) -> List[Dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()]
+    return read_jsonl_rows(path)
 
 
 def _set_enabled(module: nn.Module, enabled: bool) -> None:
