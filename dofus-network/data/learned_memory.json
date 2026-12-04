@@ -1,7 +1,307 @@
 {
- "dead": {},
- "evidence_outcomes": {},
- "saved_at": 1796235838.212,
+ "dead": {
+  "4278\u001f5\u001f4960\u001f145489921": {
+   "quest.advance|{\"npc_id\": 3960, \"quest_id\": 4278}": {
+    "args": {
+     "npc_id": 3960,
+     "quest_id": 4278
+    },
+    "count": 2,
+    "last": 1796426176.195,
+    "tool": "quest.advance"
+   },
+   "quest.advance|{\"objective_id\": 14068, \"quest_id\": 4278}": {
+    "args": {
+     "objective_id": 14068,
+     "quest_id": 4278
+    },
+    "count": 2,
+    "last": 1796426076.764,
+    "tool": "quest.advance"
+   }
+  }
+ },
+ "evidence_outcomes": {
+  "0bf3a3188e284cf1969a7d3984db5668": {
+   "args": {
+    "npc_id": 3922,
+    "quest_id": 4278
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    146277376
+   ],
+   "order": 7,
+   "revision": 2,
+   "tool": "quest.advance",
+   "verdict": null
+  },
+  "1bdf09eb045947dd8ce890087ba0fd21": {
+   "args": {
+    "cell": 259
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145489921
+   ],
+   "order": 10,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "2392da4c055b42a091377e6e3c5737b3": {
+   "args": {
+    "cell": 248
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145489921
+   ],
+   "order": 11,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "2b6e9f1737d7406d8dd76b3c7180bb8e": {
+   "args": {
+    "cell": 259
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145489921
+   ],
+   "order": 9,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "3f255d03fe9a409ca3ee8b0cbeb9cb99": {
+   "args": {
+    "close": true,
+    "quest_id": 4278
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    146277376
+   ],
+   "order": 2,
+   "revision": 2,
+   "tool": "quest.advance",
+   "verdict": null
+  },
+  "3fd0d64e9b6c4a4c9f01f1478ef86e02": {
+   "args": {
+    "npc_id": 3942,
+    "quest_id": 4278
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    146277376
+   ],
+   "order": 4,
+   "revision": 2,
+   "tool": "quest.advance",
+   "verdict": null
+  },
+  "40bf8b93f250442eb17c955bd4eef960": {
+   "args": {
+    "direction": "left"
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145489921
+   ],
+   "order": 16,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": null
+  },
+  "4e0a02b3869c4ae1bb918232b672d6ff": {
+   "args": {
+    "cell": 342
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145489921
+   ],
+   "order": 17,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "543fe79528984c4f9e8efbbcf35028f7": {
+   "args": {
+    "cell": 248
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145489921
+   ],
+   "order": 12,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "648f26616db64b148c9b040015f47286": {
+   "args": {
+    "npc_id": 3922,
+    "quest_id": 4278
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    146277376
+   ],
+   "order": 5,
+   "revision": 2,
+   "tool": "quest.advance",
+   "verdict": null
+  },
+  "6d171f3dbd87407faf151f33c111216e": {
+   "args": {
+    "direction": "left"
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145489921
+   ],
+   "order": 13,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": null
+  },
+  "79bfdb268cfa4deea51687ce84d7cd9b": {
+   "args": {
+    "npc_id": 3942,
+    "quest_id": 4278
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    146277376
+   ],
+   "order": 1,
+   "revision": 2,
+   "tool": "quest.advance",
+   "verdict": null
+  },
+  "a987cd12e79b4d218c0f5eb389c063d4": {
+   "args": {
+    "npc_id": 3922,
+    "quest_id": 4278
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    146277376
+   ],
+   "order": 3,
+   "revision": 2,
+   "tool": "quest.advance",
+   "verdict": null
+  },
+  "bfe82b8262b548558dead0adcf4d4d75": {
+   "args": {
+    "npc_id": 3942,
+    "quest_id": 4278
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    146277376
+   ],
+   "order": 6,
+   "revision": 2,
+   "tool": "quest.advance",
+   "verdict": null
+  },
+  "c129595c86bb4271890a3c56ed790714": {
+   "args": {
+    "cell": 248
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145489921
+   ],
+   "order": 15,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "dd97e6c54f1348f6a3e3786f90bbcfc6": {
+   "args": {
+    "cell": 342
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145489921
+   ],
+   "order": 18,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "de3cfb2e6fc340d98100194395592085": {
+   "args": {
+    "cell": 248
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145489921
+   ],
+   "order": 14,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "e1c4c16780904484a2f0159fa5c43ff6": {
+   "args": {
+    "npc_id": 3942,
+    "quest_id": 4278
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    146277376
+   ],
+   "order": 8,
+   "revision": 2,
+   "tool": "quest.advance",
+   "verdict": null
+  }
+ },
+ "saved_at": 1796426755.559,
  "solutions": {},
  "version": 1
 }
