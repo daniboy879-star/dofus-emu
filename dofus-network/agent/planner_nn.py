@@ -93,20 +93,18 @@ class ToolBiasTracker:
             self._events.pop(tool, None)
 
 
-class NNPlanner:
-    """Learned-tool-choice planner wrapper around QuestPlanner.
+class NNPlanner(QuestPlanner):
+    """Learned-tool-choice planner subclassing QuestPlanner.
 
     Uses the deployed tool-policy ONNX model (``tool_policy_31.onnx`` when present,
-    else ``tool_policy.onnx``) to pick tools; falls back to deterministic
+    else ``tool_policy.onnx``) to rank tools; falls back to deterministic
     QuestPlanner when no model is loadable.
     """
 
     def __init__(self, level_hint: int = 60, store: Any = None,
                  stack_mode: str = "off") -> None:
-        self.level_hint = level_hint
-        self.store = store
+        super().__init__(level_hint=level_hint, store=store)
         self.stack_mode = stack_mode
-        self._quest_planner = QuestPlanner(level_hint=level_hint, store=store)
         self._model = None
         self._model_path: Optional[Path] = None
         self._note = "rule (no model)"
@@ -151,13 +149,13 @@ class NNPlanner:
         tool-policy ONNX model when one is loaded. Falls back to the deterministic
         QuestPlanner ordering when no model is available.
         """
-        candidates = self._quest_planner.plan_objective(quest, step_idx, obj, obs)
+        candidates = super().plan_objective(quest, step_idx, obj, obs)
         if self._model is None or not candidates:
             return candidates
 
         # Featurize the observation into a 42-dim vector for the model.
         try:
-            features = self._obs_to_features(obs)
+            features = self._obs_to_features(obs, step_idx=step_idx)
         except Exception:  # noqa: BLE001
             return candidates
 
@@ -170,45 +168,16 @@ class NNPlanner:
             return candidates
 
         # Re-rank candidates by model score, keeping QuestPlanner's structure.
-        def score(call: Dict[str, Any]) -> float:
-            tool = call.get("tool") or call.get("name") or ""
+        def score(call: Any) -> float:
+            if isinstance(call, dict):
+                tool = call.get("tool") or call.get("name") or ""
+            else:
+                tool = getattr(call, "tool", "") or ""
             return tool_scores.get(tool, -1e9)
 
         return sorted(candidates, key=score, reverse=True)
 
-    def choose(self, goal: Any, observation: Dict[str, Any], tools: Any = None,
-               objective: Optional[Dict[str, Any]] = None) -> Any:
-        """Select the top-ranked ToolCall for the current goal and observation."""
-        import json as _json
-        from agent.runtime import ToolCall
-        obs = observation or {}
-        pos = obs.get("position") or {}
-        state_key = (pos.get("map_id"), pos.get("cell"))
-        if getattr(self, "_last_choose_state", None) != state_key:
-            self._last_choose_state = state_key
-            self._tried_at_state = set()
-        goal_str = str(goal or "")
-        quest = {"name": goal_str, "goal": goal_str}
-        obj = objective if isinstance(objective, dict) else {"goal": goal_str, "text": goal_str}
-        candidates = self.plan_objective(quest, 0, obj, obs)
-        if not candidates:
-            return None
-        for cand in candidates:
-            if isinstance(cand, ToolCall):
-                tc = cand
-            else:
-                tool_name = cand.get("tool") or cand.get("name") or ""
-                args = cand.get("args") or {}
-                if not tool_name:
-                    continue
-                tc = ToolCall(tool=tool_name, args=args)
-            sig = (tc.tool, _json.dumps(tc.args or {}, sort_keys=True, default=str))
-            if sig not in self._tried_at_state:
-                self._tried_at_state.add(sig)
-                return tc
-        return None
-
-    def _obs_to_features(self, obs: Dict[str, Any]) -> List[float]:
+    def _obs_to_features(self, obs: Dict[str, Any], step_idx: int = 0) -> List[float]:
         """Build a 42-dim feature vector from an observation dict.
 
         Mirrors the live featuriser in ``agent/features.py``: one-hot encodings

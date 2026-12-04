@@ -5075,7 +5075,7 @@ class Autopilot:
         is the thing that used to be missing entirely.
         """
         if decision.action == "retry":
-            if call is not None:
+            if call is not None and call.tool != "nav.goto":
                 self._forced_call = call
                 self._forced_reason = decision.reason
             return "retry"

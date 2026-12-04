@@ -64,6 +64,21 @@
    "tool": "quest.advance",
    "verdict": null
   },
+  "14e7539c51254c43b749440e00cdba2b": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 28,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
   "1bdf09eb045947dd8ce890087ba0fd21": {
    "args": {
     "cell": 259
@@ -78,6 +93,21 @@
    "revision": 6,
    "tool": "nav.goto",
    "verdict": "advanced"
+  },
+  "1cb53ec679f84dcca7766c890efc346d": {
+   "args": {
+    "direction": "left"
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 36,
+   "revision": 5,
+   "tool": "nav.goto",
+   "verdict": null
   },
   "2392da4c055b42a091377e6e3c5737b3": {
    "args": {
@@ -105,6 +135,36 @@
     145489921
    ],
    "order": 9,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "2e2fb2c526c7432d9bdad5f3f11a120f": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 26,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "31965cd2dc83490c94b97efb74b9fb32": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 32,
    "revision": 6,
    "tool": "nav.goto",
    "verdict": "advanced"
@@ -201,6 +261,21 @@
    "tool": "nav.goto",
    "verdict": "advanced"
   },
+  "5dc014e0b1db470bb7629f6e1535d363": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 30,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
   "602aa1053c09411eba59f08f3da6c91d": {
    "args": {
     "cell": 398
@@ -212,7 +287,7 @@
     145490432
    ],
    "order": 24,
-   "revision": 2,
+   "revision": 6,
    "tool": "nav.goto",
    "verdict": "advanced"
   },
@@ -231,6 +306,21 @@
    "revision": 2,
    "tool": "quest.advance",
    "verdict": null
+  },
+  "689fd772f29f4b639ec63f737607d656": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 31,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
   },
   "6d171f3dbd87407faf151f33c111216e": {
    "args": {
@@ -263,6 +353,21 @@
    "tool": "quest.advance",
    "verdict": null
   },
+  "8eaba7d4bb104f3a93c7146e835d0a4c": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 25,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
   "9247a7c9eec84b6c865c492cc10f496e": {
    "args": {
     "cell": 398
@@ -274,6 +379,21 @@
     145490432
    ],
    "order": 20,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "9816b3ca446244c183e71c168b21eeb3": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 27,
    "revision": 6,
    "tool": "nav.goto",
    "verdict": "advanced"
@@ -355,6 +475,51 @@
    "tool": "nav.goto",
    "verdict": "advanced"
   },
+  "c2f1394caca04d15b7bd68c29b2138b2": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 33,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
+  },
+  "c474b2f3783d483490650e53a7668a9d": {
+   "args": {
+    "direction": "left"
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 35,
+   "revision": 5,
+   "tool": "nav.goto",
+   "verdict": null
+  },
+  "d887a6905c244a319e3415e15c3099a4": {
+   "args": {
+    "direction": "left"
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 34,
+   "revision": 5,
+   "tool": "nav.goto",
+   "verdict": null
+  },
   "dd97e6c54f1348f6a3e3786f90bbcfc6": {
    "args": {
     "cell": 342
@@ -400,9 +565,24 @@
    "revision": 2,
    "tool": "quest.advance",
    "verdict": null
+  },
+  "ed1b99eed8b44e19944ed339faef0792": {
+   "args": {
+    "cell": 398
+   },
+   "context": [
+    "4278",
+    5,
+    4960,
+    145490432
+   ],
+   "order": 29,
+   "revision": 6,
+   "tool": "nav.goto",
+   "verdict": "advanced"
   }
  },
- "saved_at": 1796427907.956,
+ "saved_at": 1796428360.841,
  "solutions": {},
  "version": 1
 }
