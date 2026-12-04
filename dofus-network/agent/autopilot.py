@@ -1420,14 +1420,6 @@ class Autopilot:
         except OSError:
             pass  # a full disk must not stop the bot from stopping cleanly
 
-    def close(self) -> None:
-        """Close the trajectory store and any active file handles."""
-        if self.store is not None:
-            try:
-                self.store.close()
-            except Exception as exc:
-                logger.debug("ignored %s", exc, exc_info=True)
-
     def _ensure_command_shadow(self) -> Any:
         """Load the command model once, fail-open. Logs one status row per session."""
         if self.command_shadow == "off" or self._command_shadow_loaded:
@@ -1645,56 +1637,6 @@ class Autopilot:
         return (_obs_map(obs), _obs_cell(obs), bool(obs.get("in_dialog")),
                 bool(obs.get("in_fight")), objective_id,
                 obs.get("objectives_completed"), bool(obs.get("auto_fight")))
-
-    def _pause(self, seconds: float) -> bool:
-        """Spend a wait: run due compute first, then sleep the requested time.
-
-        With nothing scheduled this is one ``time.sleep`` of the requested
-        length, which is what the pacing tests assert. With a dirty branch it is
-        the same wall-clock wait plus the work the next decision needs. The
-        window is recorded on the manager's ``pause`` channel so the summary can
-        say how much time went to waits and how much to compute.
-        """
-        manager = getattr(self, "_time", None)
-        if manager is not None:
-            return manager.wait_for("pause", seconds)
-        scheduler = getattr(self, "_scheduler", None)
-        if scheduler is None:
-            time.sleep(seconds)
-            return True
-        return scheduler.wait(seconds)
-
-    def _rest(self, name: str, minimum: float,
-              maximum: Optional[float] = None, growth: float = 1.6,
-              changed: bool = False, spent: float = 0.0) -> float:
-        """Wait on a named cadence, crediting time already spent on it.
-
-        A channel's floor is a period between actions, not a sleep appended to
-        every action: ``spent`` is subtracted, so an action slower than the
-        floor needs no extra wait and the request rate never rises above
-        one per ``minimum``. A quiet channel backs off toward ``maximum``; a
-        change snaps it back to ``minimum``.
-        """
-        manager = getattr(self, "_time", None)
-        if manager is None:
-            delay = max(0.0, float(minimum) - max(0.0, float(spent)))
-            _pause_owner(self, delay)
-            return delay
-        return manager.rest(name, minimum, maximum, growth, changed, spent)
-
-    def _schedule_observation_compute(self, observation: Any) -> None:
-        """Activate the observation's dirty compute branches on the next wait."""
-        if not isinstance(observation, dict) or not observation:
-            return
-        compute = getattr(self, "_compute", None)
-        scheduler = getattr(self, "_scheduler", None)
-        if compute is None or scheduler is None:
-            return
-        if observation is not getattr(self, "_compute_obs", None):
-            self._compute_obs = observation
-            compute.set_context(obs=observation)
-            compute.invalidate()
-        compute.activate(scheduler, ("obs.ready",))
 
     def _settle(self, before: Any, after: Any, call: Any = None,
                 step_s: float = 0.4) -> Any:

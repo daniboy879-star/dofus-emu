@@ -994,9 +994,6 @@ class BoardMarks:
     def without_mark(self, mark_id: int) -> "BoardMarks":
         return BoardMarks(tuple(m for m in self.marks if m.mark_id != mark_id))
 
-    def without_marks(self, mark_ids: FrozenSet[int]) -> "BoardMarks":
-        return BoardMarks(tuple(m for m in self.marks if m.mark_id not in mark_ids))
-
 
 # The client re-sends the whole spellbook in every payload, so one fight parses
 # the same spells on every frame. Measured on the 160 own-turn recorded boards:
@@ -1069,10 +1066,6 @@ class Board:
                 elif f.name:
                     types.add(hash(f.name))
         return frozenset(types)
-
-    @property
-    def available_summon_slots(self) -> int:
-        return max(0, self.max_summons - self.active_my_summons)
 
     @classmethod
     def from_fight_state(cls, payload: Dict[str, Any]) -> "Board":

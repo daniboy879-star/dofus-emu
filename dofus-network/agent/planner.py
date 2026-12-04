@@ -4685,15 +4685,3 @@ class QuestPlanner:
         except (TypeError, ValueError) as exc:
             logger.debug("[planner] retire failed: %s", exc)
 
-    def plan_quest(self, quest_id: int, obs: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """The whole plan for a quest — used to build the SFT corpus."""
-        quest = self.quests.get(quest_id)
-        if quest is None:
-            return []
-        out: List[Dict[str, Any]] = []
-        for step_idx, step in enumerate(quest["steps"]):
-            for obj in step.get("objectives") or []:
-                out.extend(self.plan_objective(quest, step_idx, obj, obs))
-        return out
-
-

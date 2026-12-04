@@ -890,6 +890,8 @@ def unavailable(group_id: Optional[int], reason: str,
         "assumptions": [],
         "authorization": None,
         "bootstrap": False,
+        "exploration": False,
+        "exploration_of": None,
         "tutorial_fight": False,
         "allowed": False,
         "blocked_reason": reason,
@@ -1871,10 +1873,6 @@ def _now() -> float:
     import time
 
     return time.time()
-
-
-def load_calibrator(path: Path = DEFAULT_CALIBRATOR) -> Optional[FightCalibrator]:
-    return FightCalibrator.load(path)
 
 
 # ---------------------------------------------------------------------------

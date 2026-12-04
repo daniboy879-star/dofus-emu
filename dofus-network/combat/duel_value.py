@@ -902,12 +902,6 @@ def trunk(params: Dict[str, Any], features: Any) -> Any:
     return h
 
 
-def _seated(table: Any, seat: Any) -> Any:
-    """Row ``seat - 1`` of a ``[2, ...]`` parameter table, for any seat shape."""
-    index = XP.clip(XP.asarray(seat, dtype=XP.int32) - 1, 0, 1)
-    return table[index]
-
-
 def forward(params: Dict[str, Any], features: Any, seat: Any = None) -> Any:
     """Output of the head: categorical logits, or a scalar score.
 
@@ -949,11 +943,6 @@ def value_of(logits: Any) -> Any:
     probabilities = XP.exp(log_softmax(logits, axis=-1))
     centres = XP.asarray(support())
     return symexp(XP.sum(probabilities * centres, axis=-1))
-
-
-def distribution_of(logits: Any) -> Any:
-    """Bin probabilities of the two-hot head, shape ``[..., BINS]``."""
-    return XP.exp(log_softmax(logits, axis=-1))
 
 
 def cvar_of(logits: Any, alpha: float = CVAR_ALPHA) -> Any:

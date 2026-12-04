@@ -103,7 +103,12 @@ class ExplorationQuotaTest(unittest.TestCase):
         verdict = estimate(enemy([]), 1.0)
         self.assertFalse(verdict["allowed"])
         self.assertFalse(verdict["exploration"])
-        self.assertIn("no group members", verdict["blocked_reason"])
+        self.assertIn("insufficient data", verdict["blocked_reason"])
+        # And the standalone helper, called directly, still refuses rather than
+        # raising on `max([])`.
+        self.assertEqual(
+            fe._bootstrap_refusal(player(), enemy([]), 1.0, 0.9, 0.0, 3.0, False),
+            "no group members")
 
     def test_one_board_gets_one_verdict(self):
         target = enemy([52, 51])

@@ -154,13 +154,22 @@ envelope, not a replacement for it.
 
 ## 8. Integration
 
-- Copy `fight_calibrator.sim.json` to `models/` but **not** over
-  `models/fight_calibrator.json`.
+- Done 2026-12-04: `fight_calibrator.sim.json` is installed as
+  `models/fight_calibrator.sim.json` (byte-identical to the Kaggle artifact).
+  It is **not** over `models/fight_calibrator.json`, which is still absent, so
+  the live guard still runs under the bootstrap envelope.
 - `FightAdvisor(calibrator_path=...)` already accepts a path, so offline and
-  benchmark runs can opt in without touching the live default.
+  benchmark runs can opt in without touching the live default. Verified: the
+  installed path loads with `source: "sim"`, `n: 24576`, and flips that
+  advisor's `bootstrap` to `False`, while a default `FightAdvisor()` still has
+  `calibrator: None` and `bootstrap: True`.
 - `combat/online_learn.py` remains the only promotion path for the live guard.
-- Optional follow-up: add a `DOFUS_FIGHT_CALIBRATOR` environment override so
-  offline runs can select the sim artifact without copying files.
+- Rejected follow-up: a global `DOFUS_FIGHT_CALIBRATOR` env override. Loading a
+  calibrator sets `FightAdvisor.bootstrap = False`, which drops the entire
+  bootstrap envelope — boss opt-in, the four-member cap and the HP floor
+  included. An env var is process-wide and easy to inherit into a live run; a
+  per-call `calibrator_path=` is explicit and cannot leak. Offline runs should
+  pass the path.
 
 ## 9. Risks and edge cases
 
@@ -283,4 +292,70 @@ a fight. And the opponent is the scripted heuristic, not a player, so the
 absolute loss rates will not carry over — the monotone shape should. This is an
 authorization-policy change, not a model change; it does not make the estimator
 more accurate, it makes the guard less pessimistic.
+
+## 13. The exploration quota
+
+### 13a. Why the live calibrator was unreachable
+
+The live ledger on 2026-12-04 held 18 fight outcomes, 13 of them resolved, and
+**all 13 were wins**. That is not a logging bug: `FightLedger.resolve` leaves a
+row unresolved rather than guessing (`combat/fight_estimate.py:1639-1680`), and
+the guard only authorises fights it expects to win. The consequence is
+structural — `fit_calibrator` returns `None` when the labels are one class
+(`combat/fight_estimate.py:350-351`), so no number of sessions would ever
+produce a live calibrator, and `online_learn.MIN_FIGHTS` of 40 could never be
+met with a usable set. The guard was training its successor on a dataset with no
+negatives.
+
+### 13b. What the quota does
+
+`DOFUS_BOOTSTRAP_EXPLORE` (default **0**, off) authorises a fraction of refused
+fights anyway, tagged `authorization: "exploration"` with `exploration_of`
+naming the rule that was overridden. Four properties keep it from being a
+loosening of the guard in disguise:
+
+- **Near misses only.** A row qualifies only if it fails *exactly one* rule, and
+  by no more than that rule's band (`EXPLORE_BANDS`): 2 levels, 0.15 raw score,
+  0.10 HP-loss fraction, 5 turns.
+- **Group size and player HP are never explored.** Four-member groups win 10.4%
+  of the time, so that rule is right; the HP floor fires when the *player* is
+  hurt, which is a state to recover from.
+- **One board, one verdict.** The draw is a blake2b hash of the board's own
+  features and member levels, not a coin flipped per call. The brain
+  re-estimates a group several times while deciding; a fresh draw would flap
+  between authorised and refused and the agent would start and abandon the same
+  fight. A threshold on that uniform also means raising the rate only adds
+  boards instead of reshuffling them.
+- **Boss opt-in and missing measurements are untouchable.** They are refused
+  upstream of the envelope, and exploring them buys a label the fitter cannot
+  use.
+
+### 13c. Measured cost, on the same 24,576 boards
+
+| `DOFUS_BOOTSTRAP_EXPLORE` | extra fights | wins | losses | marginal win% | total loss% |
+|---|---|---|---|---|---|
+| 0.05 | 172 | 153 | 19 | 89.0% | 6.19% |
+| 0.10 | 345 | 307 | 38 | 89.0% | 6.58% |
+| 0.20 | 676 | 580 | 96 | 85.8% | 8.04% |
+| 0.50 | 1,722 | 1,464 | 258 | 85.0% | 10.26% |
+| 1.00 | 3,387 | 2,866 | 521 | 84.6% | 12.03% |
+
+Baseline is 1,798 fights at a 5.73% loss rate. For contrast, a quota that drew
+uniformly from *all* refusals at 10% would add 1,772 fights for **900** losses,
+because the general refusal population wins only 51% — 24x the losses for 5x the
+fights. The band is what makes the trade acceptable.
+
+It composes with §12: with `DOFUS_BOOTSTRAP_LEVEL_GAP=1` the remaining gap
+refusals start at two levels over, so the same band explores gaps 2-3 rather
+than 1-2.
+
+### 13d. Reading the result
+
+Exploration rows are legitimate labels but they are *not* a calibrated claim and
+must not be read as one. Their purpose is to fill the negative class so
+`combat/online_learn.py` can eventually fit and gate a real calibrator; until
+that gate passes, `models/fight_calibrator.json` stays absent and every fight
+remains bootstrap-authorised. A useful first check once rows accumulate: the
+realised win rate of `authorization: "exploration"` rows against the 85-89%
+predicted here.
 
