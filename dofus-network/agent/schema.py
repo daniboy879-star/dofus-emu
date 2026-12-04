@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CAPABILITIES_FILE = REPO_ROOT / "data" / "capabilities.json"
@@ -567,26 +567,16 @@ _BUILTIN_TOOLS: List[ToolSpec] = [
 # Semantic classes, declared once beside the vocabulary. Consumers derive from
 # these fields: `agent/verifier.py` builds READ_ONLY_TOOLS / MOVE_TOOLS /
 # LISTING_TOOLS, and the gate fails if the registry does not carry them.
-_READ_ONLY_NAMES = frozenset({
-    "knowledge.search", "quest.list", "inv.list", "hdv.scan", "hdv.prices",
-    "state.snapshot", "fight.state", "fight.plan", "ui.icons",
-})
+_READ_ONLY_NAMES = frozenset({"knowledge.search", "quest.list", "inv.list", "hdv.scan", "hdv.prices", "state.snapshot", "fight.state", "fight.plan", "ui.icons"})
 _MOVE_NAMES = frozenset({"farm.start", "nav.goto"})
 _LISTING_NAMES = frozenset({"hdv.list", "inv.sell"})
 for _spec in _BUILTIN_TOOLS:
-    _spec.read_only = _spec.name in _READ_ONLY_NAMES
-    _spec.moves = _spec.name in _MOVE_NAMES
-    _spec.lists = _spec.name in _LISTING_NAMES
+    _spec.read_only, _spec.moves, _spec.lists = _spec.name in _READ_ONLY_NAMES, _spec.name in _MOVE_NAMES, _spec.name in _LISTING_NAMES
 
-# ---------------------------------------------------------------------------
 # capability registry — actions are DATA, not code
-# ---------------------------------------------------------------------------
-#
 # The list above is only a fallback. At runtime the action space comes from
-# ``data/capabilities.json``, and the encoder's action head is derived from the
-# capability *descriptions* (see ``ai/encoder_policy.py`` anchor mode). Adding a
-# capability therefore means appending an entry and re-encoding its description —
-# no new class id, no retraining, no code change here.
+# data/capabilities.json, and the encoder's action head is derived from the
+# capability descriptions (see ai/encoder_policy.py anchor mode).
 
 
 def _load_capabilities(path: Path = CAPABILITIES_FILE) -> Optional[List[ToolSpec]]:
@@ -605,27 +595,16 @@ def _load_capabilities(path: Path = CAPABILITIES_FILE) -> Optional[List[ToolSpec
         for key, raw in (entry.get("params") or {}).items():
             if not isinstance(raw, dict):
                 continue
-            spec = {
-                "type": str(raw.get("type") or "str"),
-                "doc": str(raw.get("doc") or ""),
-                "required": bool(raw.get("required")),
-            }
+            p = {"type": str(raw.get("type") or "str"), "doc": str(raw.get("doc") or ""), "required": bool(raw.get("required"))}
             if raw.get("enum"):
-                spec["enum"] = list(raw["enum"])
+                p["enum"] = list(raw["enum"])
             if raw.get("default") is not None:
-                spec["default"] = raw["default"]
-            params[key] = spec
-        specs.append(ToolSpec(
-            name=name,
-            description=str(entry.get("description") or ""),
-            params=params,
-            backend=str(entry.get("backend") or "local"),
-            directive=entry.get("directive"),
-            returns=str(entry.get("returns") or ""),
-            read_only=bool(entry.get("read_only")),
-            moves=bool(entry.get("moves")),
-            lists=bool(entry.get("lists")),
-        ))
+                p["default"] = raw["default"]
+            params[key] = p
+        specs.append(ToolSpec(name=name, description=str(entry.get("description") or ""), params=params,
+                              backend=str(entry.get("backend") or "local"), directive=entry.get("directive"),
+                              returns=str(entry.get("returns") or ""), read_only=bool(entry.get("read_only")),
+                              moves=bool(entry.get("moves")), lists=bool(entry.get("lists"))))
     return specs or None
 
 
@@ -643,16 +622,10 @@ def save_capabilities(path: Path = CAPABILITIES_FILE) -> None:
     """Persist the current action space, so growth survives a restart."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({
-        "version": 1,
-        "languages": list(SPOKEN_LANGUAGES),
-        "capabilities": [
-            {"id": spec.name, "verb": spec.name.split(".")[0],
-             "description": spec.description, "backend": spec.backend,
-             "directive": spec.directive, "returns": spec.returns,
-             "read_only": spec.read_only, "moves": spec.moves,
-             "lists": spec.lists, "params": spec.params}
-            for spec in TOOLS
-        ],
+        "version": 1, "languages": list(SPOKEN_LANGUAGES),
+        "capabilities": [{"id": s.name, "verb": s.name.split(".")[0], "description": s.description, "backend": s.backend,
+                          "directive": s.directive, "returns": s.returns, "read_only": s.read_only, "moves": s.moves,
+                          "lists": s.lists, "params": s.params} for s in TOOLS],
     }, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
@@ -662,7 +635,7 @@ def add_capability(spec: ToolSpec, path: Path = CAPABILITIES_FILE) -> int:
     if spec.name in TOOLS_BY_NAME:
         raise ValueError(f"capability {spec.name!r} already exists")
     TOOLS = list(TOOLS) + [spec]
-    TOOLS_BY_NAME = {item.name: item for item in TOOLS}
+    TOOLS_BY_NAME = {s.name: s for s in TOOLS}
     save_capabilities(path)
     return len(TOOLS) - 1
 
@@ -676,21 +649,10 @@ def tool_names() -> List[str]:
 
 def to_json_schema() -> Dict[str, Any]:
     """Full schema document: languages, tool list, per-tool JSON-ish schema."""
-    return {
-        "version": 1,
-        "languages": list(SPOKEN_LANGUAGES),
-        "tools": [
-            {
-                **spec.as_dict(),
-                "json_schema": {
-                    "type": "object",
-                    "properties": spec.params,
-                    "required": spec.required_params(),
-                },
-            }
-            for spec in TOOLS
-        ],
-    }
+    return {"version": 1, "languages": list(SPOKEN_LANGUAGES), "tools": [
+        {**spec.as_dict(), "json_schema": {"type": "object", "properties": spec.params, "required": spec.required_params()}}
+        for spec in TOOLS
+    ]}
 
 
 TOOL_SCHEMA: Dict[str, Any] = to_json_schema()

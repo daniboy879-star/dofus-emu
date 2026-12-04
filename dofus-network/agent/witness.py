@@ -29,12 +29,13 @@ replaced: a conflict makes the instrument unavailable and is reported by error()
 """
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Set
-import logging
+
 logger = logging.getLogger(__name__)
 
 # The repo root: `dofus-network/agent/witness.py` -> `dofus-network` -> the repo. Targets
@@ -55,29 +56,21 @@ _PROFILE_OWNER: Optional[int] = None
 _ERROR: Optional[str] = None
 
 
-def _on_start(code, offset) -> None:  # noqa: ARG001 - the event's signature
-    """PY_START: one Python frame began executing in `code`'s file.
-
-    The only work done here is a set insert of the raw filename. Anything more expensive
-    (resolving, relativising, even `os.path.abspath`) is paid per *call*, not per file.
-    """
+def _on_start(code, offset) -> None:  # noqa: ARG001 - event signature
+    """PY_START: one Python frame began executing in `code`'s file. Hot path: one raw insert."""
     cur = _CUR
     if cur is not None:
         cur["exec"].add(code.co_filename)
-    return None
 
 
-def _on_profile(frame, event, arg) -> None:  # noqa: ARG001 - the profile API's signature
+def _on_profile(frame, event, arg) -> None:  # noqa: ARG001 - profile API signature
     """Python 3.11 call events provide real execution evidence, never source mentions."""
-    if event == "call":
-        cur = _CUR
-        if cur is not None:
-            cur["exec"].add(frame.f_code.co_filename)
+    if event == "call" and _CUR is not None:
+        _CUR["exec"].add(frame.f_code.co_filename)
 
 
 def _profile_conflict() -> Optional[str]:
-    current = sys.getprofile()
-    future = threading.getprofile()
+    current, future = sys.getprofile(), threading.getprofile()
     if current is not None and current is not _on_profile:
         return "the calling thread already has an external profiler"
     if future is not None and future is not _on_profile:
@@ -95,10 +88,7 @@ def _release_profile() -> None:
 
 def _audit(event: str, args) -> None:
     """Audit hook: reads and child processes. Cannot be removed, so it must be cheap when idle."""
-    if _ACTIVE is None:
-        return
-    cur = _CUR
-    if cur is None:
+    if _ACTIVE is None or _CUR is None:
         return
     try:
         if event == "open":
@@ -110,14 +100,13 @@ def _audit(event: str, args) -> None:
                     return
             elif flags is not None and flags & (os.O_WRONLY | os.O_RDWR):
                 return
-            cur["read"].add(os.fspath(path) if not isinstance(path, bytes)
-                            else path.decode("utf-8", "replace"))
+            _CUR["read"].add(os.fspath(path) if not isinstance(path, bytes) else path.decode("utf-8", "replace"))
         elif event == "subprocess.Popen":
             _exe, argv = args[0], args[1]
             if isinstance(argv, (list, tuple)):
-                cur["spawn"].add(" ".join(str(a) for a in argv))
+                _CUR["spawn"].add(" ".join(str(a) for a in argv))
             elif argv:
-                cur["spawn"].add(str(argv))
+                _CUR["spawn"].add(str(argv))
     except Exception as exc:
         # an audit hook that raises kills the process
         logger.debug("[witness] audit hook failed: %s", exc)
@@ -139,7 +128,7 @@ def install() -> bool:
         try:
             tool.use_tool_id(_TOOL_ID, _TOOL_NAME)
             tool.register_callback(_TOOL_ID, tool.events.PY_START, _on_start)
-        except ValueError as exc:                      # the id is taken by a profiler
+        except ValueError as exc:  # the id is taken by a profiler
             _ERROR = "sys.monitoring tool id %d is taken: %s" % (_TOOL_ID, exc)
             return False
         _MONITORING = True
@@ -164,17 +153,17 @@ def start(name: str) -> None:
     _CUR = _RECORDS.setdefault(name, {"exec": set(), "read": set(), "spawn": set()})
     if _MONITORING:
         sys.monitoring.set_events(_TOOL_ID, sys.monitoring.events.PY_START)
-    else:
-        _PROFILE_OWNER = threading.get_ident()
-        try:
-            threading.setprofile(_on_profile)
-            sys.setprofile(_on_profile)
-        except Exception as exc:
-            _ACTIVE = _CUR = None
-            _PROFILING = False
-            _ERROR = "sys.setprofile could not start: %s" % exc
-            _release_profile()
-            _PROFILE_OWNER = None
+        return
+    _PROFILE_OWNER = threading.get_ident()
+    try:
+        threading.setprofile(_on_profile)
+        sys.setprofile(_on_profile)
+    except Exception as exc:
+        _ACTIVE = _CUR = None
+        _PROFILING = False
+        _ERROR = "sys.setprofile could not start: %s" % exc
+        _release_profile()
+        _PROFILE_OWNER = None
 
 
 def stop() -> None:
@@ -185,13 +174,13 @@ def stop() -> None:
     _CUR = None
     if _MONITORING:
         sys.monitoring.set_events(_TOOL_ID, 0)
-    else:
-        if ((_PROFILE_OWNER == threading.get_ident() and sys.getprofile() is not _on_profile)
-                or threading.getprofile() is not _on_profile):
-            _PROFILING = False
-            _ERROR = "sys.setprofile witness was replaced while recording"
-        _release_profile()
-        _PROFILE_OWNER = None
+        return
+    if ((_PROFILE_OWNER == threading.get_ident() and sys.getprofile() is _on_profile)
+            or threading.getprofile() is not _on_profile):
+        _PROFILING = False
+        _ERROR = "sys.setprofile witness was replaced while recording"
+    _release_profile()
+    _PROFILE_OWNER = None
 
 
 def available() -> bool:
@@ -214,10 +203,9 @@ def recorded() -> List[str]:
 def _relative(raw: str) -> str:
     """One raw path, normalised once: absolute, case-folded on Windows, relative to the repo."""
     try:
-        absolute = os.path.abspath(raw)
+        absolute = os.path.normcase(os.path.abspath(raw))
     except (TypeError, ValueError):
         return raw
-    absolute = os.path.normcase(absolute)
     base = os.path.normcase(str(BASE))
     if absolute == base:
         return "."
@@ -236,16 +224,18 @@ def files(name: str) -> Dict[str, Set[str]]:
     record = _RECORDS.get(name)
     if record is None:
         return {}
-    return {"exec": {_relative(p) for p in record["exec"]},
-            "read": {_relative(p) for p in record["read"]},
-            "spawn": {p.replace("\\", "/") for p in record["spawn"]}}
+    return {
+        "exec": {_relative(p) for p in record["exec"]},
+        "read": {_relative(p) for p in record["read"]},
+        "spawn": {p.replace("\\", "/") for p in record["spawn"]},
+    }
 
 
 def seen() -> Set[str]:
     """Every normalised path any recorded test touched, in any channel."""
     out: Set[str] = set()
     for name in _RECORDS:
-        for kind, paths in files(name).items():
+        for paths in files(name).values():
             out.update(paths)
     return out
 
@@ -260,13 +250,10 @@ def witnesses_of(target: str) -> Dict[str, List[str]]:
     wanted = normalise(target)
     short = wanted.rsplit("/", 1)[-1]
     hits: Dict[str, List[str]] = {}
-    for name, record in ((n, files(n)) for n in _RECORDS):
-        kinds = []
-        for kind in ("exec", "read"):
-            # The full relative path, not the basename: `tools/` exists on both sides of
-            # the repository root, so a bare `doc_facts.py` would match two files.
-            if any(p == wanted or p.endswith("/" + wanted) for p in record[kind]):
-                kinds.append(kind)
+    for name in _RECORDS:
+        record = files(name)
+        kinds = [kind for kind in ("exec", "read")
+                 if any(p == wanted or p.endswith("/" + wanted) for p in record[kind])]
         if any(("/" + short) in line for line in record["spawn"]):
             kinds.append("spawn")
         if kinds:

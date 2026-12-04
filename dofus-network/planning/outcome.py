@@ -91,16 +91,9 @@ def _walk(node: Any, depth: int = 0) -> Iterable[Tuple[str, Any]]:
 def _collect(result: Any) -> Tuple[Dict[str, float], Dict[str, Any]]:
     quantities: Dict[str, float] = {}
     entities: Dict[str, Any] = {}
-    roots: List[Any] = []
+    roots: List[Any] = [result]
     if isinstance(result, dict):
-        for name in PREFERRED_CONTAINERS:
-            container = result.get(name)
-            if isinstance(container, dict):
-                roots.append(container)
-        roots.append(result)
-    else:
-        roots.append(result)
-
+        roots = [v for name in PREFERRED_CONTAINERS if isinstance(v := result.get(name), dict)] + [result]
     for root in roots:
         for key, value in _walk(root):
             lowered = str(key).lower()
@@ -143,26 +136,10 @@ def extract(
             latency_ms=latency_ms,
             raw_bytes=size,
         )
-
     quantities, entities = _collect(result)
     for key in ENTITY_KEYS:
         if key in args and key not in entities:
             entities[key] = args[key]
     if quantities:
-        return Outcome(
-            signal="verified",
-            achieved=True,
-            reason=f"{len(quantities)} measured quantities",
-            quantities=quantities,
-            entities=entities,
-            latency_ms=latency_ms,
-            raw_bytes=size,
-        )
-    return Outcome(
-        signal="unverified",
-        achieved=None,
-        reason=f"{tool} returned data but no measurable outcome",
-        entities=entities,
-        latency_ms=latency_ms,
-        raw_bytes=size,
-    )
+        return Outcome("verified", True, f"{len(quantities)} measured quantities", quantities, entities, latency_ms, size)
+    return Outcome("unverified", None, f"{tool} returned data but no measurable outcome", {}, entities, latency_ms, size)

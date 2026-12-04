@@ -95,14 +95,6 @@ class TargetEnricher:
     def quest_conn(self) -> sqlite3.Connection | None:
         return self._get_conn("quest", self._quest_db)
 
-    @property
-    def world_conn(self) -> sqlite3.Connection | None:
-        return self._get_conn("world", self._world_db)
-
-    @property
-    def text_conn(self) -> sqlite3.Connection | None:
-        return self._get_conn("text", self._text_db)
-
     def close(self) -> None:
         for name in list(self._opened):
             conn = self._conns.get(name)
@@ -124,7 +116,11 @@ class TargetEnricher:
     def dbs_present(self) -> bool:
         return any(
             conn is not None
-            for conn in (self.quest_conn, self.world_conn, self.text_conn)
+            for conn in (
+                self.quest_conn,
+                self._get_conn("world", self._world_db),
+                self._get_conn("text", self._text_db),
+            )
         )
 
     @staticmethod

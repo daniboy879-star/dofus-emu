@@ -90,10 +90,12 @@ class EvidenceMemory:
                                                 source_snapshot=copy.deepcopy(observation["source_snapshot"]))
         action["provisional"] = "advanced" if verdict == "advanced" else None
         revisions = self._reconstruct(action_id)
-        if not revisions and action.get("outcome_observation") != previous:
-            revisions = self._change(action_id, action["status"], action["verdict"],
-                                     action["evidence"], action["alternatives"], force=True)
-        return revisions
+        if revisions:
+            return revisions
+        if action.get("outcome_observation") == previous:
+            return []
+        return self._change(action_id, action["status"], action["verdict"],
+                            action["evidence"], action["alternatives"], force=True)
 
     def ingest(self, observation: Any) -> EvidenceUpdate:
         stamp = source_stamp(observation)

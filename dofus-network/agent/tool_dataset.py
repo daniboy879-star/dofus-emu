@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import sys
 from collections import Counter
 from pathlib import Path
@@ -42,7 +43,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from agent.schema import TOOL_SCHEMA, validate_call  # noqa: E402
-import logging
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_OUT = REPO_ROOT / "data" / "agent_sft"
@@ -60,9 +61,7 @@ def _param_signature(name: str, params: Dict[str, Dict[str, Any]]) -> str:
             label += "*"
         elif spec.get("default") is not None:
             default = spec["default"]
-            if isinstance(default, bool):
-                default = str(default).lower()
-            label += f"={default}"
+            label += f"={str(default).lower() if isinstance(default, bool) else default}"
         parts.append(label)
     return ", ".join(parts)
 
@@ -70,13 +69,11 @@ def _param_signature(name: str, params: Dict[str, Dict[str, Any]]) -> str:
 def system_prompt() -> str:
     """The exact system prompt the student is trained and served with."""
     lines = [
-        "You are the Dofus Touch farm agent. Translate the player's goal into "
-        "exactly one tool call.",
+        "You are the Dofus Touch farm agent. Translate the player's goal into exactly one tool call.",
         "",
         "Rules:",
         '- Reply with one JSON object and nothing else: {"tool": "<name>", "args": {...}}.',
-        "- Use only the tools below, only their documented arguments, and always "
-        "include required arguments (marked *).",
+        "- Use only the tools below, only their documented arguments, and always include required arguments (marked *).",
         "- Understand English, French, Spanish and German; answer in the player's language.",
         "- Never invent game facts: use knowledge.search before stating one.",
         "- safe.stop is always allowed when the player asks to stop.",
@@ -84,9 +81,8 @@ def system_prompt() -> str:
         "Tools:",
     ]
     for spec in TOOL_SCHEMA["tools"]:
-        signature = _param_signature(spec["name"], spec.get("params") or {})
-        description = " ".join(str(spec.get("description", "")).split())
-        lines.append(f"- {spec['name']}({signature}) — {description}")
+        desc = " ".join(str(spec.get("description", "")).split())
+        lines.append(f"- {spec['name']}({_param_signature(spec['name'], spec.get('params') or {})}) — {desc}")
     return "\n".join(lines)
 
 
@@ -133,21 +129,16 @@ def _norm_goal(goal: str) -> str:
 
 
 def _example_id(goal: str, tool: str, args: Dict[str, Any]) -> str:
-    raw = f"{_norm_goal(goal)}\x1f{tool}\x1f{_canonical(args)}"
-    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha1(f"{_norm_goal(goal)}\x1f{tool}\x1f{_canonical(args)}".encode("utf-8")).hexdigest()[:16]
 
 
 def _obs_first(*values: Any) -> Any:
-    for value in values:
-        if value is not None:
-            return value
-    return None
+    return next((v for v in values if v is not None), None)
 
 
 def _obs_brief(value: Any, limit: int) -> str:
-    text = json.dumps(value, ensure_ascii=False, sort_keys=True,
-                      separators=(",", ":"))
-    return text if len(text) <= limit else text[:max(limit - 1, 0)] + "…"
+    text = _canonical(value)
+    return text if len(text) <= limit else text[: max(limit - 1, 0)] + "…"
 
 
 def _obs_text(value: Any, limit: int) -> str:
@@ -194,13 +185,12 @@ def _observation_text(observation: Any, limit: int = 1200) -> Optional[str]:
     if not isinstance(observation, dict) or not observation:
         return None
 
+    d = lambda k: observation.get(k) if isinstance(observation.get(k), dict) else {}
+    lst = lambda k, src=None: [e for e in ((observation if src is None else src).get(k) or []) if isinstance(e, dict)]
     lines: List[str] = []
     rendered: set = set()
 
-    position = observation.get("position") if isinstance(observation.get("position"), dict) else {}
-    character = observation.get("character") if isinstance(observation.get("character"), dict) else {}
-    map_block = observation.get("map") if isinstance(observation.get("map"), dict) else {}
-
+    position, character, map_block = d("position"), d("character"), d("map")
     map_id = _obs_first(observation.get("map_id"), position.get("map_id"), map_block.get("map_id"))
     cell = _obs_first(observation.get("cell"), position.get("cell"), map_block.get("cell"))
     x = _obs_first(position.get("x"), map_block.get("x"))
@@ -216,7 +206,7 @@ def _observation_text(observation: Any, limit: int = 1200) -> Optional[str]:
     rendered.update(("map_id", "cell", "position", "map", "in_world"))
 
     level = _obs_first(observation.get("level"), character.get("level"))
-    hp = observation.get("hp") if isinstance(observation.get("hp"), dict) else {}
+    hp = d("hp")
     status = []
     if level is not None:
         status.append(f"level {level}")
@@ -240,8 +230,7 @@ def _observation_text(observation: Any, limit: int = 1200) -> Optional[str]:
         lines.append("objective: " + _obs_objective(objective))
         rendered.add("current_objective")
 
-    ready = [entry for entry in (observation.get("ready_objectives") or [])
-             if isinstance(entry, dict)]
+    ready = lst("ready_objectives")
     if ready:
         shown = "; ".join(_obs_objective(entry, 120) for entry in ready[:2])
         if len(ready) > 2:
@@ -249,8 +238,7 @@ def _observation_text(observation: Any, limit: int = 1200) -> Optional[str]:
         lines.append("ready to hand in: " + shown)
     rendered.add("ready_objectives")
 
-    step_objectives = [entry for entry in (observation.get("step_objectives") or [])
-                       if isinstance(entry, dict)]
+    step_objectives = lst("step_objectives")
     if step_objectives:
         shown = "; ".join(_obs_objective(entry, 100) for entry in step_objectives[:3])
         if len(step_objectives) > 3:
@@ -258,12 +246,12 @@ def _observation_text(observation: Any, limit: int = 1200) -> Optional[str]:
         lines.append("step objectives: " + shown)
     rendered.add("step_objectives")
 
-    exits = [entry for entry in (map_block.get("exits") or []) if isinstance(entry, dict)]
+    exits = lst("exits", map_block)
     if exits:
         parts = []
         for entry in exits[:6]:
-            cells = entry.get("cells") or []
             label = f"{entry.get('direction')}->{entry.get('map_id')}"
+            cells = entry.get("cells") or []
             if cells:
                 label += " @[" + ",".join(str(c) for c in cells[:4]) + "]"
             parts.append(label)
@@ -271,16 +259,14 @@ def _observation_text(observation: Any, limit: int = 1200) -> Optional[str]:
     elif isinstance(map_block.get("neighbours"), dict) and map_block["neighbours"]:
         lines.append("neighbours: " + _obs_brief(map_block["neighbours"], 160))
 
-    npcs = [entry for entry in (map_block.get("npcs") or []) if isinstance(entry, dict)]
+    npcs = lst("npcs", map_block)
     if npcs:
-        shown = "; ".join(f"npc {entry.get('npc_id')}@cell {entry.get('cell')}"
-                          for entry in npcs[:8])
+        shown = "; ".join(f"npc {entry.get('npc_id')}@cell {entry.get('cell')}" for entry in npcs[:8])
         if len(npcs) > 8:
             shown += f"; +{len(npcs) - 8} more"
         lines.append("npcs here: " + shown)
 
-    interactives = [entry for entry in (map_block.get("interactives") or [])
-                    if isinstance(entry, dict)]
+    interactives = lst("interactives", map_block)
     if interactives:
         shown = "; ".join(
             f"elem {entry.get('elem_id')}@cell {entry.get('cell')}"
@@ -333,10 +319,9 @@ def _observation_text(observation: Any, limit: int = 1200) -> Optional[str]:
 
     inventory = observation.get("inventory")
     if isinstance(inventory, dict):
-        items = [entry for entry in (inventory.get("items") or []) if isinstance(entry, dict)]
+        items = lst("items", inventory)
         if items:
-            shown = ", ".join(f"{entry.get('gid')}x{entry.get('qty', 1)}"
-                              for entry in items[:12])
+            shown = ", ".join(f"{entry.get('gid')}x{entry.get('qty', 1)}" for entry in items[:12])
             if len(items) > 12:
                 shown += f", +{len(items) - 12} more"
             lines.append("inventory: " + shown)
@@ -359,14 +344,11 @@ def _observation_text(observation: Any, limit: int = 1200) -> Optional[str]:
             if not isinstance(quest, dict):
                 continue
             for step in quest.get("steps") or []:
-                if not isinstance(step, dict):
-                    continue
-                objectives += sum(1 for obj in (step.get("objectives") or [])
-                                  if isinstance(obj, dict))
+                if isinstance(step, dict):
+                    objectives += sum(1 for obj in (step.get("objectives") or []) if isinstance(obj, dict))
     elif isinstance(census, dict):
         try:
-            quests = int(census.get("quests") or 0)
-            objectives = int(census.get("objectives") or 0)
+            quests, objectives = int(census.get("quests") or 0), int(census.get("objectives") or 0)
         except (TypeError, ValueError):
             quests = objectives = 0
     if quests or objectives:
@@ -374,215 +356,9 @@ def _observation_text(observation: Any, limit: int = 1200) -> Optional[str]:
     rendered.add("quests_catalog")
     rendered.add("quest_catalog_status")
 
-    rest = {key: value for key, value in observation.items() if key not in rendered}
+    rest = {k: v for k, v in observation.items() if k not in rendered}
     if rest:
         lines.append("other: " + _obs_brief(rest, 320))
 
     text = "\n".join(lines)
-    if len(text) > limit:
-        text = text[:limit] + "…"
-    return text
-
-
-def build_example(record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """One trajectory step -> one SFT example, or None when unusable."""
-    if record.get("kind") != "step" or not record.get("ok"):
-        return None
-    tool = str(record.get("tool") or "")
-    goal = str(record.get("goal") or "").strip()
-    if not tool or tool == "none" or not goal:
-        return None
-    ok, validated = validate_call(tool, record.get("args") or {})
-    if not ok:
-        return None
-
-    user = f"Goal: {goal}"
-    observation = _observation_text(record.get("observation"))
-    if observation:
-        user += f"\nCurrent state: {observation}"
-
-    # Tool first: the student commits to an action before generating arguments.
-    # (Sorted keys are still used for dedup ids, not for the target text.)
-    completion = json.dumps(
-        {"tool": tool, "args": validated},
-        ensure_ascii=False, separators=(",", ":"),
-    )
-    return {
-        "id": _example_id(goal, tool, validated),
-        "goal": goal,
-        "tool": tool,
-        "args": validated,
-        "source": record.get("source") or "live",
-        "instance": record.get("instance"),
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user},
-            {"role": "assistant", "content": completion},
-        ],
-    }
-
-
-def build_examples(
-    records: Iterable[Dict[str, Any]],
-    sources: Sequence[str] = ("scripted", "live"),
-) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    allowed = {str(source) for source in sources}
-    stats: Dict[str, Any] = Counter(
-        records=0, steps=0, ok_steps=0, failed_steps=0, unresolved=0,
-        skipped_source=0, skipped_goalless=0, invalid=0, duplicates=0,
-    )
-    tool_counts: Counter = Counter()
-    examples: List[Dict[str, Any]] = []
-    seen: set[str] = set()
-
-    for record in records:
-        stats["records"] += 1
-        kind = record.get("kind")
-        if kind != "step":
-            if kind == "goal_unresolved":
-                stats["unresolved"] += 1
-            continue
-        stats["steps"] += 1
-        if not record.get("ok"):
-            stats["failed_steps"] += 1
-            continue
-        stats["ok_steps"] += 1
-        if str(record.get("source") or "live") not in allowed:
-            stats["skipped_source"] += 1
-            continue
-        if not str(record.get("goal") or "").strip():
-            stats["skipped_goalless"] += 1
-            continue
-        example = build_example(record)
-        if example is None:
-            stats["invalid"] += 1
-            continue
-        if example["id"] in seen:
-            stats["duplicates"] += 1
-            continue
-        seen.add(example["id"])
-        examples.append(example)
-        tool_counts[example["tool"]] += 1
-
-    stats = dict(stats)
-    stats["examples"] = len(examples)
-    stats["tools"] = dict(sorted(tool_counts.items()))
-    return examples, stats
-
-
-def split_examples(
-    examples: Sequence[Dict[str, Any]],
-    val_ratio: float = 0.1,
-    seed: int = 7,
-) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Deterministic split: hash(id + seed), no reshuffling across runs."""
-    ratio = min(max(float(val_ratio), 0.0), 1.0)
-    ordered = sorted(
-        examples,
-        key=lambda item: hashlib.sha1(
-            f"{seed}:{item['id']}".encode("utf-8")).hexdigest())
-    val_count = int(round(len(ordered) * ratio))
-    if ratio > 0 and len(ordered) >= 2 and val_count == 0:
-        val_count = 1
-    if val_count >= len(ordered) and len(ordered) >= 2:
-        val_count = len(ordered) - 1
-    return ordered[val_count:], ordered[:val_count]
-
-
-def write_jsonl(path: Path, rows: Sequence[Dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as handle:
-        for row in rows:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-
-
-def read_jsonl(path: Path) -> List[Dict[str, Any]]:
-    rows: List[Dict[str, Any]] = []
-    with Path(path).open("r", encoding="utf-8") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rows.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
-    return rows
-
-
-def trajectory_files(paths: Optional[Sequence[str]]) -> List[Path]:
-    if paths:
-        return [Path(path) for path in paths]
-    return sorted(DEFAULT_TRAJECTORIES.glob("*.jsonl"))
-
-
-def write_dataset(
-    records: Iterable[Dict[str, Any]],
-    out_dir: Path = DEFAULT_OUT,
-    val_ratio: float = 0.1,
-    seed: int = 7,
-    sources: Sequence[str] = ("scripted", "live"),
-) -> Dict[str, Any]:
-    examples, stats = build_examples(records, sources=sources)
-    train, val = split_examples(examples, val_ratio=val_ratio, seed=seed)
-    out_dir = Path(out_dir)
-    write_jsonl(out_dir / "train.jsonl", train)
-    write_jsonl(out_dir / "val.jsonl", val)
-    stats.update({
-        "out_dir": str(out_dir),
-        "train": len(train),
-        "val": len(val),
-        "val_ratio": val_ratio,
-        "seed": seed,
-        "sources": list(sources),
-        "system_prompt_chars": len(SYSTEM_PROMPT),
-    })
-    (out_dir / "stats.json").write_text(
-        json.dumps(stats, ensure_ascii=False, indent=2), encoding="utf-8")
-    return stats
-
-
-def main(argv: Optional[Sequence[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Build the tool-use SFT dataset")
-    parser.add_argument("--trajectories", nargs="*", default=None,
-                        help="trajectory JSONL files (default: trajectories/*.jsonl)")
-    parser.add_argument("--out", default=str(DEFAULT_OUT), help="output directory")
-    parser.add_argument("--val-ratio", type=float, default=0.1)
-    parser.add_argument("--seed", type=int, default=7)
-    parser.add_argument("--sources", default="scripted,live",
-                        help="comma-separated trajectory sources to keep")
-    parser.add_argument("--samples", type=int, default=0,
-                        help="print N example goals after building")
-    args = parser.parse_args(argv)
-
-    files = trajectory_files(args.trajectories)
-    if not files:
-        logger.debug(f"no trajectory files found under {DEFAULT_TRAJECTORIES}")
-        return 1
-    records: List[Dict[str, Any]] = []
-    for path in files:
-        if not path.exists():
-            logger.debug(f"missing trajectory file: {path}")
-            return 1
-        records.extend(read_jsonl(path))
-
-    sources = tuple(part.strip() for part in args.sources.split(",") if part.strip())
-    stats = write_dataset(records, Path(args.out), args.val_ratio, args.seed, sources)
-    logger.debug(f"trajectory files : {len(files)} ({len(records)} records)")
-    logger.debug(f"steps ok/failed  : {stats['ok_steps']}/{stats['failed_steps']}")
-    logger.debug(f"unresolved goals : {stats['unresolved']}")
-    logger.debug(f"examples         : {stats['examples']} "
-          f"(train {stats['train']} / val {stats['val']})")
-    logger.debug(f"duplicates       : {stats['duplicates']}  invalid: {stats['invalid']}"
-          f"  skipped source: {stats['skipped_source']}")
-    logger.debug(f"tools            : {json.dumps(stats['tools'], ensure_ascii=True)}")
-    logger.debug(f"written          : {stats['out_dir']}")
-
-    if args.samples:
-        for row in read_jsonl(Path(args.out) / "train.jsonl")[:args.samples]:
-            logger.debug(f"  - [{row['tool']}] {row['goal']}")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    return text if len(text) <= limit else text[:limit] + "…"

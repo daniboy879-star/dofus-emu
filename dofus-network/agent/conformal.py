@@ -1,22 +1,10 @@
-"""Split and adaptive conformal prediction interfaces for ranker scores.
+"""Split/adaptive conformal prediction for ranker scores.
 
-This module provides a skeleton for calibrating ranker score thresholds with
-distribution-free coverage guarantees, tracking empirical coverage, and gating
-ranked candidates before action selection in ``agent.policy_loop``.
-
-Design notes
-------------
-* **Split conformal**: calibration examples are split from evaluation data. A
-  nonconformity quantile is computed on calibration scores to produce a score
-  threshold / prediction set with marginal coverage target ``1 - alpha``.
-* **Adaptive conformal**: interfaces for updating thresholds online as the
-  score distribution shifts (e.g. Adaptive Conformal Inference style alpha
-  updates). The skeleton keeps the update rule explicit and pluggable.
-* **Ranker integration**: ``gate_ranked_candidates`` and
-  ``ConformalRankerGate`` are intended to sit between ranker scoring and
-  ``policy_loop.select_action``.
+Split conformal calibrates a score threshold on held-out positives for marginal
+coverage 1-alpha. Adaptive conformal updates alpha online from coverage feedback.
+`ConformalRankerGate` / `gate_ranked_candidates` sit between ranker scoring and
+policy_loop selection.
 """
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -25,22 +13,9 @@ import math
 import random
 
 
-# ---------------------------------------------------------------------------
-# Data structures
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class CalibrationExample:
-    """Single calibration point for a ranker decision.
-
-    Attributes:
-        score: Ranker score for a candidate (higher means more preferred).
-        label: Whether this candidate was correct/accepted (1) or not (0).
-        group: Optional group key for group-conditional / Mondrian calibration
-            (e.g. tool name, map type, difficulty bin).
-        metadata: Optional free-form metadata for debugging/evaluation.
-    """
+    """Single calibration point (score, correctness label, optional group)."""
 
     score: float
     label: int
@@ -50,7 +25,7 @@ class CalibrationExample:
 
 @dataclass(frozen=True)
 class CalibrationSplit:
-    """Result of splitting examples into calibration and evaluation sets."""
+    """Calibration/evaluation split."""
 
     calibration: list[CalibrationExample]
     evaluation: list[CalibrationExample]
@@ -121,70 +96,46 @@ class GateDecision:
     coverage_stats: dict[str, Any] = field(default_factory=dict)
 
 
-# ---------------------------------------------------------------------------
-# Split / utility helpers
-# ---------------------------------------------------------------------------
-
-
 def split_calibration_examples(
     examples: Sequence[CalibrationExample],
     calibration_fraction: float = 0.5,
     seed: int = 0,
     shuffle: bool = True,
 ) -> CalibrationSplit:
-    """Split examples into calibration and evaluation subsets.
-
-    The split is deterministic given ``seed`` when ``shuffle`` is True.
-    """
+    """Split examples into calibration/evaluation subsets (deterministic when shuffled)."""
     if not 0.0 < calibration_fraction < 1.0:
         raise ValueError("calibration_fraction must be in (0, 1)")
     items = list(examples)
     if shuffle:
-        rng = random.Random(seed)
-        rng.shuffle(items)
+        random.Random(seed).shuffle(items)
     n_cal = int(math.ceil(len(items) * calibration_fraction))
-    n_cal = min(max(n_cal, 1), max(len(items) - 1, 1)) if len(items) > 1 else len(items)
-    cal = items[:n_cal]
-    eval_ = items[n_cal:]
-    return CalibrationSplit(calibration=cal, evaluation=eval_, seed=seed)
+    if len(items) > 1:
+        n_cal = min(max(n_cal, 1), len(items) - 1)
+    return CalibrationSplit(items[:n_cal], items[n_cal:], seed)
 
 
 def nonconformity_score(score: float, label: int) -> float:
-    """Default nonconformity for binary ranker correctness.
-
-    For a positive/correct candidate, low score is nonconforming: ``1 - score``.
-    For a negative/incorrect candidate, high score is nonconforming: ``score``.
-    """
+    """Binary ranker nonconformity: 1-score for positives, score for negatives."""
     s = float(score)
-    if label:
-        return 1.0 - s
-    return s
+    return 1.0 - s if label else s
 
 
 def conformal_quantile(values: Sequence[float], alpha: float) -> float:
-    """Finite-sample conformal quantile with standard ceil((n+1)(1-alpha))/n index."""
+    """Finite-sample conformal quantile at ceil((n+1)(1-alpha))/n."""
     if not 0.0 < alpha < 1.0:
         raise ValueError("alpha must be in (0, 1)")
     if not values:
         return 1.0
     vals = sorted(float(v) for v in values)
-    n = len(vals)
-    q_index = int(math.ceil((n + 1) * (1.0 - alpha))) - 1
-    q_index = min(max(q_index, 0), n - 1)
-    return float(vals[q_index])
-
-
-# ---------------------------------------------------------------------------
-# Calibrators
-# ---------------------------------------------------------------------------
+    q = min(max(int(math.ceil((len(vals) + 1) * (1.0 - alpha))) - 1, 0), len(vals) - 1)
+    return float(vals[q])
 
 
 class SplitConformalRankerCalibrator:
     """Split conformal calibrator for ranker scores.
 
-    The default calibration uses positive-label nonconformity ``1 - score`` and
-    converts it to an acceptance threshold ``threshold = 1 - q_hat``.
-    Candidates with ``score >= threshold`` are in the prediction set.
+    Uses positive-label nonconformity `1 - score`; threshold is `1 - q_hat`.
+    Candidates with `score >= threshold` are accepted.
     """
 
     def __init__(self, alpha: float = 0.1, per_group: bool = False, min_group_size: int = 20):
@@ -197,34 +148,19 @@ class SplitConformalRankerCalibrator:
     def fit(self, examples: Sequence[CalibrationExample]) -> ConformalCalibration:
         positives = [e for e in examples if int(e.label) == 1]
         if not positives:
-            # No positive evidence: be conservative and accept nothing by score.
-            return ConformalCalibration(
-                alpha=self.alpha,
-                threshold=float("inf"),
-                n=len(examples),
-                method="split",
-                quantile_level=1.0,
-                meta={"reason": "no_positive_examples"},
-            )
-
-        scores = [nonconformity_score(e.score, 1) for e in positives]
-        q_hat = conformal_quantile(scores, self.alpha)
-        threshold = 1.0 - q_hat
-
+            return ConformalCalibration(self.alpha, float("inf"), len(examples), "split", quantile_level=1.0, meta={"reason": "no_positive_examples"})
+        q_hat = conformal_quantile([nonconformity_score(e.score, 1) for e in positives], self.alpha)
         group_thresholds: dict[str, float] = {}
         if self.per_group:
             by_group: dict[str, list[CalibrationExample]] = {}
             for e in positives:
                 by_group.setdefault(e.group or "global", []).append(e)
-            for group, group_examples in by_group.items():
-                if len(group_examples) < self.min_group_size:
-                    continue
-                gq = conformal_quantile([nonconformity_score(x.score, 1) for x in group_examples], self.alpha)
-                group_thresholds[group] = 1.0 - gq
-
+            for group, gex in by_group.items():
+                if len(gex) >= self.min_group_size:
+                    group_thresholds[group] = 1.0 - conformal_quantile([nonconformity_score(x.score, 1) for x in gex], self.alpha)
         return ConformalCalibration(
             alpha=self.alpha,
-            threshold=float(threshold),
+            threshold=1.0 - q_hat,
             n=len(examples),
             method="split",
             group_thresholds=group_thresholds,
@@ -234,23 +170,13 @@ class SplitConformalRankerCalibrator:
 
 
 class AdaptiveConformalRankerCalibrator:
-    """Adaptive conformal interface for ranker scores.
+    """Adaptive conformal (ACI-style) alpha/threshold updater.
 
-    This skeleton implements a simple online alpha update (ACI-style):
-        alpha_{t+1} = clip(alpha_t + gamma * (alpha_target - err_t), 0, 1)
-    where ``err_t`` is 1 when the true label was not covered.
-
-    It can wrap an initial split calibration and then adapt the effective
-    threshold as new labeled feedback arrives.
+    alpha_{t+1} = clip(alpha_t + gamma * (alpha_target - err_t), min_alpha, max_alpha)
+    where err_t is 1 when the true label was not covered.
     """
 
-    def __init__(
-        self,
-        alpha: float = 0.1,
-        gamma: float = 0.01,
-        min_alpha: float = 0.001,
-        max_alpha: float = 0.5,
-    ):
+    def __init__(self, alpha: float = 0.1, gamma: float = 0.01, min_alpha: float = 0.001, max_alpha: float = 0.5):
         if not 0.0 < alpha < 1.0:
             raise ValueError("alpha must be in (0, 1)")
         self.alpha_target = float(alpha)
@@ -269,42 +195,24 @@ class AdaptiveConformalRankerCalibrator:
     def update(self, calibration: ConformalCalibration, covered: bool) -> ConformalCalibration:
         """Update adaptive alpha and threshold after observing coverage feedback."""
         err_t = 0.0 if covered else 1.0
-        next_alpha = self.alpha_t + self.gamma * (self.alpha_target - err_t)
-        self.alpha_t = min(self.max_alpha, max(self.min_alpha, next_alpha))
-
-        # Skeleton adaptation rule: move threshold in the opposite direction of alpha.
-        # A lower alpha means stricter coverage -> higher threshold.
-        # This keeps an explicit, testable interface; production systems may replace
-        # this with quantile tracking over a rolling calibration buffer.
-        delta = (self.alpha_target - self.alpha_t) * 0.5
-        adapted_threshold = float(min(1.0, max(0.0, calibration.threshold + delta)))
-
+        self.alpha_t = min(self.max_alpha, max(self.min_alpha, self.alpha_t + self.gamma * (self.alpha_target - err_t)))
+        # Lower alpha => stricter coverage => higher threshold.
+        adapted = float(min(1.0, max(0.0, calibration.threshold + (self.alpha_target - self.alpha_t) * 0.5)))
         updated = ConformalCalibration(
             alpha=self.alpha_t,
-            threshold=adapted_threshold,
+            threshold=adapted,
             n=calibration.n,
             method="adaptive",
             group_thresholds=dict(calibration.group_thresholds),
             quantile_level=calibration.quantile_level,
-            meta={
-                **calibration.meta,
-                "alpha_target": self.alpha_target,
-                "gamma": self.gamma,
-                "last_error": err_t,
-                "adaptive_alpha": self.alpha_t,
-            },
+            meta={**calibration.meta, "alpha_target": self.alpha_target, "gamma": self.gamma, "last_error": err_t, "adaptive_alpha": self.alpha_t},
         )
-        self._history.append({"covered": bool(covered), "alpha_t": self.alpha_t, "threshold": adapted_threshold})
+        self._history.append({"covered": bool(covered), "alpha_t": self.alpha_t, "threshold": adapted})
         return updated
 
     @property
     def history(self) -> list[dict[str, Any]]:
         return list(self._history)
-
-
-# ---------------------------------------------------------------------------
-# Coverage tracking
-# ---------------------------------------------------------------------------
 
 
 class CoverageTracker:
@@ -325,7 +233,6 @@ class CoverageTracker:
             self.stats.accepted += 1
         else:
             self.stats.rejected += 1
-
         size = len(prediction_set)
         if size == 0:
             self.stats.empty_sets += 1
@@ -333,39 +240,23 @@ class CoverageTracker:
             self.stats.singleton_sets += 1
         else:
             self.stats.multi_sets += 1
-
         covered = None
         if true_candidate is not None:
-            covered = any(_candidate_key(c) == _candidate_key(true_candidate) for c in prediction_set)
+            key = _candidate_key(true_candidate)
+            covered = any(_candidate_key(c) == key for c in prediction_set)
             if covered:
                 self.stats.covered += 1
-
-        self.history.append(
-            {
-                "size": size,
-                "accepted": bool(accepted),
-                "covered": covered,
-            }
-        )
+        self.history.append({"size": size, "accepted": bool(accepted), "covered": covered})
         return self.stats
 
     def snapshot(self) -> dict[str, Any]:
         return self.stats.as_dict()
 
 
-# ---------------------------------------------------------------------------
-# Ranker / policy-loop integration
-# ---------------------------------------------------------------------------
-
-
 def _candidate_key(candidate: dict[str, Any]) -> tuple[Any, ...]:
-    tool = candidate.get("tool")
     args = candidate.get("args", {})
-    if isinstance(args, dict):
-        args_key = tuple(sorted(args.items()))
-    else:
-        args_key = (str(args),)
-    return (tool, args_key)
+    args_key = tuple(sorted(args.items())) if isinstance(args, dict) else (str(args),)
+    return (candidate.get("tool"), args_key)
 
 
 def prediction_set_for_ranked(
@@ -381,19 +272,12 @@ def prediction_set_for_ranked(
 class ConformalRankerGate:
     """Gate ranked candidates using split/adaptive conformal calibration."""
 
-    def __init__(
-        self,
-        calibration: ConformalCalibration | None = None,
-        tracker: CoverageTracker | None = None,
-    ):
+    def __init__(self, calibration: ConformalCalibration | None = None, tracker: CoverageTracker | None = None):
         self.calibration = calibration
         self.tracker = tracker or CoverageTracker()
 
     def calibrate(self, calibrator: SplitConformalRankerCalibrator | AdaptiveConformalRankerCalibrator, examples: Sequence[CalibrationExample]) -> ConformalCalibration:
-        if isinstance(calibrator, AdaptiveConformalRankerCalibrator):
-            self.calibration = calibrator.fit_initial(examples)
-        else:
-            self.calibration = calibrator.fit(examples)
+        self.calibration = calibrator.fit_initial(examples) if isinstance(calibrator, AdaptiveConformalRankerCalibrator) else calibrator.fit(examples)
         return self.calibration
 
     def gate_ranked_candidates(
@@ -403,39 +287,17 @@ class ConformalRankerGate:
         true_candidate: dict[str, Any] | None = None,
     ) -> GateDecision:
         if self.calibration is None:
-            # No calibration loaded: preserve existing behavior by accepting top candidate.
             chosen = ranked_candidates[0][0] if ranked_candidates else None
             pred_set = [c for c, _ in ranked_candidates[:1]]
             accepted = chosen is not None
             self.tracker.observe(pred_set, accepted=accepted, true_candidate=true_candidate)
-            return GateDecision(
-                accepted=accepted,
-                threshold=float("-inf"),
-                prediction_set=pred_set,
-                chosen=chosen,
-                reason="no_calibration",
-                coverage_stats=self.tracker.snapshot(),
-            )
-
+            return GateDecision(accepted, float("-inf"), pred_set, chosen, "no_calibration", self.tracker.snapshot())
         pred_set = prediction_set_for_ranked(ranked_candidates, self.calibration, group=group)
         chosen = pred_set[0] if pred_set else None
         accepted = chosen is not None
-        if not pred_set:
-            reason = "empty_prediction_set"
-        elif len(pred_set) == 1:
-            reason = "singleton_prediction_set"
-        else:
-            reason = "multi_prediction_set"
-
+        reason = "empty_prediction_set" if not pred_set else ("singleton_prediction_set" if len(pred_set) == 1 else "multi_prediction_set")
         self.tracker.observe(pred_set, accepted=accepted, true_candidate=true_candidate)
-        return GateDecision(
-            accepted=accepted,
-            threshold=self.calibration.threshold_for(group),
-            prediction_set=pred_set,
-            chosen=chosen,
-            reason=reason,
-            coverage_stats=self.tracker.snapshot(),
-        )
+        return GateDecision(accepted, self.calibration.threshold_for(group), pred_set, chosen, reason, self.tracker.snapshot())
 
 
 def gate_ranked_candidates(
@@ -446,8 +308,7 @@ def gate_ranked_candidates(
     true_candidate: dict[str, Any] | None = None,
 ) -> GateDecision:
     """Functional integration point for policy_loop-style ranked candidates."""
-    gate = ConformalRankerGate(calibration=calibration, tracker=tracker)
-    return gate.gate_ranked_candidates(ranked_candidates, group=group, true_candidate=true_candidate)
+    return ConformalRankerGate(calibration=calibration, tracker=tracker).gate_ranked_candidates(ranked_candidates, group=group, true_candidate=true_candidate)
 
 
 __all__ = [

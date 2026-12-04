@@ -29,13 +29,12 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Iterable, Optional, Sequence
 
 logger = logging.getLogger(__name__)
 
 _MISSING = object()
-
-Compute = Callable[["ComputeTree", Dict[str, Any]], Any]
+Compute = Callable[["ComputeTree", dict[str, Any]], Any]
 
 
 @dataclass
@@ -44,12 +43,12 @@ class Node:
 
     key: str
     compute: Compute
-    deps: Tuple[str, ...] = ()
+    deps: tuple[str, ...] = ()
     ttl: float = 0.0
     value: Any = _MISSING
     computed_at: float = 0.0
     version: int = 0
-    dep_versions: Tuple[int, ...] = ()
+    dep_versions: tuple[int, ...] = ()
     dirty: bool = True
 
 
@@ -58,10 +57,10 @@ class ComputeTree:
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
-        self._nodes: Dict[str, Node] = {}
-        self._dependants: Dict[str, Set[str]] = {}
-        self._context: Dict[str, Any] = {}
-        self._computing: Set[str] = set()
+        self._nodes: dict[str, Node] = {}
+        self._dependants: dict[str, set[str]] = {}
+        self._context: dict[str, Any] = {}
+        self._computing: set[str] = set()
         self.hits = 0
         self.misses = 0
 
@@ -72,11 +71,10 @@ class ComputeTree:
         """Add a node. Dependencies must already exist."""
         if key in self._nodes:
             raise KeyError("compute node already defined: %s" % key)
-        for dep in deps:
-            if dep not in self._nodes:
-                raise KeyError("unknown compute dependency %r for %r" % (dep, key))
-        node = Node(key=key, compute=compute, deps=tuple(deps),
-                    ttl=max(0.0, float(ttl)))
+        missing = [d for d in deps if d not in self._nodes]
+        if missing:
+            raise KeyError("unknown compute dependency %r for %r" % (missing[0], key))
+        node = Node(key=key, compute=compute, deps=tuple(deps), ttl=max(0.0, float(ttl)))
         self._nodes[key] = node
         for dep in node.deps:
             self._dependants.setdefault(dep, set()).add(key)
@@ -91,7 +89,7 @@ class ComputeTree:
         """
         self._context.update(values)
 
-    def context(self) -> Dict[str, Any]:
+    def context(self) -> dict[str, Any]:
         return self._context
 
     # -- invalidation ------------------------------------------------------
@@ -102,16 +100,14 @@ class ComputeTree:
             for node in self._nodes.values():
                 node.dirty = True
             return
-        stack = [key]
-        seen: Set[str] = set()
+        stack, seen = [key], set()
         while stack:
-            current = stack.pop()
-            if current in seen:
+            cur = stack.pop()
+            if cur in seen:
                 continue
-            seen.add(current)
-            node = self._nodes[current]
-            node.dirty = True
-            stack.extend(self._dependants.get(current, ()))
+            seen.add(cur)
+            self._nodes[cur].dirty = True
+            stack.extend(self._dependants.get(cur, ()))
 
     def touch(self, key: str) -> None:
         """Mark one node dirty without walking dependants (rare, explicit)."""
@@ -119,33 +115,33 @@ class ComputeTree:
 
     # -- evaluation --------------------------------------------------------
 
+    def _dep_versions(self, node: Node) -> tuple[int, ...]:
+        return tuple(self._nodes[d].version for d in node.deps)
+
+    def _fresh(self, node: Node) -> bool:
+        if node.dirty or any(self._nodes[d].dirty for d in node.deps):
+            return False
+        if node.dep_versions != self._dep_versions(node):
+            return False
+        return node.ttl <= 0.0 or (self._clock() - node.computed_at) < node.ttl
+
     def get(self, key: str) -> Any:
         """Return the node's value, recomputing it when it is stale."""
         node = self._nodes[key]
-        dep_versions = tuple(self._nodes[dep].version for dep in node.deps)
-        fresh = (not node.dirty
-                 and not any(self._nodes[dep].dirty for dep in node.deps)
-                 and node.dep_versions == dep_versions
-                 and (node.ttl <= 0.0
-                      or (self._clock() - node.computed_at) < node.ttl))
-        if fresh:
+        if self._fresh(node):
             self.hits += 1
             return node.value
-
         if key in self._computing:
             raise RuntimeError("compute cycle at %s" % key)
-        # Dependencies first: a parent that is clean while a dependency moved
-        # still has to see the new value.
+        # Dependencies first: a clean parent must still see a moved dependency.
         for dep in node.deps:
             self.get(dep)
-        dep_versions = tuple(self._nodes[dep].version for dep in node.deps)
-
+        dep_versions = self._dep_versions(node)
         self._computing.add(key)
         try:
             value = node.compute(self, self._context)
         finally:
             self._computing.discard(key)
-
         node.value = value
         node.computed_at = self._clock()
         node.dep_versions = dep_versions
@@ -156,29 +152,27 @@ class ComputeTree:
 
     # -- scheduling --------------------------------------------------------
 
-    def dirty_nodes(self, keys: Optional[Iterable[str]] = None) -> List[str]:
-        keys = tuple(self._nodes) if keys is None else tuple(keys)
-        return [key for key in keys if self._nodes[key].dirty]
+    def dirty_nodes(self, keys: Optional[Iterable[str]] = None) -> list[str]:
+        src = self._nodes if keys is None else tuple(keys)
+        return [k for k in src if self._nodes[k].dirty]
 
     def activate(self, scheduler: Any, keys: Optional[Iterable[str]] = None,
-                 delay: float = 0.0) -> List[str]:
+                 delay: float = 0.0) -> list[str]:
         """Schedule the dirty branches on ``scheduler``, coalesced per node.
 
         The scheduler keeps one pending task per node key, so calling this on
         every poll of a long wait does not grow the queue.
         """
-        scheduled: List[str] = []
-        for key in self.dirty_nodes(keys):
+        scheduled = self.dirty_nodes(keys)
+        for key in scheduled:
             scheduler.schedule(delay, self.get, key, key="compute:" + key)
-            scheduled.append(key)
         return scheduled
 
     # -- reporting ---------------------------------------------------------
 
-    def stats(self) -> Dict[str, Any]:
-        return {"nodes": len(self._nodes), "hits": self.hits,
-                "misses": self.misses,
-                "dirty": sum(1 for node in self._nodes.values() if node.dirty)}
+    def stats(self) -> dict[str, Any]:
+        return {"nodes": len(self._nodes), "hits": self.hits, "misses": self.misses,
+                "dirty": sum(n.dirty for n in self._nodes.values())}
 
 
 class IdentityMemo:
@@ -191,7 +185,7 @@ class IdentityMemo:
     """
 
     def __init__(self) -> None:
-        self._values: Dict[str, Tuple[Any, Any]] = {}
+        self._values: dict[str, tuple[Any, Any]] = {}
         self.hits = 0
         self.misses = 0
 
@@ -208,6 +202,5 @@ class IdentityMemo:
     def clear(self) -> None:
         self._values.clear()
 
-    def stats(self) -> Dict[str, int]:
-        return {"hits": self.hits, "misses": self.misses,
-                "names": len(self._values)}
+    def stats(self) -> dict[str, int]:
+        return {"hits": self.hits, "misses": self.misses, "names": len(self._values)}

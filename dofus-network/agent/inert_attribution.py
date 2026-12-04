@@ -90,46 +90,29 @@ Usage (from ``dofus-network``)::
 
 from __future__ import annotations
 
-import argparse
-import json
-import math
-import sys
+import argparse, json, math, sys
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
-import logging
-logger = logging.getLogger(__name__)
 
 DEFAULT_DATA = Path("data") / "transitions"
 STALE_MS = 2000.0
 MIN_VETO_SUPPORT = 50
-
-# Precedence: a concrete observed failure beats a pre-action risk factor, because it
-# says *where* the loss happened. Within that, the planner's argument errors come
-# before client-internal failures, which come before dispatch failures.
 LAYERS = (
-    "decision:known_kick",
-    "decision:missing_arg",
-    "decision:nav_args",
-    "decision:not_adjacent",
-    "client:dialog",
-    "client:other_refusal",
-    "dispatch:no_client",
-    "dispatch:failed",
-    "client:other_error",
-    "policy:repeat",
-    "sensing:stale",
-    "unexplained",
+    "decision:known_kick", "decision:missing_arg", "decision:nav_args", "decision:not_adjacent",
+    "client:dialog", "client:other_refusal", "dispatch:no_client", "dispatch:failed",
+    "client:other_error", "policy:repeat", "sensing:stale", "unexplained",
 )
-
-# Pre-action signals: knowable *before* the action is issued, so a veto can use them.
-PRE_ACTION = ("repeat", "miss", "veto", "stale")
-
-
-# ---------------------------------------------------------------------------
-# coercion: the corpus is written by several code paths and occasionally stores
-# numbers as strings and the `gate` field as either a dict or a repr'd string.
-# ---------------------------------------------------------------------------
+_SIG_NAMES = ("refused", "error", "not_ok", "repeat", "miss", "veto", "stale", "carried", "claim_unmet")
+_REFUSED_RULES = (
+    ("known_kick_signature", "decision:known_kick"),
+    ("npc_id_required", "decision:missing_arg"),
+    ("needs one of", "decision:nav_args"),
+    ("pass slot", "decision:nav_args"),
+    ("not adjacent", "decision:not_adjacent"),
+    ("dialog", "client:dialog"),
+    ("no client instance is running", "dispatch:no_client"),
+)
 
 
 def _num(value: Any, default: float = 0.0) -> float:
@@ -160,8 +143,7 @@ def is_inert(row: Dict[str, Any]) -> bool:
 
 def signals(row: Dict[str, Any]) -> Dict[str, bool]:
     """All observable failure signals, including the ones that are NOT causes."""
-    refused = _text(row.get("refused"))
-    error = _text(row.get("error"))
+    refused, error = _text(row.get("refused")), _text(row.get("error"))
     return {
         "refused": bool(refused),
         "error": bool(error),
@@ -170,7 +152,6 @@ def signals(row: Dict[str, Any]) -> Dict[str, bool]:
         "miss": _num(row.get("miss_streak")) > 0,
         "veto": bool(_gate(row).get("would_veto")),
         "stale": _num(row.get("obs_age_ms")) > STALE_MS,
-        # recorded for the specificity table, deliberately excluded from LAYERS
         "carried": row.get("obs_source") == "carried",
         "claim_unmet": bool(row.get("claim")) and not bool(row.get("claim_met")),
     }
@@ -182,25 +163,13 @@ def first_failure(row: Dict[str, Any]) -> str:
     `refused` and `error` are usually the *same* event written twice; this function
     deduplicates them by reading `refused` first and only falling back to `error`.
     """
-    refused = _text(row.get("refused")).lower()
-    error = _text(row.get("error")).lower()
+    refused, error = _text(row.get("refused")).lower(), _text(row.get("error")).lower()
     text = refused or error
     if text:
-        if "known_kick_signature" in text:
-            return "decision:known_kick"
-        if "npc_id_required" in text:
-            return "decision:missing_arg"
-        if "needs one of" in text or "pass slot" in text:
-            return "decision:nav_args"
-        if "not adjacent" in text:
-            return "decision:not_adjacent"
-        if "dialog" in text:
-            return "client:dialog"
-        if "no client instance is running" in text:
-            return "dispatch:no_client"
-        if refused:
-            return "client:other_refusal"
-        return "client:other_error"
+        for needle, layer in _REFUSED_RULES:
+            if needle in text:
+                return layer
+        return "client:other_refusal" if refused else "client:other_error"
     s = signals(row)
     if row.get("ok") is False:
         return "dispatch:failed"
@@ -209,11 +178,6 @@ def first_failure(row: Dict[str, Any]) -> str:
     if s["stale"]:
         return "sensing:stale"
     return "unexplained"
-
-
-# ---------------------------------------------------------------------------
-# statistics
-# ---------------------------------------------------------------------------
 
 
 def risk_ratio(a_hits: int, a_n: int, b_hits: int, b_n: int) -> Dict[str, Any]:
@@ -227,20 +191,18 @@ def risk_ratio(a_hits: int, a_n: int, b_hits: int, b_n: int) -> Dict[str, Any]:
     if a_n <= 0 or b_n <= 0:
         return {"inert": None, "effective": None, "lift_pp": None, "ratio": None}
     pa, pb = a_hits / a_n, b_hits / b_n
-    out: Dict[str, Any] = {
+    ca, cb, na, nb = a_hits + 0.5, b_hits + 0.5, a_n + 1.0, b_n + 1.0
+    ra, rb = ca / na, cb / nb
+    se = math.sqrt(1.0 / ca - 1.0 / na + 1.0 / cb - 1.0 / nb)
+    return {
         "inert": round(pa, 4),
         "effective": round(pb, 4),
         "lift_pp": round(100.0 * (pa - pb), 2),
         "ratio": round(pa / pb, 3) if pb > 0 else None,
+        "corrected_ratio": round(ra / rb, 3),
+        "corrected_ci95": [round(math.exp(math.log(ra / rb) - 1.96 * se), 3),
+                           round(math.exp(math.log(ra / rb) + 1.96 * se), 3)],
     }
-    ca, cb = a_hits + 0.5, b_hits + 0.5
-    na, nb = a_n + 1.0, b_n + 1.0
-    ra, rb = ca / na, cb / nb
-    se = math.sqrt(1.0 / ca - 1.0 / na + 1.0 / cb - 1.0 / nb)
-    lo, hi = math.exp(math.log(ra / rb) - 1.96 * se), math.exp(math.log(ra / rb) + 1.96 * se)
-    out["corrected_ratio"] = round(ra / rb, 3)
-    out["corrected_ci95"] = [round(lo, 3), round(hi, 3)]
-    return out
 
 
 def _ordered(rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -254,27 +216,23 @@ def load_rows(data_dir: Path = DEFAULT_DATA) -> List[Dict[str, Any]]:
         path = data_dir / ("%s.jsonl" % name)
         if not path.exists():
             continue
-        with path.open("r", encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    rows.append(json.loads(line))
-                except ValueError:
-                    continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue
     return _ordered(rows)
 
 
 def _era_slices(n: int, eras: int) -> List[Tuple[str, slice]]:
     if n <= 0 or eras <= 1:
         return [("all", slice(0, n))]
-    out = []
-    size = n / float(eras)
+    out, size = [], n / float(eras)
     for i in range(eras):
-        lo, hi = int(i * size), int((i + 1) * size)
-        if i == eras - 1:
-            hi = n
+        lo, hi = int(i * size), n if i == eras - 1 else int((i + 1) * size)
         if hi > lo:
             out.append(("era %d/%d" % (i + 1, eras), slice(lo, hi)))
     return out
@@ -283,66 +241,45 @@ def _era_slices(n: int, eras: int) -> List[Tuple[str, slice]]:
 def attribute(rows: Iterable[Dict[str, Any]], eras: int = 4) -> Dict[str, Any]:
     """Full attribution report over an iterable of transition rows."""
     act = _ordered([r for r in rows if is_actionable(r)])
-    inert = [r for r in act if is_inert(r)]
-    effective = [r for r in act if not is_inert(r)]
+    inert, effective = [r for r in act if is_inert(r)], [r for r in act if not is_inert(r)]
     if not act:
         return {"rows": 0, "actionable": 0, "inert": 0, "inert_rate": None}
-
     exclusive = Counter(first_failure(r) for r in inert)
-    sig_names = ("refused", "error", "not_ok", "repeat", "miss", "veto", "stale",
-                 "carried", "claim_unmet")
-    specificity = {}
-    for name in sig_names:
-        a = sum(1 for r in inert if signals(r)[name])
-        b = sum(1 for r in effective if signals(r)[name])
-        specificity[name] = risk_ratio(a, len(inert), b, len(effective))
-
+    specificity = {name: risk_ratio(sum(1 for r in inert if signals(r)[name]), len(inert),
+                                    sum(1 for r in effective if signals(r)[name]), len(effective))
+                   for name in _SIG_NAMES}
     per_era = []
     for label, sl in _era_slices(len(act), eras):
         part = act[sl]
-        n_inert = sum(1 for r in part if is_inert(r))
         layers = Counter(first_failure(r) for r in part if is_inert(r))
+        n_inert = sum(layers.values())
         per_era.append({
-            "era": label,
-            "rows": len(part),
-            "inert": n_inert,
+            "era": label, "rows": len(part), "inert": n_inert,
             "inert_rate": round(n_inert / len(part), 4),
             "moved_rate": round(sum(1 for r in part if r.get("moved")) / len(part), 4),
             "progress_rate": round(sum(1 for r in part if r.get("progress")) / len(part), 4),
-            "layers": {k: layers.get(k, 0) for k in LAYERS if layers.get(k, 0)},
+            "layers": {k: layers[k] for k in LAYERS if layers.get(k)},
             "at_from": _num(part[0].get("at")) if part else None,
             "at_to": _num(part[-1].get("at")) if part else None,
         })
-
     by_tool = []
     tools: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for r in act:
         tools[_text(r.get("tool"))].append(r)
     for tool, part in sorted(tools.items(), key=lambda kv: -len(kv[1])):
-        n_inert = sum(1 for r in part if is_inert(r))
-        by_tool.append({
-            "tool": tool,
-            "rows": len(part),
-            "inert": n_inert,
-            "inert_rate": round(n_inert / len(part), 4),
-            "top_layer": Counter(first_failure(r) for r in part if is_inert(r)).most_common(1)[0][0]
-            if n_inert else None,
-        })
-
+        layers = Counter(first_failure(r) for r in part if is_inert(r))
+        n_inert = sum(layers.values())
+        by_tool.append({"tool": tool, "rows": len(part), "inert": n_inert,
+                        "inert_rate": round(n_inert / len(part), 4),
+                        "top_layer": (layers.most_common(1)[0][0] if n_inert else None)})
     return {
-        "rows": len(act),
-        "actionable": len(act),
-        "inert": len(inert),
-        "effective": len(effective),
+        "rows": len(act), "actionable": len(act), "inert": len(inert), "effective": len(effective),
         "inert_rate": round(len(inert) / len(act), 4),
         "exclusive": {
             "counts": {k: exclusive.get(k, 0) for k in LAYERS},
-            "shares": {k: round(exclusive.get(k, 0) / len(inert), 4)
-                       for k in LAYERS} if inert else {},
+            "shares": ({k: round(exclusive.get(k, 0) / len(inert), 4) for k in LAYERS} if inert else {}),
         },
-        "specificity": specificity,
-        "eras": per_era,
-        "by_tool": by_tool,
+        "specificity": specificity, "eras": per_era, "by_tool": by_tool,
         "veto_candidates": veto_candidates(act),
         "caveat": ("observational: layers are observed-failure precedence, and veto "
                    "yields are upper bounds assuming a vetoed action is replaced by "
@@ -350,43 +287,34 @@ def attribute(rows: Iterable[Dict[str, Any]], eras: int = 4) -> Dict[str, Any]:
     }
 
 
-def veto_candidates(rows: Sequence[Dict[str, Any]],
-                    min_support: int = MIN_VETO_SUPPORT) -> List[Dict[str, Any]]:
+def veto_candidates(rows: Sequence[Dict[str, Any]], min_support: int = MIN_VETO_SUPPORT) -> List[Dict[str, Any]]:
     """Per-tool precision of a `repeat_streak > 0` veto, measured before the action.
 
     A global repeat veto looks attractive (79.1% of inert rows) and is a trap: the
     same signal is on 15.8% of effective rows, concentrated in `quest.advance`.
     Stratifying by tool is what makes the estimate usable.
     """
-    groups: Dict[str, List[int]] = defaultdict(list)  # tool -> list of (repeat, inert)
+    groups: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
     for r in rows:
         if not is_actionable(r):
             continue
-        groups[_text(r.get("tool"))].append(
-            (1 if signals(r)["repeat"] else 0, 1 if is_inert(r) else 0))
+        groups[_text(r.get("tool"))].append((1 if signals(r)["repeat"] else 0, 1 if is_inert(r) else 0))
     out = []
     for tool, pairs in groups.items():
         flagged = [p for p in pairs if p[0]]
         if len(flagged) < min_support:
             continue
         inert_hit = sum(p[1] for p in flagged)
-        effective_hit = len(flagged) - inert_hit
         total_inert = sum(p[1] for p in pairs)
         out.append({
-            "tool": tool,
-            "flagged": len(flagged),
+            "tool": tool, "flagged": len(flagged),
             "inert_removed_upper_bound": inert_hit,
-            "effective_cost_upper_bound": effective_hit,
+            "effective_cost_upper_bound": len(flagged) - inert_hit,
             "precision": round(inert_hit / len(flagged), 4),
             "recall_of_inert": round(inert_hit / total_inert, 4) if total_inert else None,
-            "net_upper_bound": inert_hit - effective_hit,
+            "net_upper_bound": inert_hit - (len(flagged) - inert_hit),
         })
     return sorted(out, key=lambda d: -d["net_upper_bound"])
-
-
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
 
 
 def _print_report(rep: Dict[str, Any]) -> None:
@@ -398,21 +326,18 @@ def _print_report(rep: Dict[str, Any]) -> None:
     print("\nera            rows   inert   moved  progress")
     for e in rep["eras"]:
         print("%-13s %5d  %5.1f%%  %5.1f%%    %5.1f%%" % (
-            e["era"], e["rows"], 100 * e["inert_rate"],
-            100 * e["moved_rate"], 100 * e["progress_rate"]))
+            e["era"], e["rows"], 100 * e["inert_rate"], 100 * e["moved_rate"], 100 * e["progress_rate"]))
     print("\nexclusive first failure (shares sum to 100%)")
     for k, v in sorted(rep["exclusive"]["counts"].items(), key=lambda kv: -kv[1]):
         if v:
             print("  %-24s %5d  %5.1f%%" % (k, v, 100 * rep["exclusive"]["shares"][k]))
     print("\nsignal               inert   effective   lift_pp   risk ratio   cause?")
     for name, s in rep["specificity"].items():
-        ratio = "inf" if s["ratio"] is None else "%.2fx" % s["ratio"]
-        verdict = "NOT differential" if (s["corrected_ratio"] or 0) < 1.2 else "yes"
-        if name == "claim_unmet":
-            verdict = "outcome, circular"
+        verdict = "outcome, circular" if name == "claim_unmet" else (
+            "NOT differential" if (s["corrected_ratio"] or 0) < 1.2 else "yes")
         print("  %-18s %6.1f%%     %6.1f%%   %+7.1f  %10s   %s" % (
-            name, 100 * (s["inert"] or 0), 100 * (s["effective"] or 0),
-            s["lift_pp"] or 0, ratio, verdict))
+            name, 100 * (s["inert"] or 0), 100 * (s["effective"] or 0), s["lift_pp"] or 0,
+            ("inf" if s["ratio"] is None else "%.2fx" % s["ratio"]), verdict))
     print("\ntool-conditioned repeat veto (upper bounds, not an intervention)")
     print("  %-18s %8s %10s %10s %9s" % ("tool", "flagged", "inert_cut", "eff_cost", "precision"))
     for v in rep["veto_candidates"][:8]:
@@ -423,15 +348,13 @@ def _print_report(rep: Dict[str, Any]) -> None:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", type=Path, default=DEFAULT_DATA)
     ap.add_argument("--eras", type=int, default=4)
     ap.add_argument("--min-support", type=int, default=MIN_VETO_SUPPORT)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--out", type=Path, default=None)
     args = ap.parse_args(argv)
-
     rows = load_rows(args.data)
     rep = attribute(rows, eras=args.eras)
     if args.min_support != MIN_VETO_SUPPORT:

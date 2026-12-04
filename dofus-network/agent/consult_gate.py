@@ -34,15 +34,13 @@ def load(path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
         return None
 
 
-def floor(path: Optional[Path] = None) -> Optional[float]:
-    doc = load(path)
-    if not doc:
-        return None
+def floor(path: Optional[Path] = None, doc: Optional[Dict[str, Any]] = None) -> Optional[float]:
+    doc = load(path) if doc is None else doc
     try:
-        value = float(doc.get("floor"))
-    except (TypeError, ValueError):
+        v = float((doc or {}).get("floor"))
+    except (TypeError, ValueError, AttributeError):
         return None
-    return value if value > 0 else None
+    return v if v > 0 else None
 
 
 def margin(logits: Optional[Sequence[float]]) -> Optional[float]:
@@ -54,11 +52,8 @@ def margin(logits: Optional[Sequence[float]]) -> Optional[float]:
     """
     if logits is None:
         return None
-    vals = [float(v) for v in list(logits)]
-    if len(vals) < 2:
-        return None
-    vals.sort()
-    return vals[-1] - vals[-2]
+    vals = sorted(float(v) for v in logits)
+    return (vals[-1] - vals[-2]) if len(vals) > 1 else None
 
 
 def should_defer(logits: Optional[Sequence[float]] = None,
@@ -69,11 +64,8 @@ def should_defer(logits: Optional[Sequence[float]] = None,
         gap = margin(logits)
     if gap is None:
         return False
-    try:
-        f = float((gate if gate is not None else load() or {}).get("floor") or 0.0)
-    except (TypeError, ValueError, AttributeError):
-        return False
-    return f > 0 and gap < f
+    f = floor(doc=gate) if gate is not None else floor()
+    return f is not None and gap < f
 
 
 def applies_to(model_sha256: Optional[str], arch: str = "mlp",
@@ -91,6 +83,6 @@ def applies_to(model_sha256: Optional[str], arch: str = "mlp",
     if not doc:
         return False
     pinned = doc.get("model_sha256")
-    if pinned:
-        return bool(model_sha256) and str(pinned) == str(model_sha256)
-    return arch == "mlp"
+    if not pinned:
+        return arch == "mlp"
+    return bool(model_sha256) and str(pinned) == str(model_sha256)

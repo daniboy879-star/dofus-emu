@@ -60,9 +60,6 @@ class Expert:
         self.weight = np.asarray(weight, dtype=np.float64)
         self.compute = compute
 
-    def gate_logit(self, z: np.ndarray) -> float:
-        return float(self.weight @ np.asarray(z, dtype=np.float64))
-
     def __call__(self, z: np.ndarray) -> np.ndarray:
         return self.compute(np.asarray(z, dtype=np.float64))
 
@@ -96,7 +93,7 @@ def soft_route(
     The gated mixture of expert outputs.
     """
     z = np.asarray(z, dtype=np.float64).ravel()
-    logits = np.array([e.gate_logit(z) for e in experts], dtype=np.float64)
+    logits = np.array([float(e.weight @ z) for e in experts], dtype=np.float64)
     gates = softmax(logits, axis=-1, tau=tau)
 
     if straight_through:

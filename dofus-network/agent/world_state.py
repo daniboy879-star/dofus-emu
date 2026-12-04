@@ -238,8 +238,6 @@ def _num(value: Any, default: float = 0.0) -> float:
         return default if math.isnan(value) else value
     if kind is bool:
         return 1.0 if value else 0.0
-    if isinstance(value, bool):
-        return 1.0 if value else 0.0
     if isinstance(value, (int, float)):
         number = float(value)
         return default if math.isnan(number) else number
@@ -263,9 +261,7 @@ def _cell_xy(cell: Any) -> Optional[Tuple[float, float]]:
         value = int(cell)
     except (TypeError, ValueError):
         return None
-    if value < 0:
-        return None
-    return float(value % CELLS_PER_ROW), float(value // CELLS_PER_ROW)
+    return None if value < 0 else (float(value % CELLS_PER_ROW), float(value // CELLS_PER_ROW))
 
 
 def _rel(cell: Any, origin: Optional[Tuple[float, float]]) -> Tuple[float, float, float]:
@@ -273,15 +269,12 @@ def _rel(cell: Any, origin: Optional[Tuple[float, float]]) -> Tuple[float, float
     xy = _cell_xy(cell)
     if xy is None or origin is None:
         return 0.0, 0.0, 1.0
-    dx = (xy[0] - origin[0]) / 10.0
-    dy = (xy[1] - origin[1]) / 10.0
+    dx, dy = (xy[0] - origin[0]) / 10.0, (xy[1] - origin[1]) / 10.0
     return dx, dy, (abs(xy[0] - origin[0]) + abs(xy[1] - origin[1])) / 20.0
 
 
 def _size(value: Any) -> int:
-    if isinstance(value, (list, tuple, dict, set)):
-        return len(value)
-    return 0
+    return len(value) if isinstance(value, (list, tuple, dict, set)) else 0
 
 
 _WALK_BITS: Tuple[Tuple[bool, bool, bool, bool], ...] = tuple(
@@ -432,9 +425,7 @@ def _catalog_counts(catalog: Any) -> Dict[str, int]:
     """
     if not isinstance(catalog, list):
         return {"quests": 0, "steps": 0, "objectives": 0}
-    quests = 0
-    steps = 0
-    objectives = 0
+    quests = steps = objectives = 0
     for quest in catalog:
         if not isinstance(quest, dict):
             continue
@@ -448,8 +439,7 @@ def _catalog_counts(catalog: Any) -> Dict[str, int]:
             steps += 1
             step_objectives = step.get("objectives")
             if isinstance(step_objectives, list):
-                objectives += sum(1 for row in step_objectives
-                                  if isinstance(row, dict))
+                objectives += sum(1 for row in step_objectives if isinstance(row, dict))
     return {"quests": quests, "steps": steps, "objectives": objectives}
 
 
@@ -459,30 +449,27 @@ def from_observation(obs: Any) -> WorldState:
     if not isinstance(obs, dict):
         return state
 
-    hp = obs.get("hp") if isinstance(obs.get("hp"), dict) else {}
-    char = obs.get("character") if isinstance(obs.get("character"), dict) else {}
+    d = lambda key: obs.get(key) if isinstance(obs.get(key), dict) else {}
+    hp, char, points, pos, m = d("hp"), d("character"), d("points"), d("position"), d("map")
+
     state.level = _num(char.get("level"), _num(obs.get("level"))) or None
     state.xp = _num(obs.get("xp")) if obs.get("xp") is not None else None
-    state.hp = _num(hp.get("life")) if "life" in hp else None
-    state.hp_max = _num(hp.get("max")) if "max" in hp else None
-    state.ap = _num(hp.get("ap")) if "ap" in hp else None
-    state.mp = _num(hp.get("mp")) if "mp" in hp else None
+    for attr, key in (("hp", "life"), ("hp_max", "max"), ("ap", "ap"), ("mp", "mp")):
+        if key in hp:
+            setattr(state, attr, _num(hp.get(key)))
     state.kamas = _num(obs.get("kamas")) if obs.get("kamas") is not None else None
     state.inventory_size = _size(obs.get("inventory"))
     state.in_dialog = bool(obs.get("in_dialog"))
     state.in_fight = bool(obs.get("in_fight"))
     state.alive = obs.get("alive") is not False
     state.tutorial = bool(obs.get("tutorial"))
-
-    points = obs.get("points") if isinstance(obs.get("points"), dict) else {}
     state.has_stats = points.get("stats") is not None
     state.has_spells = points.get("spells") is not None
 
     state.ready_objectives = _dicts(obs.get("ready_objectives"))
     state.step_objectives = _dicts(obs.get("step_objectives"))
-    active = obs.get("quests_active")
+    active, steps = obs.get("quests_active"), obs.get("quest_steps")
     state.quests_active = active if isinstance(active, dict) else {}
-    steps = obs.get("quest_steps")
     state.quest_steps = steps if isinstance(steps, dict) else {}
     state.objectives_completed = int(_num(obs.get("objectives_completed")))
     state.quests_finished = int(_num(obs.get("quests_finished")))
@@ -493,14 +480,9 @@ def from_observation(obs: Any) -> WorldState:
 
     # `position` is the canonical location; `map.*` is the older carrier and is
     # still read as a fallback because 9 observations have one and not the other.
-    pos = obs.get("position") if isinstance(obs.get("position"), dict) else {}
-    m = obs.get("map") if isinstance(obs.get("map"), dict) else {}
-    state.cell = _num(pos.get("cell")) if pos.get("cell") is not None else (
-        _num(m.get("cell")) if m.get("cell") is not None else None)
-    state.x = _num(pos.get("x")) if pos.get("x") is not None else (
-        _num(m.get("x")) if m.get("x") is not None else None)
-    state.y = _num(pos.get("y")) if pos.get("y") is not None else (
-        _num(m.get("y")) if m.get("y") is not None else None)
+    for attr, pkey, mkey in (("cell", "cell", "cell"), ("x", "x", "x"), ("y", "y", "y")):
+        pv, mv = pos.get(pkey), m.get(mkey)
+        setattr(state, attr, _num(pv) if pv is not None else (_num(mv) if mv is not None else None))
     state.map_id = (_num(pos.get("map_id")) or _num(m.get("map_id"))) or None
 
     if m:
@@ -510,11 +492,8 @@ def from_observation(obs: Any) -> WorldState:
         terrain = m.get("terrain")
         if isinstance(terrain, str) and terrain:
             state.terrain = terrain
-        state.npcs = _dicts(m.get("npcs"))
-        state.interactives = _dicts(m.get("interactives"))
-        state.groups = _dicts(m.get("groups"))
-        state.exits = _dicts(m.get("exits"))
-        state.doors = _dicts(m.get("doors"))
+        for attr, key in (("npcs", "npcs"), ("interactives", "interactives"), ("groups", "groups"), ("exits", "exits"), ("doors", "doors")):
+            setattr(state, attr, _dicts(m.get(key)))
 
     windows = obs.get("open_windows")
     state.open_windows = [str(w) for w in windows] if isinstance(windows, list) else []
@@ -663,9 +642,8 @@ def encode(state: WorldState) -> Dict[str, Any]:
     """Named blocks. `dropped` counts elements that did not fit a slot."""
     origin = _cell_xy(state.cell)
     counts = state.counts()
-    exits = state.exits
+    exits, challenges = state.exits, state.challenges
     blocked = sum(1 for row in exits if row.get("blocked"))
-    challenges = state.challenges
     won = sum(1 for row in challenges if row.get("success"))
     walk = walkable_cells(state.terrain)
     walk_count = sum(walk)
@@ -674,6 +652,7 @@ def encode(state: WorldState) -> Dict[str, Any]:
         index = int(state.cell)
         if 0 <= index < len(walk):
             here_walkable = 1.0 if walk[index] else 0.0
+    cap = lambda value, denom: min(1.0, value / denom)
 
     global_row = [
         _num(state.level) / 200.0,
@@ -681,53 +660,46 @@ def encode(state: WorldState) -> Dict[str, Any]:
         _num(state.ap) / 12.0,
         _num(state.mp) / 6.0,
         _log(state.kamas),
-        min(1.0, state.inventory_size / 60.0),
+        cap(state.inventory_size, 60.0),
         1.0 if state.in_dialog else 0.0,
         1.0 if state.in_fight else 0.0,
         1.0 if state.alive else 0.0,
-        min(1.0, len(state.ready_objectives) / 10.0),
-        min(1.0, len(state.quests_active) / 20.0),
+        cap(len(state.ready_objectives), 10.0),
+        cap(len(state.quests_active), 20.0),
         1.0 if state.tutorial else 0.0,
-        min(1.0, counts["npc"] / 8.0),
-        min(1.0, counts["group"] / 8.0),
-        min(1.0, counts["interactive"] / 8.0),
-        min(1.0, counts["exit"] / 8.0),
+        cap(counts["npc"], 8.0),
+        cap(counts["group"], 8.0),
+        cap(counts["interactive"], 8.0),
+        cap(counts["exit"], 8.0),
         (blocked / len(exits)) if exits else 0.0,
         1.0 if state.terrain else 0.0,
         _log(state.xp),
-        min(1.0, state.quests_finished / 50.0),
-        min(1.0, state.objectives_completed / 50.0),
-        min(1.0, state.catalog.get("quests", 0) / 10.0),
-        min(1.0, state.catalog.get("steps", 0) / 50.0),
-        min(1.0, state.catalog.get("objectives", 0) / 100.0),
+        cap(state.quests_finished, 50.0),
+        cap(state.objectives_completed, 50.0),
+        cap(state.catalog.get("quests", 0), 10.0),
+        cap(state.catalog.get("steps", 0), 50.0),
+        cap(state.catalog.get("objectives", 0), 100.0),
         1.0 if state.catalog.get("truncated") else 0.0,
         1.0 if state.has_stats else 0.0,
         1.0 if state.has_spells else 0.0,
-        min(1.0, len(state.open_windows) / 5.0),
-        min(1.0, len(challenges) / 6.0),
+        cap(len(state.open_windows), 5.0),
+        cap(len(challenges), 6.0),
         (won / len(challenges)) if challenges else 0.0,
-        min(1.0, state.prices / 100.0),
-        min(1.0, len(state.step_objectives) / 10.0),
+        cap(state.prices, 100.0),
+        cap(len(state.step_objectives), 10.0),
         (walk_count / len(walk)) if walk else 0.0,
         here_walkable,
     ]
 
     sources = {
-        "npc": state.npcs,
-        "interactive": state.interactives,
-        "group": state.groups,
-        "exit": state.exits,
-        "door": state.doors,
-        "objective": state.ready_objectives,
-        "quest": [(qid, index, state.quest_steps.get(qid))
-                  for qid, index in state.quests_active.items()],
+        "npc": state.npcs, "interactive": state.interactives, "group": state.groups,
+        "exit": state.exits, "door": state.doors, "objective": state.ready_objectives,
+        "quest": [(qid, index, state.quest_steps.get(qid)) for qid, index in state.quests_active.items()],
     }
-
     blocks: Dict[str, List[List[float]]] = {}
     dropped: Dict[str, int] = {}
     for kind, slots in SLOTS.items():
-        source = sources[kind]
-        width = len(BLOCK_FEATURES[kind])
+        source, width = sources[kind], len(BLOCK_FEATURES[kind])
         rows = [_ENCODERS[kind](row, origin) for row in source[:slots]]
         rows = [row[:width] + [0.0] * max(0, width - len(row)) for row in rows]
         dropped[kind] = max(0, len(source) - slots)
@@ -739,12 +711,10 @@ def encode(state: WorldState) -> Dict[str, Any]:
         "version": SCHEMA_VERSION,
         "global": global_row,
         "blocks": blocks,
-        "features": {"global": list(GLOBAL_FEATURES),
-                     **{k: list(v) for k, v in BLOCK_FEATURES.items()}},
+        "features": {"global": list(GLOBAL_FEATURES), **{k: list(v) for k, v in BLOCK_FEATURES.items()}},
         "counts": counts,
         "dropped": dropped,
-        "dims": {"global": len(GLOBAL_FEATURES),
-                 **{k: len(v) for k, v in BLOCK_FEATURES.items()}},
+        "dims": {"global": len(GLOBAL_FEATURES), **{k: len(v) for k, v in BLOCK_FEATURES.items()}},
     }
 
 

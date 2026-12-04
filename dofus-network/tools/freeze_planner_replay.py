@@ -22,55 +22,44 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-# `python tools/x.py` puts tools/ on sys.path and the repo root nowhere: the agent
-# package is only importable once the root is inserted explicitly.
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 DEFAULT_SOURCE_ENV = "DOFUS_AUTOPILOT_LOGS"
 DEFAULT_SOURCES = [
-    Path(p) for p in os.environ.get(DEFAULT_SOURCE_ENV,
-        ";".join([
-            os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\autopilot.dofus-02.jsonl"),
-            os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\autopilot.dofus-05.jsonl"),
-            os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\autopilot.dofus-03.jsonl"),
-        ])).split(";") if p
+    Path(p) for p in os.environ.get(DEFAULT_SOURCE_ENV, ";".join([
+        os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\autopilot.dofus-02.jsonl"),
+        os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\autopilot.dofus-05.jsonl"),
+        os.path.expandvars(r"%LOCALAPPDATA%\DofusFarm\autopilot.dofus-03.jsonl"),
+    ])).split(";") if p
 ]
 OUT = REPO_ROOT / "data" / "replay" / "planner_obs.jsonl"
 PER_SESSION = 30
 MAX_ROWS = 420
-
-DROP = ("geometry", "keep_alive", "user_input", "last_disconnect", "last_nav",
-        "farm_state", "farm_session", "auto_fight", "ensemble")
+DROP = ("geometry", "keep_alive", "user_input", "last_disconnect", "last_nav", "farm_state", "farm_session", "auto_fight", "ensemble")
 
 
-def trim(obs: Dict[str, Any]) -> Dict[str, Any]:
-    out = {key: value for key, value in obs.items() if key not in DROP}
+def trim(obs: dict[str, Any]) -> dict[str, Any]:
+    out = {k: v for k, v in obs.items() if k not in DROP}
     block = out.get("map")
     if isinstance(block, dict):
-        # The packet log is the bulk of a large observation and no planner branch
-        # reads it; it is also the only place a login ticket could hide.
-        out["map"] = {key: value for key, value in block.items()
-                      if key != "transition"}
+        out["map"] = {k: v for k, v in block.items() if k != "transition"}
     return out
 
 
-def collect(paths: List[Path]) -> List[Dict[str, Any]]:
+def collect(paths: list[Path]) -> list[dict[str, Any]]:
     from agent import jsonio
 
-    rows: List[Dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     for path in paths:
         if not path.exists():
             continue
-        by_session: Dict[str, List[Dict[str, Any]]] = {}
+        by_session: dict[str, list[dict[str, Any]]] = {}
         for record in jsonio.iter_rows(path):
-            if record.get("kind") != "decision":
-                continue
-            obs = record.get("obs")
-            if not isinstance(obs, dict):
+            if record.get("kind") != "decision" or not isinstance(record.get("obs"), dict):
                 continue
             by_session.setdefault(str(record.get("session")), []).append(record)
         for session in sorted(by_session):
@@ -86,28 +75,26 @@ def collect(paths: List[Path]) -> List[Dict[str, Any]]:
     return rows[:MAX_ROWS]
 
 
-def main(argv: List[str] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("sources", nargs="*", type=Path, help="autopilot jsonl files")
     parser.add_argument("--check", action="store_true", help="report drift, write nothing")
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args(argv)
-    rows = collect(args.sources or DEFAULT_SOURCES)
+    sources = args.sources or DEFAULT_SOURCES
+    rows = collect(sources)
     if not rows:
-        print("no recorded decisions found; sources: %s"
-              % ", ".join(str(path) for path in (args.sources or DEFAULT_SOURCES)))
+        print("no recorded decisions found; sources: %s" % ", ".join(str(p) for p in sources))
         return 1
     text = "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows)
     if args.check:
         current = args.out.read_text(encoding="utf-8") if args.out.exists() else ""
-        print("rows=%d sessions=%d bytes=%d" % (
-            len(rows), len({row["session"] for row in rows}), len(text)))
+        print("rows=%d sessions=%d bytes=%d" % (len(rows), len({r["session"] for r in rows}), len(text)))
         print("drift" if current != text else "matches", str(args.out))
         return 0 if current == text else 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(text, encoding="utf-8")
-    print("wrote %d rows / %d sessions to %s" % (
-        len(rows), len({row["session"] for row in rows}), args.out))
+    print("wrote %d rows / %d sessions to %s" % (len(rows), len({r["session"] for r in rows}), args.out))
     return 0
 
 
