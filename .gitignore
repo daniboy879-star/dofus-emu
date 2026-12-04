@@ -153,3 +153,4 @@ dofus-network/models/
 # Desktop build outputs (Avalonia/.NET desktop application)
 desktop/bin/
 desktop/obj/
+/dofus-net-proxy
