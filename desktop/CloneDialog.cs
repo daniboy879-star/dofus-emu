@@ -1,13 +1,4 @@
 using System;
-
-using System.Collections.Concurrent;
-
-using System.Collections.Generic;
-
-using System.ComponentModel;
-
-using System.Diagnostics;
-
 using System.Drawing;
 #if MAJORSILENCE_FORMS
 using ContentAlignment = Majorsilence.Forms.ContentAlignment;
@@ -23,34 +14,11 @@ using Pen = System.Drawing.Pen;
 using SolidBrush = System.Drawing.SolidBrush;
 using System.Drawing.Drawing2D;
 #endif
-
-using System.IO;
-
-using System.Linq;
-
-using System.Runtime.CompilerServices;
-
-using System.Runtime.InteropServices;
-
-using System.Text;
-
-using System.Text.RegularExpressions;
-
-using System.Threading;
-
-using System.Threading.Tasks;
-
 #if MAJORSILENCE_FORMS
 using Majorsilence.Forms;
 #else
 using System.Windows.Forms;
 #endif
-
-using DofusFarm.Engine;
-
-using DofusFarm.Hardware;
-
-using DofusFarm.Native;
 
 
 

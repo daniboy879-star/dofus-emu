@@ -323,30 +323,6 @@ class TestStorage(unittest.TestCase):
 
     def test_retention_deletes_old_shards(self) -> None:
         test_retention_deletes_old_shards(self.tmp_path)
-        import tempfile
-        self._tmp = tempfile.TemporaryDirectory()
-        self.tmp_path = Path(self._tmp.name)
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
-
-    def test_append_store_is_wal_and_counts(self) -> None:
-        test_append_store_is_wal_and_counts(self.tmp_path)
-
-    def test_batch_is_all_or_nothing(self) -> None:
-        test_batch_is_all_or_nothing(self.tmp_path)
-
-    def test_slice_and_retention(self) -> None:
-        test_slice_and_retention(self.tmp_path)
-
-    def test_shard_roundtrip_and_zero_copy_slice(self) -> None:
-        test_shard_roundtrip_and_zero_copy_slice(self.tmp_path)
-
-    def test_rows_reads_every_form_and_drops_a_torn_tail(self) -> None:
-        test_rows_reads_every_form_and_drops_a_torn_tail(self.tmp_path)
-
-    def test_retention_deletes_old_shards(self) -> None:
-        test_retention_deletes_old_shards(self.tmp_path)
 
 
 def _main() -> int:

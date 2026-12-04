@@ -35,15 +35,10 @@ from typing import Any, Dict, Tuple
 from combat.encounter.backend import (Array, XP, log_softmax, random, relu, rsqrt,
                                       softmax)
 from combat.encounter.env import Config
+from combat.encounter.nn_common import dense
 
 Params = Dict[str, Any]
 NEG = XP.float32(-1.0e9)
-
-
-def _dense(key: Array, fan_in: int, fan_out: int,
-           scale: float = 2.0) -> Tuple[Array, Array]:
-    w = random.normal(key, (fan_in, fan_out)) * XP.sqrt(XP.float32(scale / max(1, fan_in)))
-    return w, XP.zeros((fan_out,), dtype=XP.float32)
 
 
 def init_params(key: Array, actor_dim: int, spell_dim: int, global_dim: int,
@@ -51,27 +46,27 @@ def init_params(key: Array, actor_dim: int, spell_dim: int, global_dim: int,
                 layers: int = 2) -> Params:
     keys = iter(random.split(key, 64))
     p: Params = {}
-    p["actor_enc"] = _dense(next(keys), actor_dim, hidden)
-    p["spell_enc"] = _dense(next(keys), spell_dim, hidden)
-    p["glob"] = _dense(next(keys), global_dim, hidden)
+    p["actor_enc"] = dense(next(keys), actor_dim, hidden)
+    p["spell_enc"] = dense(next(keys), spell_dim, hidden)
+    p["glob"] = dense(next(keys), global_dim, hidden)
     p["ln_in"] = (XP.ones((hidden,)), XP.zeros((hidden,)))
     p["blocks"] = []
     for _ in range(layers):
         p["blocks"].append({
             "ln1": (XP.ones((hidden,)), XP.zeros((hidden,))),
-            "qkv": _dense(next(keys), hidden, 3 * hidden),
-            "out": _dense(next(keys), hidden, hidden),
+            "qkv": dense(next(keys), hidden, 3 * hidden),
+            "out": dense(next(keys), hidden, hidden),
             "ln2": (XP.ones((hidden,)), XP.zeros((hidden,))),
-            "mlp1": _dense(next(keys), hidden, 2 * hidden),
-            "mlp2": _dense(next(keys), 2 * hidden, hidden),
+            "mlp1": dense(next(keys), hidden, 2 * hidden),
+            "mlp2": dense(next(keys), 2 * hidden, hidden),
         })
-    p["t_q"] = _dense(next(keys), hidden, hidden)
-    p["t_k"] = _dense(next(keys), hidden, hidden)
+    p["t_q"] = dense(next(keys), hidden, hidden)
+    p["t_k"] = dense(next(keys), hidden, hidden)
     p["t_bias"] = XP.zeros((cfg.n_spells, cfg.n_actors), dtype=XP.float32)
-    p["move"] = _dense(next(keys), hidden, 3)
-    p["spell_prior"] = _dense(next(keys), hidden, cfg.n_spells)
-    p["value1"] = _dense(next(keys), 2 * hidden, hidden)
-    p["value2"] = _dense(next(keys), hidden, 1, scale=1.0)
+    p["move"] = dense(next(keys), hidden, 3)
+    p["spell_prior"] = dense(next(keys), hidden, cfg.n_spells)
+    p["value1"] = dense(next(keys), 2 * hidden, hidden)
+    p["value2"] = dense(next(keys), hidden, 1, scale=1.0)
     return p
 
 

@@ -46,6 +46,7 @@
     <Compile Include="IClientBackend.cs" />
     <Compile Include="IAgentBridgeHost.cs" />
     <Compile Include="agentbridge.cs" />
+    <Compile Include="..\builder\Program.JsonQuoteUtil.cs" Link="JsonText.cs" />
     <Compile Include="jsontext.cs" />
     <Compile Include="localsecret.cs" />
     <Compile Include="uidispatcher.cs" />
@@ -84,6 +85,7 @@
     <Compile Include="Linux/LinuxClientWindow.cs" />
     <Compile Include="Linux/PhotinoUiLoop.cs" />
     <Compile Include="Linux/LinuxWebViewBackend.cs" />
+    <Compile Include="Linux/RepoRootLocator.cs" />
   </ItemGroup>
 
   <!-- Windows build: all original desktop files -->
@@ -93,9 +95,11 @@
     <Compile Include="AppConfig.cs" />
     <Compile Include="Linux/LinuxClientWindow.cs" />
     <Compile Include="Linux/LinuxWebViewBackend.cs" />
+    <Compile Include="Linux/RepoRootLocator.cs" />
     <Compile Include="Platform.cs" />
     <Compile Include="PlatformPaths.cs" />
     <Compile Include="agentbridge.cs" />
+    <Compile Include="..\builder\Program.JsonQuoteUtil.cs" Link="JsonText.cs" />
     <Compile Include="BootState.cs" />
     <Compile Include="clientbundle.cs" />
     <Compile Include="DynamicVersionResolver.cs" />

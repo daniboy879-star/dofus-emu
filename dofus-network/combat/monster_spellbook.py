@@ -277,150 +277,39 @@ def _client_monster_rows(path: Path) -> List[Dict[str, Any]]:
             })
     return rows
 
-def compile_spellbook(
-    store_paths: Optional[Sequence[Path]] = None,
-    client_tables: Optional[Sequence[Path]] = None,
-    output: Optional[Path] = None,
-) -> Dict[str, Any]:
-    """Build the monster spellbook npz from AppendStore records and client tables.
 
-    Client tables are loaded first so every Dofus Touch breed has its published
-    spellbook; live AppendStore observations override published values on
-    ``max_range`` (the field the threat model actually prices). Rows are
-    deduplicated on ``SpellKey.as_tuple()``.
+def _ingest_spell_row(row: Dict[str, Any], deduped: Dict[Tuple[Any, ...], SpellEntry],
+                      source_name: str = "client_table") -> None:
+    """Parse one client spell row into ``deduped`` (insert-only, no max_range override)."""
+    breed_id = int(row["breed_id"])
+    spell_id = int(row["spell_id"])
+    grade = int(row["grade"])
+    damage_lines = row.get("damage_lines") or []
+    key = SpellKey(
+        monster_id=breed_id, grade=grade, spell_id=spell_id,
+        min_range=int(row.get("min_range") or 0),
+        max_range=int(row.get("max_range") or 0),
+        global_range_63_mask=_global_range_63_mask(int(row.get("max_range") or 0)),
+        effect_dice=_dice_hash(damage_lines),
+    )
+    existing = deduped.get(key.as_tuple())
+    if existing is None:
+        deduped[key.as_tuple()] = SpellEntry(
+            key=key,
+            ap_cost=int(row.get("ap_cost") or 0),
+            crit_probability=int(row.get("critical_hit_probability") or 0),
+            max_cast_per_turn=int(row.get("max_cast_per_turn") or 0),
+            damage_lines=damage_lines,
+            observed_from=source_name,
+        )
 
-    Returns a small summary dict. Writes ``output`` (default
-    ``data/cache/monster_spells_touch.npz``).
-    """
-    output = output or TOUCH_CACHE_FILE
-    output.parent.mkdir(parents=True, exist_ok=True)
 
-    deduped: Dict[Tuple[Any, ...], SpellEntry] = {}
-
-    # 1) Client tables first (published spellbook for every breed).
-    for path in list(client_tables or []):
-        if path is None:
-            continue
-        p = Path(path)
-        if not p.exists():
-            continue
-        name = p.name
-        # monsters_full.json → monster grade rows
-        if name == "monsters_full.json":
-            for row in _client_monster_rows(p):
-                mid = int(row["monster_id"])
-                grade = int(row["grade"])
-                mname = row.get("name_en") or row.get("name_fr") or row.get("name_es") or "monster_%d" % mid
-                key = SpellKey(
-                    monster_id=mid, grade=grade, spell_id=0,
-                    min_range=0, max_range=0,
-                    global_range_63_mask=False, effect_dice="")
-                existing = deduped.get(key.as_tuple())
-                if existing is None:
-                    deduped[key.as_tuple()] = SpellEntry(
-                        key=key, ap_cost=0, crit_probability=0,
-                        max_cast_per_turn=0, damage_lines=[],
-                        observed_from="client_table",
-                        monster_level=int(row["level"]),
-                        name=mname,
-                    )
-        # official_class_spells.json → spell level rows
-        elif name == "official_class_spells.json":
-            for row in _client_spell_rows(p):
-                breed_id = int(row["breed_id"])
-                spell_id = int(row["spell_id"])
-                grade = int(row["grade"])
-                damage_lines = row.get("damage_lines") or []
-                key = SpellKey(
-                    monster_id=breed_id, grade=grade, spell_id=spell_id,
-                    min_range=int(row.get("min_range") or 0),
-                    max_range=int(row.get("max_range") or 0),
-                    global_range_63_mask=_global_range_63_mask(
-                        int(row.get("max_range") or 0)),
-                    effect_dice=_dice_hash(damage_lines),
-                )
-                existing = deduped.get(key.as_tuple())
-                if existing is None:
-                    deduped[key.as_tuple()] = SpellEntry(
-                        key=key,
-                        ap_cost=int(row.get("ap_cost") or 0),
-                        crit_probability=int(row.get("critical_hit_probability") or 0),
-                        max_cast_per_turn=int(row.get("max_cast_per_turn") or 0),
-                        damage_lines=damage_lines,
-                        observed_from="client_table",
-                    )
-        else:
-            # Generic: try both parsers.
-            for row in _client_monster_rows(p):
-                mid = int(row["monster_id"])
-                grade = int(row["grade"])
-                key = SpellKey(
-                    monster_id=mid, grade=grade, spell_id=0,
-                    min_range=0, max_range=0,
-                    global_range_63_mask=False, effect_dice="")
-                existing = deduped.get(key.as_tuple())
-                if existing is None:
-                    deduped[key.as_tuple()] = SpellEntry(
-                        key=key, ap_cost=0, crit_probability=0,
-                        max_cast_per_turn=0, damage_lines=[],
-                        observed_from="client_table",
-                    )
-            for row in _client_spell_rows(p):
-                breed_id = int(row["breed_id"])
-                spell_id = int(row["spell_id"])
-                grade = int(row["grade"])
-                damage_lines = row.get("damage_lines") or []
-                key = SpellKey(
-                    monster_id=breed_id, grade=grade, spell_id=spell_id,
-                    min_range=int(row.get("min_range") or 0),
-                    max_range=int(row.get("max_range") or 0),
-                    global_range_63_mask=_global_range_63_mask(
-                        int(row.get("max_range") or 0)),
-                    effect_dice=_dice_hash(damage_lines),
-                )
-                existing = deduped.get(key.as_tuple())
-                if existing is None:
-                    deduped[key.as_tuple()] = SpellEntry(
-                        key=key,
-                        ap_cost=int(row.get("ap_cost") or 0),
-                        crit_probability=int(row.get("critical_hit_probability") or 0),
-                        max_cast_per_turn=int(row.get("max_cast_per_turn") or 0),
-                        damage_lines=damage_lines,
-                        observed_from="client_table",
-                    )
-
-    # 2) AppendStore live observations override published on max_range.
-    for store_path in list(store_paths or []):
-        if store_path is None:
-            continue
-        p = Path(store_path)
-        if not p.exists():
-            continue
-        try:
-            with AppendStore(p, payload_format="msgpack") as store:
-                for _seq, _ts, _kind, record in store.iter_records(kind="fight_board"):
-                    for entry in _spell_entries_from_record(record):
-                        existing = deduped.get(entry.key.as_tuple())
-                        if existing is None:
-                            deduped[entry.key.as_tuple()] = entry
-                        elif entry.key.max_range > existing.key.max_range:
-                            deduped[entry.key.as_tuple()] = SpellEntry(
-                                key=entry.key,
-                                ap_cost=entry.ap_cost,
-                                crit_probability=entry.crit_probability,
-                                max_cast_per_turn=entry.max_cast_per_turn,
-                                damage_lines=entry.damage_lines,
-                                observed_from="append_store",
-                            )
-        except (OSError, ValueError, ImportError) as exc:
-            logger.debug("spellbook: skipping store %s: %s", p, exc)
-            continue
-
-    # 3) Build the in-memory structures and persist them as pickled dicts
-    #    inside the npz for sub-millisecond loading.
+def _materialize_spellbook(
+    deduped: Dict[Tuple[Any, ...], SpellEntry],
+) -> Tuple[Dict[str, Any], Dict[str, List[Dict[str, Any]]]]:
+    """Build the in-memory monsters/levels dicts from deduped spell entries."""
     monsters: Dict[str, Any] = {}
     levels: Dict[str, List[Dict[str, Any]]] = {}
-    element_by_code = {i: e for e, i in _ELEMENT_CODE.items()}
 
     for entry in deduped.values():
         key = entry.key
@@ -491,6 +380,110 @@ def compile_spellbook(
                            for e, lo, hi in damage_lines],
             }
             levels.setdefault(str(sid), []).append(level_row)
+
+    return monsters, levels
+
+
+def compile_spellbook(
+    store_paths: Optional[Sequence[Path]] = None,
+    client_tables: Optional[Sequence[Path]] = None,
+    output: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Build the monster spellbook npz from AppendStore records and client tables.
+
+    Client tables are loaded first so every Dofus Touch breed has its published
+    spellbook; live AppendStore observations override published values on
+    ``max_range`` (the field the threat model actually prices). Rows are
+    deduplicated on ``SpellKey.as_tuple()``.
+
+    Returns a small summary dict. Writes ``output`` (default
+    ``data/cache/monster_spells_touch.npz``).
+    """
+    output = output or TOUCH_CACHE_FILE
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    deduped: Dict[Tuple[Any, ...], SpellEntry] = {}
+
+    # 1) Client tables first (published spellbook for every breed).
+    for path in list(client_tables or []):
+        if path is None:
+            continue
+        p = Path(path)
+        if not p.exists():
+            continue
+        name = p.name
+        # monsters_full.json → monster grade rows
+        if name == "monsters_full.json":
+            for row in _client_monster_rows(p):
+                mid = int(row["monster_id"])
+                grade = int(row["grade"])
+                mname = row.get("name_en") or row.get("name_fr") or row.get("name_es") or "monster_%d" % mid
+                key = SpellKey(
+                    monster_id=mid, grade=grade, spell_id=0,
+                    min_range=0, max_range=0,
+                    global_range_63_mask=False, effect_dice="")
+                existing = deduped.get(key.as_tuple())
+                if existing is None:
+                    deduped[key.as_tuple()] = SpellEntry(
+                        key=key, ap_cost=0, crit_probability=0,
+                        max_cast_per_turn=0, damage_lines=[],
+                        observed_from="client_table",
+                        monster_level=int(row["level"]),
+                        name=mname,
+                    )
+        # official_class_spells.json → spell level rows
+        elif name == "official_class_spells.json":
+            for row in _client_spell_rows(p):
+                _ingest_spell_row(row, deduped, source_name="client_table")
+        else:
+            # Generic: try both parsers.
+            for row in _client_monster_rows(p):
+                mid = int(row["monster_id"])
+                grade = int(row["grade"])
+                key = SpellKey(
+                    monster_id=mid, grade=grade, spell_id=0,
+                    min_range=0, max_range=0,
+                    global_range_63_mask=False, effect_dice="")
+                existing = deduped.get(key.as_tuple())
+                if existing is None:
+                    deduped[key.as_tuple()] = SpellEntry(
+                        key=key, ap_cost=0, crit_probability=0,
+                        max_cast_per_turn=0, damage_lines=[],
+                        observed_from="client_table",
+                    )
+            for row in _client_spell_rows(p):
+                _ingest_spell_row(row, deduped, source_name="client_table")
+
+    # 2) AppendStore live observations override published on max_range.
+    for store_path in list(store_paths or []):
+        if store_path is None:
+            continue
+        p = Path(store_path)
+        if not p.exists():
+            continue
+        try:
+            with AppendStore(p, payload_format="msgpack") as store:
+                for _seq, _ts, _kind, record in store.iter_records(kind="fight_board"):
+                    for entry in _spell_entries_from_record(record):
+                        existing = deduped.get(entry.key.as_tuple())
+                        if existing is None:
+                            deduped[entry.key.as_tuple()] = entry
+                        elif entry.key.max_range > existing.key.max_range:
+                            deduped[entry.key.as_tuple()] = SpellEntry(
+                                key=entry.key,
+                                ap_cost=entry.ap_cost,
+                                crit_probability=entry.crit_probability,
+                                max_cast_per_turn=entry.max_cast_per_turn,
+                                damage_lines=entry.damage_lines,
+                                observed_from="append_store",
+                            )
+        except (OSError, ValueError, ImportError) as exc:
+            logger.debug("spellbook: skipping store %s: %s", p, exc)
+            continue
+
+    # 3) Build the in-memory structures and persist them as pickled dicts
+    #    inside the npz for sub-millisecond loading.
+    monsters, levels = _materialize_spellbook(deduped)
 
     # Persist as pickled dicts inside the npz for sub-millisecond loading.
     np.savez_compressed(
@@ -626,73 +619,7 @@ def enrich_after_fight(
         logger.debug("spellbook: enrich skipped store %s: %s", store_path, exc)
 
     # Build in-memory structures and persist as pickled dicts.
-    monsters: Dict[str, Any] = {}
-    levels: Dict[str, List[Dict[str, Any]]] = {}
-    element_by_code = {i: e for e, i in _ELEMENT_CODE.items()}
-
-    for entry in deduped.values():
-        key = entry.key
-        mid = key.monster_id
-        grade = key.grade
-        sid = key.spell_id
-        mn = key.min_range
-        mx = key.max_range
-        ap = entry.ap_cost
-        crit = entry.crit_probability
-        max_cast = entry.max_cast_per_turn
-
-        damage_lines: List[Tuple[str, int, int]] = []
-        for element, low, high in entry.damage_lines:
-            damage_lines.append((element, low, high))
-
-        if sid == 0:
-            mkey = str(mid)
-            mname = entry.name or "monster_%d" % mid
-            entry_m = monsters.setdefault(
-                mkey, {"name": mname, "is_boss": False, "grades": [], "spells": []})
-            if not entry_m["name"] or entry_m["name"] == mname:
-                entry_m["name"] = mname
-            name_key = "name:%s" % mname.lower()
-            if name_key != mkey and name_key not in monsters:
-                monsters[name_key] = entry_m
-            grow = next((g for g in entry_m["grades"] if g["grade"] == grade), None)
-            if grow is None:
-                grow = {"grade": grade, "level": entry.monster_level, "life": 0,
-                        "ap": 0, "mp": 0,
-                        "neutral_res": 0, "earth_res": 0, "fire_res": 0,
-                        "water_res": 0, "air_res": 0}
-                entry_m["grades"].append(grow)
-            grow["ap"] = max(int(grow.get("ap", 0) or 0), ap)
-        else:
-            mkey = str(mid)
-            mname = entry.name or "monster_%d" % mid
-            entry_m = monsters.setdefault(
-                mkey, {"name": mname, "is_boss": False, "grades": [], "spells": []})
-            if not entry_m["name"] or entry_m["name"] == mname:
-                entry_m["name"] = mname
-            name_key = "name:%s" % mname.lower()
-            if name_key != mkey and name_key not in monsters:
-                monsters[name_key] = entry_m
-            # Ensure a grade row exists for this spell entry.
-            grow = next((g for g in entry_m["grades"] if g["grade"] == grade), None)
-            if grow is None:
-                grow = {"grade": grade, "level": entry.monster_level or grade,
-                        "life": 0, "ap": ap, "mp": 0,
-                        "neutral_res": 0, "earth_res": 0, "fire_res": 0,
-                        "water_res": 0, "air_res": 0}
-                entry_m["grades"].append(grow)
-            grow["ap"] = max(int(grow.get("ap", 0) or 0), ap)
-            if sid not in entry_m["spells"]:
-                entry_m["spells"].append(sid)
-            level_row = {
-                "grade": grade, "ap_cost": ap,
-                "min_range": mn, "max_range": mx,
-                "crit_probability": crit,
-                "max_cast_per_turn": max_cast,
-                "damage": [{"element": e, "min": lo, "max": hi}
-                           for e, lo, hi in damage_lines],
-            }
-            levels.setdefault(str(sid), []).append(level_row)
+    monsters, levels = _materialize_spellbook(deduped)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(

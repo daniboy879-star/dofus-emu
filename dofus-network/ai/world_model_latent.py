@@ -126,23 +126,7 @@ def sequences(steps: Sequence[Step]) -> List[List[Step]]:
     return out
 
 
-def arg_summary(args: Any) -> np.ndarray:
-    """Eight numbers describing the call's arguments, shared with the runtime."""
-    out = np.zeros(ARG_DIM, dtype="float32")
-    if not isinstance(args, dict):
-        return out
-    for index, key in enumerate(("map_id", "item_id", "npc_id", "monster_id",
-                                 "quest_id", "cell", "x", "y")):
-        value = args.get(key)
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            continue
-        out[index] = math.copysign(math.log1p(abs(number)) / 12.0, number)
-    out = np.clip(out, -1.0, 1.0)
-    if args.get("direction"):
-        out[6] = 0.5
-    return out
+from agent.latent_mind import arg_summary  # shared runtime/training contract
 
 
 def tool_onehot(tool: str, tools: Sequence[str]) -> np.ndarray:

@@ -189,9 +189,6 @@ namespace DofusFarm.Native
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern bool CloseHandle(IntPtr hObject);
-
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
         public struct PROCESSENTRY32
         {
@@ -320,7 +317,7 @@ namespace DofusFarm.Native
                 }
                 finally
                 {
-                    CloseHandle(snap);
+                    NativeMethods.CloseHandle(snap);
                 }
             }
             return parentMap;

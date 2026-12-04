@@ -825,29 +825,7 @@ namespace DofusFarm.Engine
             try { OnLog?.Invoke(_options.InstanceId, line); } catch { }
         }
 
-        private static string JsonQuote(string s)
-        {
-            if (s == null) return "null";
-            var sb = new System.Text.StringBuilder(s.Length + 2);
-            sb.Append('"');
-            foreach (char c in s)
-            {
-                switch (c)
-                {
-                    case '"': sb.Append("\\\""); break;
-                    case '\\': sb.Append("\\\\"); break;
-                    case '\n': sb.Append("\\n"); break;
-                    case '\r': sb.Append("\\r"); break;
-                    case '\t': sb.Append("\\t"); break;
-                    default:
-                        if (c < 0x20) sb.AppendFormat("\\u{0:x4}", (int)c);
-                        else sb.Append(c);
-                        break;
-                }
-            }
-            sb.Append('"');
-            return sb.ToString();
-        }
+        private static string JsonQuote(string s) => DofusFarm.JsonQuoteUtil.Quote(s, nullAsEmpty: false);
 
         private static int ExtractInt(string json, string key)
         {

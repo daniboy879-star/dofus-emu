@@ -48,7 +48,7 @@ if errorlevel 1 (
 
 echo [2/3] Compiling Build.exe from builder\Program*.cs...
 REM Keep all partial-class files in the bootstrap; the builder publishes the SDK projects.
-%CSC% /nologo /target:exe /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xml.dll /out:Build.exe builder\Program.cs builder\Program.Build.cs builder\Program.Compiler.cs builder\Program.Clean.cs
+%CSC% /nologo /target:exe /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xml.dll /out:Build.exe builder\Program.cs builder\Program.Build.cs builder\Program.Compiler.cs builder\Program.Clean.cs builder\Program.JsonQuoteUtil.cs
 if %ERRORLEVEL% neq 0 (
     echo [ERROR] Failed to compile Build.exe
     exit /b %ERRORLEVEL%

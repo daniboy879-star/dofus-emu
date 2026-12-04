@@ -234,6 +234,51 @@ def player_stats(level: int) -> Dict[str, Any]:
     }
 
 
+def _fill_ally(b: int, a: int, level: int,
+               by_level: Dict[int, List[Tuple[str, List[Dict[str, Any]]]]],
+               slots: int, rng: np.random.Generator,
+               tables: Dict[str, np.ndarray], spec: Dict[str, np.ndarray],
+               stats: Dict[str, Any], meta_classes: List[str],
+               party_classes: np.ndarray) -> None:
+    classes = by_level[level]
+    cls_name, rows = classes[int(rng.integers(len(classes)))]
+    if a == 0:
+        meta_classes.append(cls_name)
+    else:
+        party_classes[b, a] = cls_name
+    loadout = pick_loadout(rows, slots, rng, level)
+    for s, row in enumerate(loadout):
+        tables["spell_ap"][b, a, s] = row["ap"]
+        tables["spell_rmin"][b, a, s] = row["rmin"]
+        tables["spell_rmax"][b, a, s] = row["rmax"]
+        tables["spell_damage"][b, a, s] = row["damage"]
+        tables["spell_heal"][b, a, s] = row["heal"]
+        tables["spell_element"][b, a, s] = row["element"]
+        tables["spell_ally"][b, a, s] = row["ally"]
+        for key in ("kill", "push", "ap_delta", "mp_delta", "duration"):
+            value = float(row.get(key, 0.0))
+            tables["spell_" + key][b, a, s] = value
+            if key != "duration" and value:
+                stats["player_slots_with_a_forced_effect"] = \
+                    stats.get("player_slots_with_a_forced_effect", 0) + 1
+
+    # `pstats`, not `stats`: this name shadowed the counters dict the caller passes in, so
+    # the first truncated kit in the run raised KeyError and the meta's `source_stats`
+    # described only the last board. The generator could not run at all until it moved.
+    pstats = player_stats(level)
+    player_hp = pstats["hp"]
+    spec["hp"][b, a] = player_hp
+    spec["max_hp"][b, a] = player_hp
+    spec["ap_max"][b, a] = pstats["ap_max"]
+    spec["mp_max"][b, a] = pstats["mp_max"]
+    spec["power"][b, a] = pstats["power"]
+    spec["res"][b, a] = rng.integers(0, 20, size=5)
+    spec["dist"][b, a] = rng.integers(1, 9)
+    spec["initiative"][b, a] = level + rng.integers(0, 10)
+    spec["alive"][b, a] = True
+    spec["level"][b, a] = level
+
+
 def build(samples: int, seed: int, max_enemies: int = 4,
           level_min: int = 1, level_max: int = 60,
           allies: int = 1, enemies: int = 4, slots: int = 4,
@@ -344,43 +389,8 @@ def build(samples: int, seed: int, max_enemies: int = 4,
             # board consumes exactly the random numbers it used to and every existing corpus stays
             # bit-for-bit reproducible. That is the parity gate, not a nicety: a generator that
             # quietly re-rolls the solo boards invalidates every paired delta measured on them.
-            classes = by_level[level]
-            cls_name, rows = classes[int(rng.integers(len(classes)))]
-            if a == 0:
-                meta_classes.append(cls_name)
-            else:
-                party_classes[b, a] = cls_name
-            loadout = pick_loadout(rows, slots, rng, level)
-            for s, row in enumerate(loadout):
-                tables["spell_ap"][b, a, s] = row["ap"]
-                tables["spell_rmin"][b, a, s] = row["rmin"]
-                tables["spell_rmax"][b, a, s] = row["rmax"]
-                tables["spell_damage"][b, a, s] = row["damage"]
-                tables["spell_heal"][b, a, s] = row["heal"]
-                tables["spell_element"][b, a, s] = row["element"]
-                tables["spell_ally"][b, a, s] = row["ally"]
-                for key in ("kill", "push", "ap_delta", "mp_delta", "duration"):
-                    value = float(row.get(key, 0.0))
-                    tables["spell_" + key][b, a, s] = value
-                    if key != "duration" and value:
-                        stats["player_slots_with_a_forced_effect"] = \
-                            stats.get("player_slots_with_a_forced_effect", 0) + 1
-
-            # `pstats`, not `stats`: this name shadowed the counters dict the caller passes in, so
-            # the first truncated kit in the run raised KeyError and the meta's `source_stats`
-            # described only the last board. The generator could not run at all until it moved.
-            pstats = player_stats(level)
-            player_hp = pstats["hp"]
-            spec["hp"][b, a] = player_hp
-            spec["max_hp"][b, a] = player_hp
-            spec["ap_max"][b, a] = pstats["ap_max"]
-            spec["mp_max"][b, a] = pstats["mp_max"]
-            spec["power"][b, a] = pstats["power"]
-            spec["res"][b, a] = rng.integers(0, 20, size=5)
-            spec["dist"][b, a] = rng.integers(1, 9)
-            spec["initiative"][b, a] = level + rng.integers(0, 10)
-            spec["alive"][b, a] = True
-            spec["level"][b, a] = level
+            _fill_ally(b, a, level, by_level, slots, rng, tables, spec, stats,
+                       meta_classes, party_classes)
 
         # Most live encounters are the tutorial's one leader or a small group.
         # The old 50/30/15/5 mix made half the data a 1v1 the trained policy
@@ -501,34 +511,8 @@ def build(samples: int, seed: int, max_enemies: int = 4,
             # `first_team` compares against it below -- an ally given a constant initiative would
             # decide the opening turn by fiat, and a party corpus whose initiative is synthetic
             # would make every coordination gain an artifact of who acts first.
-            cls_name, rows = by_level[level][int(rng.integers(len(by_level[level])))]
-            party_classes[b, a] = cls_name
-            loadout = pick_loadout(rows, slots, rng, level)
-            for s, row in enumerate(loadout):
-                tables["spell_ap"][b, a, s] = row["ap"]
-                tables["spell_rmin"][b, a, s] = row["rmin"]
-                tables["spell_rmax"][b, a, s] = row["rmax"]
-                tables["spell_damage"][b, a, s] = row["damage"]
-                tables["spell_heal"][b, a, s] = row["heal"]
-                tables["spell_element"][b, a, s] = row["element"]
-                tables["spell_ally"][b, a, s] = row["ally"]
-                for key in ("kill", "push", "ap_delta", "mp_delta", "duration"):
-                    value = float(row.get(key, 0.0))
-                    tables["spell_" + key][b, a, s] = value
-                    if key != "duration" and value:
-                        stats["player_slots_with_a_forced_effect"] = \
-                            stats.get("player_slots_with_a_forced_effect", 0) + 1
-            pstats = player_stats(level)
-            spec["hp"][b, a] = pstats["hp"]
-            spec["max_hp"][b, a] = pstats["hp"]
-            spec["ap_max"][b, a] = pstats["ap_max"]
-            spec["mp_max"][b, a] = pstats["mp_max"]
-            spec["power"][b, a] = pstats["power"]
-            spec["res"][b, a] = rng.integers(0, 20, size=5)
-            spec["dist"][b, a] = rng.integers(1, 9)
-            spec["initiative"][b, a] = level + rng.integers(0, 10)
-            spec["alive"][b, a] = True
-            spec["level"][b, a] = level
+            _fill_ally(b, a, level, by_level, slots, rng, tables, spec, stats,
+                       meta_classes, party_classes)
 
         fastest = max(enemy_inits) if enemy_inits else -1.0
         # The client gives initiative to the *side*, so with a party the opening turn is the best

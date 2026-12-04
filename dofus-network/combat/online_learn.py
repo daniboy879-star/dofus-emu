@@ -370,23 +370,7 @@ def evaluate_gate(samples: Sequence[Dict[str, Any]],
 
 
 def _history_rows(path: Path) -> List[Dict[str, Any]]:
-    rows: List[Dict[str, Any]] = []
-    try:
-        handle = Path(path).open(encoding="utf-8", errors="replace")
-    except OSError:
-        return rows
-    with handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(row, dict):
-                rows.append(row)
-    return rows
+    return read_rows(path)
 
 
 def _append_history(path: Path, row: Dict[str, Any]) -> None:
