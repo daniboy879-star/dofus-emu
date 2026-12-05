@@ -164,7 +164,12 @@ namespace DofusFarm.Engine
         private void HandleAiRequest(string instanceId, string action)
         {
             Log("[" + instanceId + "] AI_REQUEST " + action);
-            try { OnAiRequest?.Invoke(instanceId, action); } catch { }
+            var handler = OnAiRequest;
+            if (handler != null)
+            {
+                try { handler.Invoke(instanceId, action); } catch { }
+                return;
+            }
 
             if (string.Equals(action, "start_one", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(action, "start_auto", StringComparison.OrdinalIgnoreCase))

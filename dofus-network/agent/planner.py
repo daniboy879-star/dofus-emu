@@ -4184,11 +4184,16 @@ class QuestPlanner:
         self._absorb_catalog(obs)
         if obs.get("in_fight"):
             return ToolCall("state.snapshot", {}, goal)
-        # Windows first: an open popup/dialog/result window blocks every other
+        self.tracker.observe(obs)
+        self._learn_world(obs)
+        dialog = self._dialog_call(obs, goal)
+        if dialog is not None:
+            return dialog
+        # Windows first: an open popup/result window blocks every other
         # action. Close it (or accept a result screen) before any quest/work
         # action, so the loop never plans quest steps into a stuck overlay
         # (the "AI does not understand what is on screen" failure mode).
-        if obs.get("ui_open"):
+        if obs.get("ui_open") and not obs.get("in_dialog"):
             top = obs.get("top_window")
             resultish = isinstance(top, str) and any(
                 k in top.lower()
@@ -4200,12 +4205,9 @@ class QuestPlanner:
                 return ToolCall("ui.accept_window", {"window": top}, goal)
             if top:
                 return ToolCall("ui.close_window", {"window": top}, goal)
-            return ToolCall("ui.press_escape", {}, goal)
-        self.tracker.observe(obs)
-        self._learn_world(obs)
-        dialog = self._dialog_call(obs, goal)
-        if dialog is not None:
-            return dialog
+            overlay = str(obs.get("overlay") or "").strip().lower()
+            if obs.get("open_windows") or (overlay and overlay not in ("overlay", "loading", "fade")):
+                return ToolCall("ui.press_escape", {}, goal)
         mode = _goal_mode(goal, legacy=(self._goal_router == "rules"))
         # §C / G126 decision half: the schedule manager has already chosen a
         # quest step. Under a quest goal, confirm that step instead of decoding

@@ -1820,6 +1820,11 @@ class Autopilot:
                 if self.settle_s <= 0:
                     pending.status = "unchecked"
                     break
+                if getattr(self, "_settle_timed_out", False) or (
+                        time.monotonic() - pending.started) >= max(
+                            self.settle_s, PROMISED_SETTLE_WINDOW_S, 12.0):
+                    pending.status = "unconfirmed"
+                    break
                 if pending.status != "unconfirmed" or polls % 30 == 0:
                     pending.status = "unconfirmed"
                     self._record_action_state(pending, call.goal)

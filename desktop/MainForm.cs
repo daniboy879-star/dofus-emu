@@ -1205,7 +1205,13 @@ namespace DofusFarm.UI
         /// </summary>
         private void BuildPages()
         {
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            if (!File.Exists(Path.Combine(baseDir, "dofus-network", "run_autopilot.py")))
+            {
+                string repo = DofusFarm.Engine.RepoRootLocator.Resolve();
+                if (!string.IsNullOrEmpty(repo) && File.Exists(Path.Combine(repo, "dofus-network", "run_autopilot.py")))
+                    baseDir = repo;
+            }
 
             _pageInstances = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(16, 17, 22) };
             _pageInstances.Controls.Add(_grid);

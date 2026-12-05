@@ -1863,7 +1863,7 @@
                         const running = !!self.aiRunning;
                         const waiting = !!self.aiWaiting && !running;
                         auto.textContent = running ? '■ Auto' : (waiting ? '⏳ Auto' : '▶ Auto');
-                        auto.style.background = running ? 'rgba(220,38,38,0.9)'
+                        auto.style.background = running ? 'rgba(5,150,105,0.95)'
                                             : (waiting ? 'rgba(180,83,9,0.9)'
                                                        : 'rgba(37,99,235,0.9)');
                         auto.title = running ? 'Stop the autonomous AI loop for this client'
