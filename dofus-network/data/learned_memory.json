@@ -129,6 +129,24 @@
     "count": 1,
     "last": 1796430370.742,
     "tool": "nav.goto"
+   },
+   "quest.advance|{\"npc_id\": 3894, \"quest_id\": 4278}": {
+    "args": {
+     "npc_id": 3894,
+     "quest_id": 4278
+    },
+    "count": 1,
+    "last": 1796430379.918,
+    "tool": "quest.advance"
+   },
+   "quest.advance|{\"npc_id\": 3966, \"quest_id\": 4278}": {
+    "args": {
+     "npc_id": 3966,
+     "quest_id": 4278
+    },
+    "count": 2,
+    "last": 1796430379.256,
+    "tool": "quest.advance"
    }
   }
  },
@@ -206,6 +224,19 @@
    "revision": 6,
    "tool": "nav.goto",
    "verdict": "advanced"
+  },
+  "19eea53e7966439f8fb49d4dfcc54132": {
+   "args": {},
+   "context": [
+    "4278",
+    5,
+    4960,
+    146276352
+   ],
+   "order": 60,
+   "revision": 2,
+   "tool": "farm.start",
+   "verdict": null
   },
   "1bdf09eb045947dd8ce890087ba0fd21": {
    "args": {
@@ -473,7 +504,7 @@
     146276352
    ],
    "order": 59,
-   "revision": 1,
+   "revision": 2,
    "tool": "nav.goto",
    "verdict": null
   },
@@ -655,6 +686,19 @@
    "order": 40,
    "revision": 1,
    "tool": "nav.goto",
+   "verdict": null
+  },
+  "858fd9aeb3b64093bc51fbbc0f8fa356": {
+   "args": {},
+   "context": [
+    "4278",
+    5,
+    4960,
+    146276352
+   ],
+   "order": 58,
+   "revision": 2,
+   "tool": "farm.start",
    "verdict": null
   },
   "8eaba7d4bb104f3a93c7146e835d0a4c": {
@@ -1034,9 +1078,22 @@
    "revision": 6,
    "tool": "nav.goto",
    "verdict": "advanced"
+  },
+  "f751bc2335ce4a89b1162ca08af71734": {
+   "args": {},
+   "context": [
+    "4278",
+    5,
+    4960,
+    146276352
+   ],
+   "order": 59,
+   "revision": 2,
+   "tool": "farm.start",
+   "verdict": null
   }
  },
- "saved_at": 1796430371.148,
+ "saved_at": 1796430403.294,
  "solutions": {},
  "version": 1
 }
