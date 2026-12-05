@@ -301,19 +301,6 @@ namespace DofusBuild
         // never the values, and put wgcf.exe back in the payload: the shipped start-network.bat
         // tells the operator to run bin/warp/wgcf.exe to enroll, and the builder was excluding
         // that very tool, so the documented recovery path could not exist on an installed copy.
-        static void WriteAccountsTemplate(string source, string target)
-        {
-            List<string> kept = new List<string>();
-            foreach (string line in File.ReadAllLines(source))
-            {
-                string trimmed = line.Trim();
-                if (trimmed.Length == 0 || trimmed.StartsWith("#")) kept.Add(line);
-            }
-            kept.Add("# one account per line as name:password - the installer ships no credentials,");
-            kept.Add("# so an installed copy starts empty and the operator adds their own.");
-            File.WriteAllLines(target, kept.ToArray());
-        }
-
         static void WriteTunnelTemplate(string source, string target)
         {
             string[] secretKeys = new string[] { "privatekey", "address", "publickey", "endpoint", "presets" };
@@ -395,6 +382,7 @@ namespace DofusBuild
                 || p.EndsWith("gate_run.json", StringComparison.OrdinalIgnoreCase)
                 // Process ownership and previous runs belong to the installed machine.
                 // The owning tools recreate these files and report directories on demand.
+                || p.EndsWith("/dofus-network/data/learned_memory.json", StringComparison.OrdinalIgnoreCase)
                 || p.EndsWith("/dofus-network/data/run_token.json", StringComparison.OrdinalIgnoreCase)
                 || p.EndsWith("/dofus-network/data/net_status.json", StringComparison.OrdinalIgnoreCase)
                 || p.EndsWith("/dofus-network/data/session_close_state.json", StringComparison.OrdinalIgnoreCase)
@@ -582,7 +570,10 @@ namespace DofusBuild
                         File.Copy(f, Path.Combine(stageBin, Path.GetFileName(f)), true);
                 }
 
-                foreach (string b in new[] { "DofusFarm.exe", "uninstall.exe", "dofus-net-proxy.exe", "proxies.txt", "accounts.txt", "network.ini", @"tools\patch-rules.txt", "app_icon.ico", "installer_icon.ico", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll" })
+                // Local account files may contain private notes even in comments.
+                File.WriteAllLines(Path.Combine(stageDir, "accounts.txt"), new[] { "# Add your own accounts after installation, one name:password per line." });
+
+                foreach (string b in new[] { "DofusFarm.exe", "uninstall.exe", "dofus-net-proxy.exe", "proxies.txt", "network.ini", @"tools\patch-rules.txt", "app_icon.ico", "installer_icon.ico", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll" })
                 {
                     string p = Path.Combine(RepoRoot, b);
                     if (!File.Exists(p)) p = Path.Combine(RepoRoot, "scripts", b);
@@ -593,12 +584,6 @@ namespace DofusBuild
                         string destDir = Path.GetDirectoryName(dest);
                         if (!string.IsNullOrEmpty(destDir) && !Directory.Exists(destDir))
                             Directory.CreateDirectory(destDir);
-                        if (string.Equals(b, "accounts.txt", StringComparison.OrdinalIgnoreCase))
-                        {
-                            WriteAccountsTemplate(p, dest);
-                            Console.WriteLine("  [OK] accounts.txt staged as a comment-only template (no credentials)");
-                            continue;
-                        }
                         File.Copy(p, dest, true);
                     }
                 }

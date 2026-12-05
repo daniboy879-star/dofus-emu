@@ -21,8 +21,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from payload_audit import (SECRET_FILE_NAMES, central_directory, entry_bytes,
                            find_zip, scan_secrets)
 
+ACCOUNT_TEMPLATE = "# Add your own accounts after installation, one name:password per line."
 PROJECT_BINARIES = ("DofusFarm.exe", "uninstall.exe", "dofus-net-proxy.exe")
 STATE_FILES = frozenset((
+    "dofus-network/data/learned_memory.json",
     "dofus-network/data/run_token.json",
     "dofus-network/data/net_status.json",
     "dofus-network/data/session_close_state.json",
@@ -83,8 +85,7 @@ def audit(blob: bytes) -> dict:
             continue
         if name == "accounts.txt":
             lines = data.decode("utf-8-sig", errors="replace").splitlines()
-            if any(line.strip() and not line.lstrip().startswith(("#", ";"))
-                   for line in lines):
+            if lines != [ACCOUNT_TEMPLATE]:
                 flag(name, "non-template-account-data")
         elif has_windows_user_path(data):
             flag(name, "windows-user-build-path")
