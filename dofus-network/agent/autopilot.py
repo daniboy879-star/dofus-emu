@@ -1627,6 +1627,30 @@ class Autopilot:
 
     # -- observation ---------------------------------------------------------
 
+    # These helpers live at module scope so the loop can call them without an
+    # Autopilot instance. Keep the class-level names too: the regression suites
+    # drive them on stand-in loops (and tests the call sites through `self`),
+    # so removing them makes those checks fail while the game keeps running.
+    @staticmethod
+    def _obs_map(obs: Any) -> Optional[int]:
+        """Map id from observation, flat or nested."""
+        return _obs_map(obs)
+
+    @staticmethod
+    def _obs_cell(obs: Any) -> Optional[int]:
+        """Cell from observation, flat or nested."""
+        return _obs_cell(obs)
+
+    @staticmethod
+    def _dialog_signature(dialog: Dict[str, Any]) -> Tuple[Any, ...]:
+        """The parts of a dialog block that only change when the page does."""
+        return _dialog_signature(dialog)
+
+    @classmethod
+    def _action_complete(cls, call: Any, before: Any, after: Any) -> bool:
+        """Has the action reached the state it promised, not just started?"""
+        return _action_complete(call, before, after)
+
     @classmethod
     def _world_key(cls, obs: Any) -> Tuple[Any, ...]:
         """World key from observation."""
@@ -1820,9 +1844,15 @@ class Autopilot:
                 if self.settle_s <= 0:
                     pending.status = "unchecked"
                     break
-                if getattr(self, "_settle_timed_out", False) or (
-                        time.monotonic() - pending.started) >= max(
-                            self.settle_s, PROMISED_SETTLE_WINDOW_S, 12.0):
+                # `_settle` gives up on a quiet world after its own window; that is
+                # not evidence the dispatched action will never complete. The loop
+                # must keep polling until fresh evidence or the run-wide bound.
+                # Measured live: a delayed nav refusal arrived 20 s after dispatch,
+                # so a 12 s ceiling here labelled a still-pending action as
+                # unconfirmed and dropped its verdict. Keep a ceiling, but one past
+                # the evidence window the regression suite pins.
+                if (time.monotonic() - pending.started) >= max(
+                        self.settle_s, PROMISED_SETTLE_WINDOW_S, 30.0):
                     pending.status = "unconfirmed"
                     break
                 if pending.status != "unconfirmed" or polls % 30 == 0:
@@ -3620,6 +3650,36 @@ class Autopilot:
             logger.debug(f"[autopilot] no combat brain ({state}: {str(row.get('reason'))[:90]})"
                   " -- fights are played by the page's hardcoded fallback")
 
+    @staticmethod
+    def _bridge_alive() -> bool:
+        """Whether the bridge is currently alive."""
+        return _bridge_alive()
+
+    @staticmethod
+    def _world_screen(obs: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """Name the screen the world wait is looking at."""
+        return _world_screen(obs)
+
+    @staticmethod
+    def _screen_text(screen: Optional[Dict[str, Any]]) -> str:
+        """Format screen info as text."""
+        return _screen_text(screen)
+
+    @staticmethod
+    def _login_banned(obs: Optional[Dict[str, Any]]) -> bool:
+        """Whether the page's login screen is refusing this account for good."""
+        return _login_banned(obs)
+
+    @staticmethod
+    def _login_lockout(obs: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """The page's login cooldown once it has escalated past a slow server."""
+        return _login_lockout(obs)
+
+    @staticmethod
+    def _farm_allowed(goal: str, obs: Optional[Dict[str, Any]]) -> bool:
+        """A quests prompt may farm only to gather a delivery item."""
+        return _farm_allowed(goal, obs)
+
     def _require_world(self, fresh: bool = False) -> bool:
         """Wait until the character is in the game world, then start.
 
@@ -3685,7 +3745,7 @@ class Autopilot:
             # pressed login for good, and each press is another auth attempt. Only a
             # per-slot reset (a fresh guest) changes the answer, so say that and end
             # instead of parking the loop in front of a popup that cannot change.
-            if _login_banned(obs):
+            if self._login_banned(obs):
                 block = obs.get("login") if isinstance(obs, dict) else None
                 text = block.get("text") if isinstance(block, dict) else None
                 logger.debug("[autopilot] the login screen reports a permanent ban (%s); "
@@ -3719,7 +3779,7 @@ class Autopilot:
                 return True
             # A stale snapshot with no bridge behind it is a closed client, not a
             # slow login; waiting there would park the run forever.
-            if self._obs_source != "call" and not _bridge_alive():
+            if self._obs_source != "call" and not self._bridge_alive():
                 logger.debug("[autopilot] the client stopped answering while waiting for "
                       "the world; stopping")
                 return False
@@ -3898,7 +3958,7 @@ class Autopilot:
             if self._should_stop():
                 return False
             count = client_count()
-            if count is None and not _bridge_alive():
+            if count is None and not self._bridge_alive():
                 logger.debug("[autopilot] the host stopped answering; ending the run")
                 return False
             if count:
@@ -4177,7 +4237,7 @@ class Autopilot:
                 break
             if candidate.tool in idle or candidate.tool == "-":
                 continue
-            if candidate.tool == "farm.start" and not _farm_allowed(goal, obs):
+            if candidate.tool == "farm.start" and not self._farm_allowed(goal, obs):
                 continue
             return candidate
         # The board search came back empty. Settle whatever the ledger proposed last time against
@@ -4231,6 +4291,11 @@ class Autopilot:
         except Exception as exc:  # noqa: BLE001 - a ledger fault must not stop the loop
             logger.debug("[autopilot] objective ledger skipped: %s: %s" % (type(exc).__name__, exc))
         return None
+
+    @staticmethod
+    def _quest_data_pending(obs: Any) -> bool:
+        """In the world with no quest block at all -- a snapshot taken too early."""
+        return _quest_data_pending(obs)
 
     def _hold_wait(self, goal: str, before: Any) -> bool:
         """Spend time, not a step, on a wait the policy asked for.
