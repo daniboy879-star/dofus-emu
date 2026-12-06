@@ -120,6 +120,19 @@ class DialogScorer:
         here_emb = self._embed(str(here)) if here is not None else np.zeros(self._dim)
 
         entries = [obs.get("current_objective")] + list(obs.get("ready_objectives") or [])
+        # An objective that names another map is a fact, not a guess the attention
+        # head has to rediscover from prose. Without this, the learned mass stayed
+        # under the 0.5 cut on the Albuera dialog and the quest-icon "Enter" reply
+        # won over the one that actually left the map.
+        if here is not None:
+            for entry in entries:
+                if not isinstance(entry, dict) or entry.get("map_id") is None:
+                    continue
+                try:
+                    if int(entry["map_id"]) != int(here):
+                        return 1.0
+                except (TypeError, ValueError):
+                    continue
         keys = []
         for entry in entries:
             if isinstance(entry, dict):
