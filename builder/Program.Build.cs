@@ -760,7 +760,8 @@ namespace DofusBuild
                     return false;
                 }
                 File.Copy(repoReq, reqPath, true);
-                foreach (string filename in new[] { "tool_policy.onnx", "tool_policy.json" })
+                foreach (string filename in new[] { "tool_policy.onnx", "tool_policy.json",
+                    "tool_policy_hidden.onnx", "tool_policy_probe.json", "tool_policy_sae.json" })
                 {
                     string modelPath = Path.Combine(stageDir, "dofus-network", "models", filename);
                     if (!File.Exists(modelPath) || new FileInfo(modelPath).Length == 0)

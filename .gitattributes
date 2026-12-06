@@ -25,4 +25,8 @@
 # The pinned CPU planner is a small Git blob verified by tools/gate-artifacts.json.
 # Keep a clean checkout usable without a second copy on an LFS server.
 /dofus-network/models/tool_policy.onnx -filter -merge -diff -text
+/dofus-network/models/tool_policy_hidden.onnx -filter -merge -diff -text
+/dofus-network/models/tool_policy.json text eol=lf
+/dofus-network/models/tool_policy_probe.json text eol=lf
+/dofus-network/models/tool_policy_sae.json text eol=lf
 

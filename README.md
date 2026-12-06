@@ -49,6 +49,10 @@ To check a model against your own examples, save a JSON file such as `examples.j
 
 Run `python dofus-network/run_brain.py --replay examples.json` from the repository root. The summary gives the model hash, the number of labelled examples and how often its first choice matched the label. Unlabelled examples count towards the total number of snapshots. The replay writes an aggregate report in the user's DofusFarm data folder. Use saved sessions the model has never trained on when comparing two versions.
 
+For a single saved snapshot or feature row, `python dofus-network/run_brain.py --audit FILE` also shows how the optional decision adjustments affect the ranking and when they defer a choice. On the original 3,719 held-out decisions with their episode history, the raw model matched 91.40% of labels. The adjusted ranking matched 90.21%. The desktop preview uses the raw model.
+
+If you trained a version 1 diagnostic model, refit it from your labelled cases. Version 2 learns which remedy succeeded in each case. The older format used the preceding attempt as its target.
+
 Local trajectories and learned state are stored in the user's DofusFarm data folder. **Before updating an older source installation, back up your own `dofus-network/data/learned_memory.json` and any local configuration or account files outside the checkout.** After updating, you can import your own memory once from the `dofus-network` folder.
 
 ```powershell
