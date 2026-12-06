@@ -125,6 +125,15 @@ The import refuses to overwrite an existing private memory file. An operator who
 - Pill says running but nothing moves: check for "AI running - waiting for the first step" and "[ai] attached to brain daemon" vs "fell back to per-instance children" in AI console
 
 ## 10. Tests and self-checks
+
+To reproduce the default Linux package checks, run these commands from the repository root with Python 3.11. The fixture step retrieves the pinned public test inputs. Once those inputs are available locally, the package suites can run offline.
+
+```sh
+python -m pip install -r requirements-gate.txt
+python tools/prepare_gate_fixtures.py --artifacts --fetch
+python dofus-network/tools/gate.py --strict --skip-regression
+```
+
 - Bundle selftest: `DofusFarm.exe --bundle-selftest`, read bundle-selftest.txt
 - AI status selftest: `DofusFarm.exe --ai-status-selftest`; outputs: idle form "AI stopped - last step 42", running form "AI running - step 42 - hdv.list advanced (model)", no log "AI idle", first step "AI running - waiting for the first step"
 - Relay tests: `cd scripts && go test ./...`
