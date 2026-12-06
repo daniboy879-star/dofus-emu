@@ -287,6 +287,16 @@ class QuestPlanner:
         # 145490435, four crossings out, and the loop asked for the first hop
         # 145490945 from 145490944 eight times in a row).
         self._crossings: Dict[Tuple[Any, Any, int], int] = {}
+        # Outcome memory per border, `(here, dest) -> [moves, fails]`. This is not
+        # the same fact as `_crossings`: that counts asks so a border can be spent,
+        # while this records whether an ask *landed*. It is the feature the live
+        # head leans on hardest, because the borders that account for most live
+        # travel failures are index-consistent -- the routing graph calls them
+        # perfect crossings and only this memory knows better.
+        self._border_outcomes: Dict[Tuple[int, int], List[int]] = {}
+        # The border the last plan asked for, resolved to `(here, dest)`, so
+        # `note_result` can attribute the outcome to a specific crossing.
+        self._pending_border: Optional[Tuple[int, int]] = None
         # Borders this run has been told do not work, per map: `{from_map: {(direction,
         # to_map)}}`. The page states the fact on `last_nav` but only for the last
         # attempt, so a run that walks four borders has four facts and one slot --
@@ -631,7 +641,8 @@ class QuestPlanner:
     def _explore_call(cls, obj: Dict[str, Any],
                       obs: Optional[Dict[str, Any]],
                       avoid: Optional[int] = None,
-                      spent: Optional[Iterable[int]] = None
+                      spent: Optional[Iterable[int]] = None,
+                      rank: Optional[Any] = None
                       ) -> Optional[Dict[str, Any]]:
         """Walk an exit of the current map when the destination is not nameable.
 
@@ -646,6 +657,12 @@ class QuestPlanner:
         the tutorial wanted the right edge: the list is ordered left/right/top/
         bottom, which is the client's layout, not a preference. `direction_hint`
         reads the instruction in four languages and knows no quest id.
+
+        `rank` is the map-relationship head's re-ordering of the candidate list.
+        It is a tie-break inside each tier of the deterministic preference, never
+        a replacement for it: an unknown map still beats a known one, so the
+        "this crossing extends what the agent knows" rule survives. Without a
+        `rank` callable the ordering is exactly the deterministic one.
         """
         exits = cls._open_exits(obs, spent)
         if not exits:
@@ -658,6 +675,10 @@ class QuestPlanner:
             candidates = [e for e in exits if avoid is None or e["map_id"] != avoid]
             if not candidates:
                 candidates = exits  # all exits lead back; walking back beats stalling
+            if rank is not None and len(candidates) > 1:
+                ordered = rank(candidates)
+                if ordered:
+                    candidates = ordered
             probe = next((e for e in candidates if not known_map(e["map_id"])),
                          candidates[0])
         return {
@@ -688,11 +709,13 @@ class QuestPlanner:
             # the search memory belongs to the objective, not to the scene.
             oid = obj.get("id", obj.get("objective_id"))
             if oid is None:
-                return self._explore_call(obj, obs, avoid=avoid, spent=spent)
+                return self._explore_call(obj, obs, avoid=avoid, spent=spent,
+                                          rank=self._rank_exits)
             key = (obj.get("quest_id"), oid)
         here = map_id_of(obs) if isinstance(obs, dict) else None
         if here is None:
-            return self._explore_call(obj, obs, avoid=avoid, spent=spent)
+            return self._explore_call(obj, obs, avoid=avoid, spent=spent,
+                                      rank=self._rank_exits)
         here_i = int(here)
         # The search shares the travel budget now. Live 2026-11-04: the border
         # 147063810 -> 147063298 was asked 528 times inside one session and landed zero
@@ -704,7 +727,8 @@ class QuestPlanner:
                   and tried >= CROSSING_ASK_LIMIT}
         hint = direction_hint(obj)
         call = self._explore_call(obj, obs, avoid=avoid,
-                                  spent=None if hint else (sorted(spend) or None))
+                                  spent=None if hint else (sorted(spend) or None),
+                                  rank=self._rank_exits)
         if hint:
             # A hint is scripted ("walk the right edge"), not a search: it is the
             # tutorial's instruction, so the budget does not apply to it.
@@ -1628,6 +1652,115 @@ class QuestPlanner:
             "args": {"map_id": target},
             "why": "objective %s: go to map %s" % (obj.get("type_id"), target),
         }
+
+    # -- border outcome memory (feeds the map-relationship head) -------------
+
+    def _capture_border(self, calls: Any, obs: Dict[str, Any]) -> None:
+        """Remember which border the plan asked for, so the result can be scored.
+
+        Only the first `nav.goto` matters: the loop issues one crossing per step,
+        and a later call in the same plan is a fallback the caller did not take.
+        """
+        self._pending_border = None
+        if not isinstance(calls, (list, tuple)):
+            return
+        here = map_id_of(obs) if isinstance(obs, dict) else None
+        if here is None:
+            return
+        try:
+            here_i = int(here)
+        except (TypeError, ValueError):
+            return
+        for call in calls:
+            if not isinstance(call, dict) or call.get("tool") != "nav.goto":
+                continue
+            args = call.get("args") or {}
+            dest = args.get("map_id")
+            if dest is None:
+                direction = args.get("direction")
+                row = next((e for e in self._observed_exits(obs)
+                            if e["direction"] == direction), None)
+                dest = row["map_id"] if row is not None else None
+            try:
+                dest_i = int(dest)
+            except (TypeError, ValueError):
+                return
+            if dest_i > 0 and dest_i != here_i:
+                self._pending_border = (here_i, dest_i)
+            return
+
+    def _note_border_outcome(self, obs: Dict[str, Any]) -> None:
+        """Attribute the last ask to a move or a failure, then clear it."""
+        pending, self._pending_border = self._pending_border, None
+        if pending is None:
+            return
+        here_i, dest_i = pending
+        after = map_id_of(obs) if isinstance(obs, dict) else None
+        try:
+            after_i = int(after) if after is not None else None
+        except (TypeError, ValueError):
+            after_i = None
+        # A landing is the map changing. An unchanged map is the border refusing.
+        # `after is None` is a broken read, not a refusal, so it is not recorded.
+        if after_i is None:
+            return
+        entry = self._border_outcomes.get((here_i, dest_i))
+        if entry is None:
+            if len(self._border_outcomes) > 512:
+                self._border_outcomes.clear()
+            entry = self._border_outcomes[(here_i, dest_i)] = [0, 0]
+        if after_i == dest_i:
+            entry[0] += 1
+        elif after_i == here_i:
+            entry[1] += 1
+
+    def _border_stats(self) -> Dict[Tuple[int, int], Tuple[int, int]]:
+        """Outcome memory in the shape `agent.map_relations.build` expects."""
+        return {k: (v[0], v[1]) for k, v in self._border_outcomes.items()}
+
+    def _rank_exits(self, candidates: List[Dict[str, Any]],
+                    obs: Optional[Dict[str, Any]] = None,
+                    target: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Re-order candidate borders with the map-relationship head.
+
+        Returns the input list unchanged when the head cannot answer -- no model
+        installed, onnxruntime missing, or a scene wider than the exported graph.
+        The head may only permute what it is given: the result is always the same
+        borders, so a candidate the client never reported can never appear.
+        """
+        if len(candidates) < 2:
+            return candidates
+        try:
+            from agent import map_attention
+        except ImportError:
+            return candidates
+        if map_attention.default() is None:
+            return candidates
+        here = map_id_of(obs) if isinstance(obs, dict) else None
+        if here is None:
+            return candidates
+        scored = map_attention.rank_exits(
+            here, target, candidates,
+            obs_age_ms=(obs or {}).get("obs_age_ms") if isinstance(obs, dict) else None,
+            obs_source=(obs or {}).get("obs_source") if isinstance(obs, dict) else None,
+            border_stats=self._border_stats(),
+            visited=self._search_maps_seen(obs),
+        )
+        if not scored:
+            return candidates
+        by_key = {(c["direction"], c["map_id"]): c for c in candidates}
+        ordered = [by_key[(r["direction"], r["map_id"])]
+                   for r in scored if (r["direction"], r["map_id"]) in by_key]
+        # A partial answer is not an answer: if the head did not return every
+        # candidate, keep the deterministic order rather than dropping a border.
+        return ordered if len(ordered) == len(candidates) else candidates
+
+    def _search_maps_seen(self, obs: Optional[Dict[str, Any]]) -> List[int]:
+        """Maps the current search has already stood on, for the freshness feature."""
+        seen: set = set()
+        for maps in self._search_maps.values():
+            seen |= {int(m) for m in maps}
+        return sorted(seen)
 
     def _note_crossing(self, key: Any, here: Any, attempted: Any) -> int:
         """Count an ask for one specific border, and say how many times it refused.
@@ -2964,7 +3097,20 @@ class QuestPlanner:
 
     def plan_objective(self, quest: Dict[str, Any], step_idx: int,
                        obj: Dict[str, Any], obs: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """The calls this objective needs, in order. Empty when unsupported."""
+        """The calls this objective needs, in order. Empty when unsupported.
+
+        Wraps `_plan_objective_impl` only to remember which border the answer
+        asks for. The returned list is untouched, so a subclass that calls
+        `super().plan_objective` (the learned tool-policy planner does) still
+        sees exactly the deterministic candidates.
+        """
+        calls = self._plan_objective_impl(quest, step_idx, obj, obs)
+        self._capture_border(calls, obs)
+        return calls
+
+    def _plan_objective_impl(self, quest: Dict[str, Any], step_idx: int,
+                             obj: Dict[str, Any], obs: Dict[str, Any]
+                             ) -> List[Dict[str, Any]]:
         if isinstance(obj, dict) and obj.get("id") is None and obj.get("objective_id") is not None:
             obj["id"] = obj["objective_id"]
         t = obj.get("type_id")
@@ -3787,6 +3933,9 @@ class QuestPlanner:
         if resolver is not None:
             resolver.note_result(tool, ok, note, flatten(obs), detail)
         self.tracker.record(tool, ok, note, obs)
+        if tool == "nav.goto":
+            # Attribute the crossing before anything else clears the pending ask.
+            self._note_border_outcome(obs)
         # A child goal pops only on a real advance, never on a read or a no-op.
         # Three failed attempts release it so the planner can choose a different
         # decomposition instead of looping on one broken child.
@@ -4265,7 +4414,8 @@ class QuestPlanner:
                 return ToolCall("state.snapshot", {}, goal)
             if target and self._farm_target_missing:
                 self._farm_target_missing = False
-                explore = self._explore_call({}, obs, avoid=self._prev_map)
+                explore = self._explore_call({}, obs, avoid=self._prev_map,
+                                             rank=self._rank_exits)
                 if explore is not None:
                     return ToolCall(explore["tool"],
                                     dict(explore.get("args") or {}), goal)

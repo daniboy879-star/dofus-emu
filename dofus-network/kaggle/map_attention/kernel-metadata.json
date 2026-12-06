@@ -1,0 +1,16 @@
+{
+  "id": "tajdinenizar/train-the-map-relationship-crossing-scorer",
+  "title": "Train the map-relationship crossing scorer",
+  "code_file": "train.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": false,
+  "dataset_sources": [
+    "tajdinenizar/dofusfarm-map-relations"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}

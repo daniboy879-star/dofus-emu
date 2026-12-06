@@ -1,0 +1,21 @@
+{
+  "title": "DofusFarm map relations",
+  "id": "tajdinenizar/dofusfarm-map-relations",
+  "licenses": [
+    {
+      "name": "CC0-1.0"
+    }
+  ],
+  "subtitle": "Relational map-crossing candidates: graph labels + live bandit labels",
+  "description": "Candidate-border training rows for the DofusFarm map-relationship scorer. graph_* arrays are synthesised from the routing index with exact shortest-route labels; live_* arrays are real nav.goto rows from data/transitions_v2 with the border the loop actually asked labelled by . Live border_stats are rebuilt causally per segment. See manifest.json for the feature contract and the evaluation caveats.",
+  "resources": [
+    {
+      "path": "map_relations.npz",
+      "description": "graph + live candidate tensors"
+    },
+    {
+      "path": "manifest.json",
+      "description": "feature contract, counts, caveats"
+    }
+  ]
+}
