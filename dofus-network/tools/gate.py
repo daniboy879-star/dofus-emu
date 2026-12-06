@@ -228,8 +228,11 @@ def run(command, cwd, timeout, env):
                 "DOFUS_FARM_HOME", "DOFUS_TRAJECTORIES_DIR", "DOFUS_AUTOPILOT_LOGS",
                 "DOFUS_BOARDS", "DOFUS_FIGHT_BOARDS_LOG", "DOFUS_RUN_TOKEN",
                 "DOFUS_SESSION_TOKEN", "DOFUS_BRAIN_URL", "DOFUS_SENTINEL_URL",
-                "DOFUS_AGENT_HOST", "DOFUS_AGENT_PORT", "DOFUS_BRAIN_HOST",
-                "DOFUS_BRIDGE_HOST", "DOFUS_BRIDGE_PORT", "RESPAN_API_KEY",
+                "DOFUS_AGENT_HOST", "DOFUS_AGENT_PORT", "DOFUS_BRAIN_HOST", "DOFUS_BRAIN_PORT",
+                "DOFUS_BRIDGE_HOST", "DOFUS_BRIDGE_PORT", "DOFUS_PROXY", "DOFUS_LOGIN_HOST",
+                "DOFUS_PROXYSCRAPE_HOST", "DOFUS_TOOL_POLICY_MODEL", "DOFUS_PROBLEM_MODEL",
+                "DOFUS_LEARNED_COMMAND_MODEL", "DOFUS_FORESIGHT_MODEL_PATH",
+                "RESPAN_API_KEY", "GG_API_KEY", "GITGUARDIAN_API_KEY", "KAGGLE_API_TOKEN",
             ):
                 child_env.pop(name, None)
             proc = subprocess.run(command, cwd=str(cwd), env=child_env, timeout=timeout,

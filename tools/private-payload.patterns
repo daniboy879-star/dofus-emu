@@ -3,6 +3,8 @@
 .env
 .env.*
 accounts.txt
+account.identity
+account.isolation
 proxies.txt
 network.ini
 wgcf-account.toml

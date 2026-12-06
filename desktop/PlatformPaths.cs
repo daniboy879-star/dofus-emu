@@ -182,6 +182,18 @@ namespace DofusFarm
             }
         }
 
+        /// <summary>Matches the Python recorder, which the desktop starts in dofus-network.</summary>
+        public static string TrajectoriesDirectory
+        {
+            get
+            {
+                string path = Environment.GetEnvironmentVariable("DOFUS_TRAJECTORIES_DIR");
+                if (string.IsNullOrEmpty(path)) path = Path.Combine(AppDataRoot, "trajectories");
+                if (Path.IsPathFullyQualified(path)) return path;
+                return Path.GetFullPath(path, Path.Combine(FindRoot(), "dofus-network"));
+            }
+        }
+
         /// <summary>
         /// Python candidates for an install/repo folder, most specific first.
         /// The embedded Windows runtime and the Linux venv layout are different

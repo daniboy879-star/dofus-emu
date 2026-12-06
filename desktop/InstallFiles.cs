@@ -36,8 +36,11 @@ namespace DofusFarm.Installation
                     if ((File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0)
                         throw new IOException("Setup found a link or junction at " + p + ". Choose a local folder without links.");
                 }
-                catch (FileNotFoundException) { }
-                catch (DirectoryNotFoundException) { }
+                catch (IOException ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
+                {
+                    // Setup can create missing components, but their existing parents must still be checked.
+                    continue;
+                }
             }
         }
 

@@ -4623,8 +4623,7 @@ namespace DofusFarm.UI
                 {
                     opts.AccountLogin = acc.Value.Key;
                     opts.AccountPassword = acc.Value.Value;
-                    Log(string.Format("WebView2 {0}: assigned visitor/account from accounts.txt: {1} (account-scoped profile {2})",
-                        inst.Name, opts.AccountLogin, capsule != null ? capsule.ProfileDir : "instance"));
+                    Log(string.Format("WebView2 {0}: configured account assigned", inst.Name));
                 }
                 else
                 {

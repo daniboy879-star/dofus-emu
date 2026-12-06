@@ -1,8 +1,6 @@
 # ---------------------------------------------------------------------------
-# Only caches, build artifacts, logs and heavy/binary junk stay local.
-# Everything else -- accounts, credentials, session state, configs, models,
-# weights, datasets and training data -- is tracked so a clean clone on the
-# new device is a complete, runnable copy of the project.
+# Track source and distributable runtime assets. Each installation maintains
+# its own accounts, session state and private learning records.
 # ---------------------------------------------------------------------------
 
 # OS files
@@ -161,7 +159,7 @@ desktop/obj/
 .env
 .env.*
 !.env.example
-/accounts.txt
+accounts.txt
 /dofus-network/data/learned_memory.json
 /dofus-network/data/kb/posteriors.json
 /dofus-network/data/kb/experience.jsonl

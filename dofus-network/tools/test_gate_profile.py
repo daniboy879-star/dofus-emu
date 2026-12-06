@@ -15,8 +15,10 @@ class GateProfileTests(unittest.TestCase):
             profile = Path(personal)
             marker = profile / "learning.txt"
             marker.write_text("real learning", encoding="utf-8")
-            env = dict(os.environ, DOFUS_APP_DATA_ROOT=personal, DOFUS_TRAJECTORIES_DIR=personal,
-                       DOFUS_RUN_TOKEN="test-override", DOFUS_EVIDENCE=personal)
+            private = ("DOFUS_TRAJECTORIES_DIR", "DOFUS_RUN_TOKEN", "GITGUARDIAN_API_KEY",
+                       "DOFUS_TOOL_POLICY_MODEL", "DOFUS_PROXY")
+            env = dict(os.environ, DOFUS_APP_DATA_ROOT=personal, DOFUS_EVIDENCE=personal)
+            env.update(dict.fromkeys(private, personal))
             probe = """
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
@@ -24,16 +26,15 @@ from agent.bridge import app_data_root
 root = app_data_root()
 root.mkdir(parents=True, exist_ok=True)
 (root / "learning.txt").write_text("test learning", encoding="utf-8")
-print(json.dumps([str(root), os.getenv("DOFUS_TRAJECTORIES_DIR"),
-                  os.getenv("DOFUS_RUN_TOKEN"), os.getenv("DOFUS_EVIDENCE")]))
+print(json.dumps([str(root), [key for key in sys.argv[2:] if key in os.environ],
+                  os.getenv("DOFUS_EVIDENCE")]))
 """
-            code, _, output = gate.run([sys.executable, "-c", probe, str(gate.ROOT)],
+            code, _, output = gate.run([sys.executable, "-c", probe, str(gate.ROOT), *private],
                                        gate.ROOT, 30, env)
             self.assertEqual(code, 0, output)
-            root, trajectories, token, evidence = json.loads(output)
+            root, inherited, evidence = json.loads(output)
             self.assertFalse(Path(root).exists())
-            self.assertIsNone(trajectories)
-            self.assertIsNone(token)
+            self.assertEqual(inherited, [])
             self.assertEqual(evidence, personal)
             self.assertEqual(marker.read_text(encoding="utf-8"), "real learning")
 

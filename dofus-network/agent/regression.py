@@ -5971,6 +5971,12 @@ def test_instance_reset() -> None:
           'Path.Combine(PlatformPaths.AppDataRoot, "accounts.txt")' in engine
           and 'EnsureFilePool("accounts.txt"' not in engine,
           "a checkout, parent or installation directory must not supply shared accounts")
+    identity_message = next((line for line in client.splitlines()
+                             if "postMessage({{ type: 'ACCOUNT_IDENTITY'" in line), "")
+    check("the browser account-identity notification excludes the password",
+          bool(identity_message) and "password" not in identity_message.lower()
+          and "JS->C# Message" not in client,
+          "account identity is used only to detect a local duplicate")
 
 
 def test_the_row_can_turn_the_ai_on_and_off() -> None:

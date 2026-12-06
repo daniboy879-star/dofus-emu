@@ -243,13 +243,6 @@ namespace DofusFarm.Engine
                     return;
                 }
 
-                if (message.Contains("\"type\":\"CONSOLE_LOG\"")) return; // noisy
-
-                // Forward other messages as log for visibility
-                if (message.Length < 500 && (message.Contains("\"type\"")))
-                {
-                    Log("msg: " + message);
-                }
             }
             catch (Exception ex)
             {
@@ -284,10 +277,10 @@ namespace DofusFarm.Engine
                     " var raw=localStorage.getItem('dofus.1');var p={};" +
                     " if(raw){try{p=JSON.parse(raw)||{};}catch(e){p={};}}" +
                     " var ex=p['all#guestAccount'];" +
-                    " if(ex&&ex.login&&ex.password) return 'exists:'+ex.login;" +
+                    " if(ex&&ex.login&&ex.password) return 'exists';" +
                     " p['all#guestAccount']={login:" + loginJs + ",password:" + passJs + "};" +
                     " localStorage.setItem('dofus.1',JSON.stringify(p));" +
-                    " return 'seeded:'+" + loginJs + ";" +
+                    " return 'seeded';" +
                     "}catch(e){return 'err:'+e;}})()";
 
                 bool seeded = false;
@@ -296,8 +289,7 @@ namespace DofusFarm.Engine
                     string r = UnquoteJs(await ExecuteScriptAsync(seedScript, 2500));
                     if (!string.IsNullOrEmpty(r))
                     {
-                        if (r.StartsWith("seeded:", StringComparison.Ordinal) ||
-                            r.StartsWith("exists:", StringComparison.Ordinal))
+                        if (r == "seeded" || r == "exists")
                         {
                             Log("guest seed: " + r);
                             seeded = true;
@@ -337,7 +329,7 @@ namespace DofusFarm.Engine
                     " else if(typeof ls.playWithGuest==='function'){res=ls.playWithGuest();}" +
                     " else return 'no-login-method';" +
                     " sessionStorage.setItem('dfSeedPlayed','1');" +
-                    " return 'played:'+" + loginJs + ";" +
+                    " return 'played';" +
                     "}catch(e){return 'err:'+e;}})()";
 
                 for (int i = 0; i < 240 && !_closed; i++)
@@ -345,10 +337,10 @@ namespace DofusFarm.Engine
                     string r = UnquoteJs(await ExecuteScriptAsync(playScript, 2500));
                     if (!string.IsNullOrEmpty(r))
                     {
-                        if (r.StartsWith("played:", StringComparison.Ordinal))
+                        if (r == "played")
                         {
                             Log("guest login: " + r);
-                            WatchGuestLogin(login);
+                            WatchGuestLogin();
                             return;
                         }
                         if (r == "already" || r == "in-world")
@@ -358,7 +350,7 @@ namespace DofusFarm.Engine
                         }
                         if (r.StartsWith("err:", StringComparison.Ordinal))
                         {
-                            Log("guest login: " + r);
+                            Log("guest login failed in page");
                         }
                     }
                     await Task.Delay(500);
@@ -368,7 +360,7 @@ namespace DofusFarm.Engine
         }
 
         /// <summary>Report whether the press actually reached the world.</summary>
-        private void WatchGuestLogin(string login)
+        private void WatchGuestLogin()
         {
             Task.Run(async () =>
             {
@@ -377,20 +369,20 @@ namespace DofusFarm.Engine
                     " var pd=window.gui&&window.gui.playerData;" +
                     " if(!pd) return 'no-data';" +
                     " var id=(pd.characterBaseInformations&&pd.characterBaseInformations.id)||pd.id;" +
-                    " if(id!=null&&id!==0) return 'id:'+id;" +
+                    " if(id!=null&&id!==0) return 'in-world';" +
                     " return 'waiting';" +
                     "}catch(e){return 'err:'+e;}})()";
                 for (int i = 0; i < 180 && !_closed; i++)
                 {
                     string r = UnquoteJs(await ExecuteScriptAsync(script, 2500));
-                    if (!string.IsNullOrEmpty(r) && r.StartsWith("id:", StringComparison.Ordinal))
+                    if (r == "in-world")
                     {
-                        Log("guest login: " + login + " reached the world (" + r + ")");
+                        Log("guest login: reached the world");
                         return;
                     }
                     await Task.Delay(1000);
                 }
-                Log("guest login: " + login + " never reached the world");
+                Log("guest login: never reached the world");
             });
         }
 

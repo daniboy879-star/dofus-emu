@@ -190,8 +190,7 @@ namespace DofusFarm
                 {
                     opts.AccountLogin = acc.Value.Key;
                     opts.AccountPassword = acc.Value.Value;
-                    Console.WriteLine("[DofusFarm.Linux] pool account for " + opts.InstanceId
-                        + ": " + acc.Value.Key + " (slot " + slot + ")");
+                    Console.WriteLine("[DofusFarm.Linux] configured account assigned to " + opts.InstanceId);
                 }
                 else
                 {

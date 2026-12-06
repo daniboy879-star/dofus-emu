@@ -371,7 +371,7 @@ namespace DofusFarm.UI
                 string python = ResolvePython();
                 if (string.IsNullOrEmpty(python))
                     throw new FileNotFoundException("The desktop app could not find a local Python interpreter.");
-                string directory = Path.Combine(_baseDir, "dofus-network");
+                string directory = Path.GetFullPath(Path.Combine(_baseDir, "dofus-network"));
                 var start = new ProcessStartInfo
                 {
                     FileName = python,
@@ -1129,9 +1129,7 @@ namespace DofusFarm.UI
                 // The instance's OWN file, never the shared fallback `StepLogFor` returns:
                 // attributing another client's reason to this one is the exact mistake
                 // this method exists to stop.
-                string path = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "DofusFarm", "autopilot." + instanceId + ".jsonl");
+                string path = Path.Combine(PlatformPaths.AppDataRoot, "autopilot." + instanceId + ".jsonl");
                 if (!File.Exists(path)) return null;
                 string tail = TailOf(path, 65536);
                 if (tail == null) return null;
@@ -1194,12 +1192,16 @@ namespace DofusFarm.UI
         /// <summary>The log one instance's loop writes: its own file when it has one.</summary>
         public static string StepLogFor(string instanceId)
         {
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DofusFarm");
-            if (string.IsNullOrEmpty(instanceId)) return Path.Combine(dir, "autopilot.jsonl");
-            string own = Path.Combine(dir, "autopilot." + instanceId + ".jsonl");
-            return File.Exists(own) ? own : Path.Combine(dir, "autopilot.jsonl");
+            string dir = PlatformPaths.AppDataRoot;
+            if (!string.IsNullOrEmpty(instanceId))
+            {
+                string own = Path.Combine(dir, "autopilot." + instanceId + ".jsonl");
+                if (File.Exists(own)) return own;
+            }
+            string shared = Path.Combine(dir, "autopilot.jsonl");
+            if (File.Exists(shared)) return shared;
+            string pythonLog = Path.Combine(PlatformPaths.TrajectoriesDirectory, "autopilot.jsonl");
+            return File.Exists(pythonLog) ? pythonLog : shared;
         }
 
         /// <summary>
@@ -2496,9 +2498,7 @@ namespace DofusFarm.UI
 
         public static string ReadLastStepLine()
         {
-            return ReadLastStepLine(Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DofusFarm", "autopilot.jsonl"));
+            return ReadLastStepLine(StepLogFor(null));
         }
 
         public static string ReadLastStepLine(string path)
