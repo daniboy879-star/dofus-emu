@@ -30,6 +30,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from agent.paths import app_data_root
+
 logger = logging.getLogger(__name__)
 
 # Higher wins a conflict. Same discipline as label weighting: a human correction
@@ -71,8 +73,7 @@ class KnowledgeStore:
     """Append-only fact log with an in-memory index and a compaction pass."""
 
     def __init__(self, path: Optional[Path] = None, ttl_days: float = DEFAULT_TTL_DAYS) -> None:
-        self.path = Path(path) if path else Path(
-            os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DofusFarm" / "knowledge.jsonl"
+        self.path = Path(path) if path else app_data_root() / "knowledge.jsonl"
         self.ttl = ttl_days * 86400.0
         self._facts: Dict[Tuple[str, str], Fact] = {}
         self._writes = 0

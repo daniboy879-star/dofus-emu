@@ -22,21 +22,16 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent.bridge import local_headers  # noqa: E402 - needs the path insert above
+from agent.bridge import bridge_port as _published_bridge_port, local_headers  # noqa: E402
+from agent.paths import app_data_root  # noqa: E402
 
 
 def state_dir() -> str:
-    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    return os.path.join(base, "DofusFarm")
+    return str(app_data_root())
 
 
 def bridge_port() -> int:
-    path = os.path.join(state_dir(), "bridge_port.txt")
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return int(f.read().strip() or 0)
-    except (OSError, ValueError):
-        return 0
+    return _published_bridge_port()
 
 
 def call(port: int, payload: dict, timeout: float = 20.0) -> dict:

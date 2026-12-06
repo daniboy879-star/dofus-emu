@@ -23,11 +23,12 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, Optional, Tuple
 
 from agent.schema import TOOLS
+from agent.paths import app_data_root
 
 logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_APP_DATA = Path(os.environ.get("DOFUS_APP_DATA_ROOT") or os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DofusFarm"
+DEFAULT_APP_DATA = app_data_root()
 DEFAULT_HUMAN = DEFAULT_APP_DATA / "verdicts_human.jsonl"
 _DEFAULT_CONFIDENCE_HUMAN = float(os.environ.get("DOFUS_CONFIDENCE_HUMAN", "1.0"))
 _DEFAULT_MODEL_MIN_CONF = float(os.environ.get("DOFUS_MODEL_MIN_CONFIDENCE", "0.5"))

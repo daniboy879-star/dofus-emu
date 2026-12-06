@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Optional
 
 from generated.contracts import validate_bridge_health
+from agent.paths import app_data_root
 
 logger = logging.getLogger(__name__)
 
@@ -51,25 +52,6 @@ def opener_for(url: str) -> urllib.request.OpenerDirector:
     except ValueError:
         host = ""
     return _LOCAL_OPENER if host in ("127.0.0.1", "localhost", "::1", "0.0.0.0") else _ENV_OPENER
-
-
-def app_data_root() -> Path:
-    """Per-user data directory, resolved the same way on every platform.
-
-    Matches .NET LocalApplicationData: %LOCALAPPDATA% on Windows, $XDG_DATA_HOME
-    (or ~/.local/share) on Linux. `DOFUS_APP_DATA_ROOT` overrides both sides.
-    """
-    explicit = os.environ.get("DOFUS_APP_DATA_ROOT", "").strip()
-    if explicit:
-        return Path(explicit)
-    local = os.environ.get("LOCALAPPDATA", "").strip()
-    if local:
-        return Path(local) / "DofusFarm"
-    if os.name == "nt":
-        return Path.home() / "AppData" / "Local" / "DofusFarm"
-    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
-    base = Path(xdg) if xdg else Path.home() / ".local" / "share"
-    return base / "DofusFarm"
 
 
 def state_dir() -> Path:

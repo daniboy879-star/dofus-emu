@@ -30,10 +30,12 @@ Kept dependency-free (stdlib only) so it runs in the embedded runtime.
 
 from __future__ import annotations
 
-import json, os, random, time, logging
+import json, random, time, logging
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from agent.paths import app_data_root
 
 logger = logging.getLogger(__name__)
 
@@ -157,8 +159,7 @@ class Controller:
                  seed: int = 0, state_key: Optional[str] = None) -> None:
         self.session = session
         self.state_key = state_key or session or "default"
-        self.state_dir = Path(state_dir) if state_dir else Path(
-            os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DofusFarm" / "controller"
+        self.state_dir = Path(state_dir) if state_dir else app_data_root() / "controller"
         self.max_retries = max_retries
         self.drift_to_replan = drift_to_replan
         self.failure_to_replan = failure_to_replan
