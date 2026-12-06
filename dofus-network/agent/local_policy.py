@@ -10,6 +10,7 @@ from pathlib import Path
 import threading
 
 from agent import features
+from agent.observe import flatten, recorded_objective
 
 
 BUNDLED_MODEL = Path(__file__).resolve().parents[1] / "models" / "tool_policy.onnx"
@@ -30,6 +31,15 @@ class PolicyUnavailable(RuntimeError):
 def encode_snapshot(snapshot: dict) -> list[float]:
     if not isinstance(snapshot, dict):
         raise ValueError("The snapshot must be a JSON object.")
+    if "state" not in snapshot and "objective" not in snapshot:
+        observation = snapshot.get("obs", snapshot)
+        if not isinstance(observation, dict):
+            raise ValueError("The recorded observation must be a JSON object.")
+        objective, level = recorded_objective(observation)
+        if objective is None:
+            raise ValueError("The snapshot needs an objective and state, or a recording with a current or ready objective.")
+        snapshot = {"objective": objective, "state": observation,
+                    "quest_level": level, "step_index": objective.get("step") or 0}
     objective = snapshot.get("objective")
     state = snapshot.get("state")
     if not isinstance(objective, dict) or not isinstance(state, dict):
@@ -45,6 +55,10 @@ def encode_snapshot(snapshot: dict) -> list[float]:
             raise ValueError("Each history entry needs a tool name and a boolean ok result.")
     if "inventory" in state and not isinstance(state["inventory"], dict):
         raise ValueError("state.inventory must be an object containing item counts.")
+    try:
+        state = flatten(state)
+    except TypeError as exc:
+        raise ValueError("The recorded inventory contains an invalid item ID.") from exc
     quest_level, step_index = snapshot.get("quest_level", 1), snapshot.get("step_index", 0)
     for number in (quest_level, step_index, context.get("streak", 0), *(
             state.get(key, 0) for key in ("level", "objectives_completed", "quests_completed",

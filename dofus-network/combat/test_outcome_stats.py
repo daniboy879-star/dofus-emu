@@ -8,10 +8,15 @@ from this implementation.
 
 from __future__ import annotations
 
+import io
+import json
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from combat.outcome_stats import (Tally, brier, brier_skill_score,
-                                  calibration_table, wilson_interval)
+                                  calibration_table, main, wilson_interval)
 
 
 class TestWilson(unittest.TestCase):
@@ -150,6 +155,17 @@ class TestLiveOutcomeRows(unittest.TestCase):
                 {"kind": "fight_outcome", "won": True}]
         self.assertEqual(Tally.from_outcome_rows(rows).games, 1)
 
+    def test_capture_verdicts_and_ledger_verdicts_share_a_tally(self):
+        rows = [
+            {"kind": "fight_outcome", "outcome": {"fight_id": 1, "won": True}},
+            {"kind": "fight_outcome", "outcome": {"fight_id": 2, "won": False}},
+            {"kind": "fight_outcome", "won": True},
+            {"kind": "fight_outcome", "won": None, "outcome": {"won": True}},
+            {"kind": "fight_outcome", "outcome": None},
+            {"kind": "fight_board", "outcome": {"won": True}},
+        ]
+        self.assertEqual(Tally.from_outcome_rows(rows), Tally(wins=2, losses=1, unresolved=2))
+
     def test_a_bare_ratio_is_not_reported(self):
         """13 of 13 must carry its interval, because 13/13 is not 100%."""
         tally = Tally.from_outcome_rows(self.rows(*[(True, None)] * 13))
@@ -163,6 +179,24 @@ class TestLiveOutcomeRows(unittest.TestCase):
         tally = Tally.from_outcome_rows(self.rows((None, "session_end")))
         self.assertIsNone(tally.win_rate)
         self.assertIn("no decided fight", tally.line())
+
+
+class TestOutcomeReport(unittest.TestCase):
+    def test_both_report_formats_print_a_result(self):
+        with TemporaryDirectory() as directory:
+            cases = [
+                ("capture.jsonl", {"kind": "fight_outcome", "outcome": {"won": True}},
+                 "1/1 decided fights won"),
+                ("benchmark.json", {"results": [{"network_score": 0.5}]}, "100.0% of games"),
+            ]
+            for filename, record, expected in cases:
+                with self.subTest(filename=filename):
+                    path = Path(directory) / filename
+                    path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+                    output = io.StringIO()
+                    with redirect_stdout(output):
+                        self.assertEqual(main(["--file", str(path)]), 0)
+                    self.assertIn(expected, output.getvalue())
 
 
 if __name__ == "__main__":

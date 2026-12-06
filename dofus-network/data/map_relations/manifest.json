@@ -1,15 +1,15 @@
 {
   "artifact": {
-    "bytes": 616799,
+    "bytes": 698425,
     "path": "map_relations.npz",
-    "sha256": "61c114087a027cfbe72330a37177832cd4618bc5fccc0c18de08b09f28a4e1c3"
+    "sha256": "24213ab05e3744edd90e78f849c259b9ae57559d9d0c94123e4fddbaf0f8e3f0"
   },
   "caveats": [
     "live labels are bandit feedback: only the asked border is labelled",
     "live border_stats are causal per segment, never whole-corpus",
     "score the live head leave-map-out; a random split hides the dest_indexed proxy (see agent/map_relations.py)"
   ],
-  "feature_order_hash": "a2e4001a2fca009e",
+  "feature_order_hash": "bd85b0fdac88c48b",
   "features": {
     "context_dim": 8,
     "context_names": [
@@ -17,7 +17,7 @@
       "ctx_target_indexed",
       "ctx_here_indexed",
       "ctx_exit_count",
-      "ctx_dist_here",
+      "ctx_dist_here_to_target",
       "ctx_obs_age_norm",
       "ctx_obs_carried",
       "ctx_any_reduces"
@@ -39,8 +39,8 @@
       "index_agrees",
       "dest_walk_known",
       "dest_known_map",
-      "dist_here",
-      "dist_dest",
+      "dist_here_to_target",
+      "dist_dest_to_target",
       "delta",
       "reduces",
       "is_route_first_hop",
@@ -52,14 +52,14 @@
       "border_fails_norm",
       "border_fail_rate"
     ],
-    "feature_order_hash": "a2e4001a2fca009e",
+    "feature_order_hash": "bd85b0fdac88c48b",
     "max_depth": 24
   },
   "graph": {
-    "candidates": 148859,
+    "candidates": 148833,
     "maps_indexed": 2703,
     "maps_with_edges": 2703,
-    "positive_candidates": 67995,
+    "positive_candidates": 67875,
     "samples": 40000,
     "samples_with_a_label": 40000
   },

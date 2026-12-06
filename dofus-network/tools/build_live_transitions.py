@@ -43,7 +43,7 @@ if str(REPO_ROOT) not in sys.path:
 from agent.features import (FEATURE_COUNT, objective_features,  # noqa: E402
                             objective_type)
 from agent.gate import VOLATILE_ARGS  # noqa: E402
-from agent.observe import flatten  # noqa: E402
+from agent.observe import flatten, recorded_objective  # noqa: E402
 from agent.verifier import (READ_ONLY_TOOLS, changed_keys)  # noqa: E402
 
 # The state keys that mean "the quest moved", as opposed to "something on screen ticked".
@@ -122,25 +122,6 @@ def _refusal(row: Dict[str, Any]) -> Optional[str]:
     if reason and text:
         return "%s: %s" % (reason, text)
     return str(reason or text or "refused")
-
-
-def _objective_of(before: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], int]:
-    quest_level = 0
-    active = before.get("quests_active")
-    if isinstance(active, list):
-        for entry in active:
-            if isinstance(entry, dict):
-                try:
-                    quest_level = int(entry.get("level") or 0)
-                except (TypeError, ValueError):
-                    quest_level = 0
-                break
-    obj = before.get("current_objective")
-    if not isinstance(obj, dict):
-        ready = before.get("ready_objectives")
-        if isinstance(ready, list):
-            obj = next((r for r in ready if isinstance(r, dict)), None)
-    return (obj if isinstance(obj, dict) else None), quest_level
 
 
 def _obs_kind(row: Dict[str, Any]) -> str:
@@ -487,7 +468,7 @@ def label_steps(segment: Dict[str, Any]) -> List[Dict[str, Any]]:
             error = refused
         ctx = {"streak": streak, "last_ok": last_ok, "last_tool": last_tool,
                "last_note": error or last_note, "obs_kind": _obs_kind(row)}
-        obj, quest_level = _objective_of(before or {})
+        obj, quest_level = recorded_objective(before or {})
         x = None
         x_source = None
         if isinstance(before, dict) and obj is not None:

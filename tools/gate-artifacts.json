@@ -156,23 +156,23 @@
     {
       "path": "dofus-network/data/transitions_v2/test.jsonl",
       "source": "lfs",
-      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
-      "sha256": "9f29c071d57ee262b9a4126478c95fd72922a9080847ddd1f8e61ff571673da0",
-      "size": 2420318
+      "commit": "42f64708a7d9858f077f379d3accf928f00fe190",
+      "sha256": "163d599b342bc6fa0d0b03d20b3ac9865bce9b2b495da9ade6a0f31a4c19e963",
+      "size": 2599421
     },
     {
       "path": "dofus-network/data/transitions_v2/train.jsonl",
       "source": "lfs",
-      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
-      "sha256": "99f1454ddec22852f22d89ad198d9b2e71d9b1f23555877c6afb828b4411a0ce",
-      "size": 16462361
+      "commit": "42f64708a7d9858f077f379d3accf928f00fe190",
+      "sha256": "9c3bc856d0178f0b48f9fe3158a37ba6a0da674bb71b24c17efd1e5415b28437",
+      "size": 16130780
     },
     {
       "path": "dofus-network/data/transitions_v2/val.jsonl",
       "source": "lfs",
-      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
-      "sha256": "4c77a9b875f2fd3ba61c97b798899af18e4209858e1a82d234bce8e58237fd85",
-      "size": 2381369
+      "commit": "42f64708a7d9858f077f379d3accf928f00fe190",
+      "sha256": "6212a0b6b5ef0f232bd479902244d1f75dd1fa3c5840849c5b47df179aee58e7",
+      "size": 2758808
     },
     {
       "path": "dofus-network/data/utterances/labelled.jsonl",
@@ -282,23 +282,23 @@
     {
       "path": "dofus-network/data/transitions_temporal/train.jsonl",
       "source": "lfs",
-      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
-      "sha256": "d10c0abc9436dd7622d388918e205a37cf1f2fbacd2c03f0287ff46cc8d8514b",
-      "size": 18134154
+      "commit": "42f64708a7d9858f077f379d3accf928f00fe190",
+      "sha256": "7c25248bcdd14077dbe98d8b45e58fb0bab7dedc1cd8d361bd26f3780feb0ded",
+      "size": 18276207
     },
     {
       "path": "dofus-network/data/transitions_temporal/val.jsonl",
       "source": "lfs",
-      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
-      "sha256": "9d1f5c98c5d5aae36fde4810e51774a8d703535476e8825c404f642196de74bc",
-      "size": 907992
+      "commit": "42f64708a7d9858f077f379d3accf928f00fe190",
+      "sha256": "14a4319f9a4dcbc1d6ece687e78081791294836b46b34cdf1bf6051acb47b77b",
+      "size": 1618652
     },
     {
       "path": "dofus-network/data/transitions_temporal/test.jsonl",
       "source": "lfs",
-      "commit": "cc0fb3074eaaafec67f45473248cc676889e10e6",
-      "sha256": "a9e35af42cd3cf23cab840b8153d52e0aa26e662a8674aa9f0e57a9eb55e81a9",
-      "size": 2221902
+      "commit": "42f64708a7d9858f077f379d3accf928f00fe190",
+      "sha256": "3fb418ba10a0785927cbeb00973f1e18daeb88a4827b93d048e2feab9baa745a",
+      "size": 1594150
     }
   ]
 }
