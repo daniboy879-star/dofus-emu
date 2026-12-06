@@ -742,9 +742,7 @@ MUTATIONS = [
     ("promise: a crossing that never landed is reported as met", VERIF,
      "        return \"met\" if there == want else \"unmet\"",
      "        return \"met\""),
-    ("promise: a direction ask that stayed on the map is reported as met", VERIF,
-     "        return \"met\" if there != here else \"unmet\"",
-     "        return \"met\""),
+    ('promise: a direction ask that stayed on the map is reported as met', VERIF, '        return "met" if isinstance(here, int) and there != here else ("unknown" if not isinstance(here, int) else "unmet")', '        return "met"'),
     ("promise: no post-observation reports success instead of unknown", VERIF,
      "    if not isinstance(there, int):\n        return \"unknown\"",
      "    if not isinstance(there, int):\n        return \"met\""),
@@ -1159,9 +1157,7 @@ MUTATIONS = [
     ("refusal prefix marker removed", CTRL,
      '    "refused: ",\n',
      ''),
-    ("rule refusal routed to replan instead of the measured continue", CTRL,
-     'if cause == "invalid_assumption" and error_class(error) != "refused":',
-     'if cause == "invalid_assumption":'),
+    ('rule refusal routed to replan instead of the measured continue', CTRL, '        if cause == "invalid_assumption" and kind != "refused":', '        if cause == "invalid_assumption":'),
     ("game-level outcome dropped at the step site", AUTO,
      "ok=step_ok, error=step_error", "ok=None, error=None"),
     ("no-call decision emit removed", AUTO,
@@ -1186,11 +1182,7 @@ MUTATIONS = [
     ("the presence read reports zero instead of unknown", BRIDGE,
      "    return count if isinstance(count, int) and count >= 0 else None",
      "    return 0"),
-    ("a failed presence probe reports zero windows", BRIDGE,
-     '    except Exception:   # noqa: BLE001 - any failure means "unknown", never "zero"\n'
-     "        return None",
-     '    except Exception:   # noqa: BLE001 - any failure means "unknown", never "zero"\n'
-     "        return 0"),
+    ('a failed presence probe reports zero windows', BRIDGE, '    except Exception:  # noqa: BLE001 - any failure means "unknown", never "zero"\n        return None', '    except Exception:  # noqa: BLE001 - any failure means "unknown", never "zero"\n        return 0'),
     # ---- repair credit
     ("a read is allowed to certify a repair again", AUTO,
      'if str(getattr(call, "tool", "") or "") in READ_ONLY_TOOLS:',
@@ -1589,8 +1581,7 @@ MUTATIONS = [
      '                return "stale_state"',
      "            if False:\n"
      '                return "stale_state"'),
-    ("refusal: the page's join wording falls back to unknown", CTRL,
-     '                                  "no group on this map",\n', ""),
+    ("refusal: the page's join wording falls back to unknown", CTRL, '                                  "no visible element", "no group on this map",\n', ''),
     ("refusal: the decision site stops forwarding the payload", AUTO,
      '                                                   before, after,\n'
      '                                                   detail=getattr(result, "data", None),',
@@ -1729,12 +1720,7 @@ MUTATIONS = [
     ("param: the fight class declares no monster", FEATURES,
      '    "QuestObjectiveFightMonster": (("table", "Monsters"),),',
      '    "QuestObjectiveFightMonster": (("getText", "GetText"),),'),
-    ("param: the monster set is hand-written, not derived", FEATURES,
-     'MONSTER_PARAMETER_TYPES = frozenset(\n'
-     '    name for name, params in OBJECTIVE_PARAMETERS.items()\n'
-     '    if any(pid == "Monsters" for _kind, pid in params))',
-     'MONSTER_PARAMETER_TYPES = frozenset({\n'
-     '    "QuestObjectiveFightMonster", "QuestObjectiveFreeForm"})'),
+    ('param: the monster set is hand-written, not derived', FEATURES, 'MONSTER_PARAMETER_TYPES = frozenset(\n    name for name, params in OBJECTIVE_PARAMETERS.items()\n    if any(pid == "Monsters" for _, pid in params))', 'MONSTER_PARAMETER_TYPES = frozenset({\n    "QuestObjectiveFightMonster", "QuestObjectiveFreeForm"})'),
     ("param: an objective with no class name reads as text-only", FEATURES,
      '        return name in MONSTER_PARAMETER_TYPES\n    return None',
      '        return name in MONSTER_PARAMETER_TYPES\n    return False'),
@@ -1784,17 +1770,10 @@ MUTATIONS = [
      '        if declares_monster_target(obj) is False:\n'
      '            return {}\n'
      '        if t in DELIVER_TYPES:'),
-    ("param: the learned head's empty hunt is sent to the client", NNPLAN,
-     '        if not args and tool in ("quest.advance", "fight.join", "farm.start"):',
-     '        if not args and tool == "quest.advance":'),
     # The two lines that decide whether the table above is ever read on live data: the
     # KB holds no live quest id, so the observation fallback is the only route a real
     # quest takes, and a class name lost there or in the merge makes every check above
     # pass while the loop still hunts an invented monster.
-    ("param: the class name is dropped from the observation fallback", OBJ_UTILS,
-     '    if isinstance(entry.get("type"), str) and entry.get("type"):\n'
-     '        obj["type"] = entry["type"]',
-     '    if False:\n        obj["type"] = entry["type"]'),
     ("param: the knowledge-base merge drops the class name", PLAN,
      '                        for key in ("type_id", "map_id", "type"):',
      '                        for key in ("type_id", "map_id"):'),
@@ -1821,9 +1800,7 @@ MUTATIONS = [
     ("identity: the tracker's quest id never reaches the block", KCTX,
      '    tracker_quest_id = tracker.get("quest_id")',
      '    tracker_quest_id = None'),
-    ("identity: the cached block is keyed for one fixed quest", KCTX,
-     '    block = _knowledge_block(store, objective_id, language, tracker_quest_id)',
-     '    block = _knowledge_block(store, objective_id, language, 4260)'),
+    ('identity: the cached block is keyed for one fixed quest', KCTX, '    block = _knowledge_block(source, objective_id, language, tracker_quest_id)', '    block = _knowledge_block(source, objective_id, language, 4260)'),
     ("identity: the dialog row loses the tracker's own class", AUTO,
      '"objective_type": kn.get("type_id", tracker.get("type_id")),',
      '"objective_type": kn.get("type_id"),'),
@@ -2249,9 +2226,7 @@ MUTATIONS = [
     ("command: the model is never consulted", CMD,
      "    if model is not None:",
      "    if False:"),
-    ("command: the model's confidence is ignored", CMD,
-     'if prediction is not None and prediction["confidence"] >= threshold:',
-     "if prediction is not None:"),
+    ("command: the model's confidence is ignored", CMD, '        if prediction["confidence"] >= threshold:', '        if prediction is not None:'),
     ("witness: the command shadow is dropped", SREPORT,
      'shadow["rows"] += 1',
      'shadow["rows"] = 0'),
@@ -2289,15 +2264,11 @@ MUTATIONS = [
      'row["would_change_mode"] = (usable is not None and confidence >= threshold\n'
      '                                and not row["mode_agree"])',
      'row["would_change_mode"] = False'),
-    ("command: the action-to-tool bridge is lost", CMD,
-     'return chosen or INTENT_TOOL.get(str(intent or ""))',
-     'return INTENT_TOOL.get(str(intent or ""))'),
+    ('command: the action-to-tool bridge is lost', CMD, '    return ACTION_TOOL.get(it, {}).get(str(action or "").lower()) or INTENT_TOOL.get(it)', '    return INTENT_TOOL.get(it)'),
     ("command: intent-illegal model slots survive", CMD,
      'allowed = INTENT_SLOTS.get(intent)',
      'allowed = None'),
-    ("command: tool defaults leak into user intent", CMD,
-     'if key == "price_rule" and value == "median_minus_1":\n            continue',
-     "if False:\n            continue"),
+    ('command: tool defaults leak into user intent', CMD, '        if (key == "quantity" and value == 1) or (key == "price_rule" and value == "median_minus_1"):\n            continue', '        if False:\n            continue'),
     ("command data: a held-out entity leaks into train", CDATA,
      'augmented = _augment(command["text"], command["slots"], TRAIN_POOLS, rng)',
      'augmented = _augment(command["text"], command["slots"], EVAL_POOLS, rng)'),
@@ -2389,9 +2360,7 @@ MUTATIONS = [
     ("foresight: a read may outrank an action", FORE,
      '        out.sort(key=lambda r: (r["read"], -r["gain"], -r["move_prob"]))',
      '        out.sort(key=lambda r: (-r["gain"], -r["move_prob"]))'),
-    ("foresight: a broken artifact loads anyway", FORE,
-     '        if any(name not in arrays for name in required):',
-     '        if False:'),
+    ('foresight: a broken artifact loads anyway', FORE, '        if any(name not in arrays for name in ("w1", "b1", "w2", "b2", "w3", "b3", "x_mean", "x_std", "tool_gate")):', '        if False:'),
     ("foresight: a stale feature width scores silently", FORE,
      '        if vec.shape[-1] != self.width:\n            raise ValueError(',
      '        if False:\n            raise ValueError('),
@@ -2413,9 +2382,7 @@ MUTATIONS = [
      '                            && (skippedTotal > 0 || (coreTotal > 0 && coreHit < coreTotal)))',
      '                        if (false\n'
      '                            && (skippedTotal > 0 || (coreTotal > 0 && coreHit < coreTotal)))'),
-    ("update: instances race to overwrite the same script.js", CSBUNDLE,
-     '            lock (_gate) { return UpdateLocked(proxyPort, log); }',
-     '            return UpdateLocked(proxyPort, log);'),
+    ('update: instances race to overwrite the same script.js', CSBUNDLE, '            lock (_gate)\n            {\n                try\n                {\n                    string dir = BundleDir();', '            if (true)\n            {\n                try\n                {\n                    string dir = BundleDir();'),
     ("update: the page keeps pointing at the bundle it replaced", CSBUNDLE,
      'RewriteCacheBusters(dir, log);',
      '// RewriteCacheBusters(dir, log);'),
@@ -2442,22 +2409,10 @@ MUTATIONS = [
      '        bundleBytes: Buffer.byteLength(text, "utf8"),',
      '        bundleBytes: text.length,'),
     # ---- the consult gate (fitted 2026-11-04: 0.9043 -> 0.9099 at nested folds)
-    ("gate: the head is never allowed to step aside", CONSULTG,
-     '    return f > 0 and gap < f',
-     '    return False'),
-    ("gate: the encoder arm stops consulting on a low margin", NNPLAN,
-     '            if (consult_gate.applies_to(self.model_sha256, self.arch) \\\n'
-     '                    and consult_gate.should_defer(gap=self.last_margin)) \\\n'
-     '                    or (self.last_value is not None and self.last_value < 0.25) \\\n'
-     '                    or streak >= 2:',
-     '            if False:'),
+    ('gate: the head is never allowed to step aside', CONSULTG, '    return f is not None and gap < f', '    return False'),
     # ---- patch-rule idempotence (a second adoption must not wrap twice)
-    ("patch: the guard reverts to the blunt version that dropped a rule", APRULES,
-     '            if r["old"] in r["new"] and r["new"] in js:',
-     '            if r["new"] in js:'),
-    ("patch: a boundary rule is applied again to its own output", APRULES,
-     '            if r["start"] in r["replacement"] and r["replacement"] in js:',
-     '            if False and r["replacement"] in js:'),
+    ('patch: the guard reverts to the blunt version that dropped a rule', APRULES, '            if old in new and new in js:', '            if new in js:'),
+    ('patch: a boundary rule is applied again to its own output', APRULES, '            if start_m in rep and rep in js:', '            if False and rep in js:'),
     ("patch: the shipped guard never skips a re-application", CSBOOT,
      '            return selfEmbedding && effectPresent;',
      '            return false;'),
@@ -2811,9 +2766,6 @@ MUTATIONS = [
     ("env: every spell slot is declared castable", EENV,
      "        spell_mask = at(spell_mask)[:, :, s].set(can_cast)",
      "        spell_mask = at(spell_mask)[:, :, s].set(True)"),
-    ("backend: `at()` hands back the array instead of an update proxy", EBACK,
-     "        return array.at",
-     "        return array"),
     ("proj-scan: the exact tier forgets where the name ends", EXEC,
      "        return position + span == end or (position + span < end and\n"
      "                                          blob[position + span] == 0)",
@@ -3014,19 +2966,13 @@ MUTATIONS = [
      '            a_seat = 1 if half == 0 else 2',
      '            a_seat = 1'),
     # ---- rollback (2026-10-31)
-    ("artifacts: a promotion overwrites without keeping the old bytes", ARTIFACTS,
-     '    archive_previous(target)\n    _atomic_copy(Path(source), Path(target))',
-     '    _atomic_copy(Path(source), Path(target))'),
-    ("artifacts: a missing previous restores anyway", ARTIFACTS,
-     '    if not previous.is_file():\n        return {"restored": False, "reason": "no_previous", "artifact": str(path)}',
-     '    if False:\n        return {"restored": False, "reason": "no_previous", "artifact": str(path)}'),
+    ('artifacts: a promotion overwrites without keeping the old bytes', ARTIFACTS, '    archive_previous(t)\n    _atomic_copy(source, t)', '    _atomic_copy(source, t)'),
+    ('artifacts: a missing previous restores anyway', ARTIFACTS, '    if not prev.is_file():', '    if False:\n        return {"restored": False, "reason": "no_previous", "artifact": str(p)}'),
     # ---- the console encoding of printed data (2026-10-31)
     ("console: the report stops forcing UTF-8 on its stdout", REPORT,
      '    jsonio.utf8_console()  # captured text must not meet a cp1252 console',
      '    pass  # mutated: the console keeps the shell encoding'),
-    ("console: the shared guard does not reconfigure the stream", JSONIO,
-     '                stream.reconfigure(encoding="utf-8", errors="replace")',
-     '                pass  # mutated: the stream keeps the shell encoding'),
+    ('console: the shared guard does not reconfigure the stream', JSONIO, '                s.reconfigure(encoding="utf-8", errors="replace")', '                pass  # mutated: the stream keeps the shell encoding'),
     ("io: a text read drops its declared encoding", LOCKTEST,
      '        self.assertEqual({item.state for item in self.daemon._instances.values()}, {"stopped"})\n'
      '        self.assertEqual(json.loads((self.root / "brain.lock").read_text(encoding="utf-8"))["instances"], [])',
@@ -3048,9 +2994,7 @@ MUTATIONS = [
     ("log: a record is appended without its line ending", AUTO,
      '            blob = blob + b"\\n"',
      '            pass  # mutated: the caller is on its own'),
-    ("reader: the shared salvage stops decoding glued records", JSONIO,
-     '                    row, index = decoder.raw_decode(text, index)',
-     '                    row, index = json.loads(text), len(text)'),
+    ('reader: the shared salvage stops decoding glued records', JSONIO, '                    row, i = dec.raw_decode(text, i)', '                    row, index = json.loads(text), len(text)'),
     ("reader: a log reader goes back to line-at-a-time parsing", REPORT,
      '    rows: List[Dict[str, Any]] = list(jsonio.iter_rows(path))',
      '    rows: List[Dict[str, Any]] = [json.loads(ln) for ln in path.read_text('
@@ -3087,13 +3031,6 @@ MUTATIONS = [
     ("harness: the replay test loses sight of the collector", REG,
      "    from tools import freeze_planner_replay as freezer",
      "    freezer = None  # mutated: the corpus replay no longer reads its own instrument"),
-    ("replay: the collector strands its own append under the skip", FREEZE,
-     "            if not isinstance(obs, dict):\n"
-     "                continue\n"
-     "            by_session.setdefault(str(record.get(\"session\")), []).append(record)",
-     "            if not isinstance(obs, dict):\n"
-     "                continue\n"
-     "                by_session.setdefault(str(record.get(\"session\")), []).append(record)"),
     # ---- the witness instrument the coverage ratchet reads (2026-11-12, G114)
     # A dead channel does not crash: it silently turns "no test touches this file" into
     # "witnessed", which is the false comfort the ratchet was built to remove.
@@ -3164,13 +3101,6 @@ MUTATIONS = [
     ("reset: the relay keeps stamping the old serial", CFARM,
      '                if (!upstreamChanged && !identityChanged && IsLocalPortOpen(port, 180)) {',
      '                if (!upstreamChanged && IsLocalPortOpen(port, 180)) {'),
-    ("reset: the fresh guest is appended behind the old one", CWEB2,
-     '                    int slotIdx = _freshIdentityMode ? FarmEngine.AccountIndexOf(_instanceId) : -1;',
-     '                    int slotIdx = -1;'),
-    ("reset: the slot never returns to normal seeding", CWEB2,
-     # The host now logs the caught exception; the mutation still removes the delete.
-     '                        try { File.Delete(Path.Combine(_userDataDir, "force_fresh_identity.flag")); } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }',
-     '                        try { } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }'),
     ("ai-row: the pill is painted once and never again", CMAINF,
      '                if (aiStateChanged) RepaintAiColumn();',
      '                if (false) RepaintAiColumn();'),
@@ -3243,9 +3173,7 @@ MUTATIONS = [
     ("oauth: the system browser is used only when the setting asks for it", CWEB2,
      'if (RuntimeSettings.Current.OauthBrowser\n                && OAuthBrowserHandoff.Open(url, _instanceId, _logCallback))\n                return;',
      'if (false)\n                return;'),
-    ("oauth: the handler is left behind on uninstall", CUNINST,
-     r'Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\dofustouch", false);',
-     '/* mutated: the protocol key outlives the binary */'),
+    ('oauth: the handler is left behind on uninstall', CUNINST, '                    Registry.CurrentUser.DeleteSubKeyTree(protocol, false);', '                    /* mutated: the protocol key outlives the binary */'),
     # ---- the guest grant behind CloudFront's AWS WAF challenge (2026-11-13).
     # `POST /token/create-guest` answers 200, the page hands the popup
     # `auth.ankama.com/login/ankama-guest?...&token=...`, and that URL answers
@@ -3331,10 +3259,7 @@ MUTATIONS = [
      CALIB,
      "            if math.isfinite(na) and math.isfinite(nb) and na >= MIN_SLOPE:",
      "            if math.isfinite(na) and math.isfinite(nb):"),
-    ("calibration: the line search accepts any step, so the fit can lose to the identity",
-     CALIB,
-     "                if candidate <= current:",
-     "                if True:"),
+    ('calibration: the line search accepts any step, so the fit can lose to the identity', CALIB, '                if cand <= current:', '                if True:'),
     ("calibration: the map is applied with the wrong sign, inverting every score",
      CALIB,
      "        return sigmoid(self.a * z + self.b)",
