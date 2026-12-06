@@ -157,7 +157,7 @@ namespace DofusUninstall
                 cleanup.ArgumentList.Add("-NoProfile");
                 cleanup.ArgumentList.Add("-NonInteractive");
                 cleanup.ArgumentList.Add("-Command");
-                cleanup.ArgumentList.Add("try { [Diagnostics.Process]::GetProcessById([int]$env:DF_UNINSTALL_PID).WaitForExit() } catch {} ; [IO.File]::Delete($env:DF_UNINSTALL_TEMP)");
+                cleanup.ArgumentList.Add("try { [Diagnostics.Process]::GetProcessById([int]$env:DF_UNINSTALL_PID).WaitForExit() } catch { Write-Debug $_.Exception.Message }; [IO.File]::Delete($env:DF_UNINSTALL_TEMP)");
                 cleanup.Environment["DF_UNINSTALL_PID"] = Environment.ProcessId.ToString();
                 cleanup.Environment["DF_UNINSTALL_TEMP"] = path;
                 using var process = Process.Start(cleanup);
