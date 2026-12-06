@@ -321,9 +321,11 @@ jobs:
 
       # The separate desktop-build job validates publication. Keep the historical
       # regression job for the wider Windows-only runtime probes as well.
+      - name: Prepare verified regression fixtures
+        run: python tools/prepare_gate_fixtures.py --artifacts --map-corpus --fetch
+
       - name: Gate (agent.regression, Windows)
         run: |
-          python tools/prepare_gate_fixtures.py --artifacts --map-corpus --fetch
           python dofus-network/tools/gate.py `
             --strict `
             --only regression `

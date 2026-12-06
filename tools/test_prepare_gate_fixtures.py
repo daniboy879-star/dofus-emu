@@ -1,6 +1,8 @@
 """Integrity/overwrite tests for preparation, separate from model quality tests."""
 import hashlib
+import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -11,6 +13,23 @@ class ArtifactPreparationTests(unittest.TestCase):
     def item(self, data):
         return {"path": "data/fixture.txt", "sha256": hashlib.sha256(data).hexdigest(),
                 "size": len(data)}
+
+    def test_transition_fixture_pins_match_the_tracked_splits(self):
+        root = Path(__file__).resolve().parent.parent
+        manifest = json.loads((root / "tools/gate-artifacts.json").read_text(encoding="utf-8"))
+        items = {item["path"]: item for item in manifest["artifacts"]}
+        for corpus in ("transitions_v2", "transitions_temporal"):
+            for split in ("train", "val", "test"):
+                path = f"dofus-network/data/{corpus}/{split}.jsonl"
+                with self.subTest(path=path):
+                    item = items[path]
+                    # The index retains the pointer even after LFS hydrates the working copy.
+                    pointer = subprocess.check_output(["git", "show", f":{path}"], cwd=root)
+                    self.assertEqual(pointer.decode("ascii").splitlines(), [
+                        "version https://git-lfs.github.com/spec/v1",
+                        f"oid sha256:{item['sha256']}",
+                        f"size {item['size']}",
+                    ])
 
     def test_wrong_bytes_fail_before_any_runtime_file_is_created(self):
         with tempfile.TemporaryDirectory() as directory:
