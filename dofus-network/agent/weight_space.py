@@ -83,11 +83,15 @@ def load_sidecar(path: Path = BASE_SIDECAR) -> Dict[str, Any]:
 
 
 def feature_names() -> List[str]:
-    return ["f%d" % i for i in range(42)]
+    from agent.features import FEATURE_NAMES
+    return list(FEATURE_NAMES)
 
 
 def feature_names_for(width: Optional[int]) -> List[str]:
-    return ["f%d" % i for i in range(width or 42)]
+    names = feature_names()
+    if width is None:
+        return names
+    return names[:width] + [f"history_{i}" for i in range(width - len(names))]
 
 
 def onnx_tensor_shapes(path: Path = BASE_ONNX) -> List[Tuple[str, Tuple[int, ...]]]:
@@ -122,14 +126,13 @@ def inventory(onnx_path: Path = BASE_ONNX, sidecar_path: Path = BASE_SIDECAR) ->
     sidecar_features = sidecar.get("features", 0)
     sidecar_tools = sidecar.get("tools", [])
     sidecar_params = sidecar.get("params", params)
-    feature_names = [f"f{i}" for i in range(sidecar_features)]
     return {
         "onnx": str(onnx_path),
         "sha256": sha256_file(onnx_path) if onnx_path.is_file() else None,
         "tensors": shapes,
         "params": params,
         "features": sidecar_features,
-        "feature_names": feature_names,
+        "feature_names": sidecar.get("feature_names", feature_names_for(sidecar_features)),
         "tools": sidecar_tools,
         "sidecar": str(sidecar_path),
         "sidecar_params": sidecar_params,
@@ -139,21 +142,20 @@ def inventory(onnx_path: Path = BASE_ONNX, sidecar_path: Path = BASE_SIDECAR) ->
 
 def export_manifest(onnx_path: Path = BASE_ONNX, sidecar_path: Path = BASE_SIDECAR) -> Dict[str, Any]:
     """Export ONNX initializers -> a readable JSON manifest."""
-    import numpy as np
     try:
         import onnx
         model = onnx.load(str(onnx_path))
-        init = {i.name: i for i in model.graph.initializer}
+        initializers = model.graph.initializer
     except Exception:
-        init = {}
+        initializers = []
     tensors = []
-    for name, tensor in sorted(init.items()):
+    for tensor in initializers:
         arr = onnx.numpy_helper.to_array(tensor)
         tensors.append({
-            "name": name,
+            "name": tensor.name,
             "shape": list(arr.shape),
             "dtype": str(arr.dtype),
-            "values": arr.flatten().tolist(),
+            "values": arr.tolist(),
         })
     sidecar = {}
     if sidecar_path.is_file():
@@ -169,12 +171,14 @@ def export_manifest(onnx_path: Path = BASE_ONNX, sidecar_path: Path = BASE_SIDEC
     arch = sidecar.get("arch", base.get("arch", "mlp"))
     features = sidecar.get("features", base.get("features", 42))
     tools = sidecar.get("tools", base.get("tools", []))
-    params = sidecar.get("params", base.get("params", 0))
-    fn = sidecar.get("feature_names", base.get("feature_names", [f"f{i}" for i in range(features)]))
+    params = (sum(math.prod(t["shape"]) for t in tensors) if tensors
+              else sidecar.get("params", base.get("params", 0)))
+    fn = sidecar.get("feature_names", base.get("feature_names", feature_names_for(features)))
     return {
         "kind": MANIFEST_KIND, "version": MANIFEST_VERSION,
         "base": {
             "sha256": sha256_file(onnx_path) if onnx_path.is_file() else None,
+            "sidecar_sha256": sha256_file(sidecar_path) if sidecar_path.is_file() else None,
             "arch": arch,
             "history": sidecar.get("history", base.get("history", {})),
             "features": features,
@@ -317,14 +321,19 @@ def forward(weights: Dict[str, Any], x) -> Any:
 
 def read_val_rows(path: Optional[Path] = None) -> List[Dict[str, Any]]:
     """Read validation rows from the tool SFT val.jsonl."""
-    target = Path(path) if path is not None else DEFAULT_VAL
+    return _read_evaluation_corpus(Path(path) if path is not None else DEFAULT_VAL)[0]
+
+
+def _read_evaluation_corpus(path: Path) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Hash exactly the bytes used to construct this replay, including line endings."""
     rows: List[Dict[str, Any]] = []
-    with open(target, "r", encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
-            if line:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for line in handle:
+            digest.update(line)
+            if line.strip():
                 rows.append(json.loads(line))
-    return rows
+    return rows, {"rows": len(rows), "sha256": digest.hexdigest()}
 
 
 def _softmax(logits) -> Any:
@@ -566,45 +575,42 @@ def apply_edits(weights: Dict[str, Any], edits: list[Dict[str, Any]]) -> Tuple[D
 def check_pin(val_path: Path | None = None,
               pin_path: Path | None = None) -> Dict[str, Any]:
     """Check whether a provenance pin matches the current validation corpus."""
-    import json
-    target = Path(val_path) if val_path is not None else DEFAULT_VAL
-    rows = read_val_rows(target)
-    identity = corpus_identity(rows)
-
-    reasons: list[str] = []
-    match = True
-
-    if pin_path is None or not Path(pin_path).is_file():
+    pin_file = Path(pin_path) if pin_path is not None else PROVENANCE_PATH
+    if not pin_file.is_file():
         return {"pinned": False, "match": False, "reason": "pin file not found",
                 "reasons": ["pin file not found"]}
 
     try:
-        pin = json.loads(Path(pin_path).read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+        pin = json.loads(pin_file.read_text(encoding="utf-8"))
+        if not isinstance(pin, dict) or not isinstance(pin.get("corpus"), dict):
+            raise ValueError("missing corpus in pin")
+    except (ValueError, OSError):
         return {"pinned": False, "match": False, "reason": "pin file unreadable",
                 "reasons": ["pin file unreadable"]}
 
-    pin_corpus = pin.get("corpus", {})
-    pin_rows = pin_corpus.get("rows")
-    pin_sha = pin_corpus.get("sha256")
-
-    if pin_rows is not None and pin_rows != identity["rows"]:
-        match = False
-        reasons.append(f"rows drifted: pin={pin_rows}, current={identity['rows']}")
-    if pin_sha is not None and pin_sha != identity["sha256"]:
-        match = False
+    try:
+        rows, identity = _read_evaluation_corpus(Path(val_path) if val_path is not None else DEFAULT_VAL)
+    except (OSError, ValueError) as exc:
+        return {"pinned": True, "match": False, "reason": "corpus unreadable",
+                "reasons": [f"corpus unreadable: {exc}"]}
+    reasons = []
+    expected = pin["corpus"]
+    if expected.get("rows") != identity["rows"]:
+        reasons.append(f"rows drifted: pin={expected.get('rows')}, current={identity['rows']}")
+    digest = identity["sha256"]
+    # Earlier local pins hashed canonical JSON rows. Shipped and new pins hash the file.
+    if "manifest_sha256" in pin and "base" not in pin:
+        digest = corpus_identity(rows)["sha256"]
+    if expected.get("sha256") != digest:
         reasons.append("corpus sha256 drifted")
-
-    return {"pinned": match, "match": match,
-            "reason": "pin matches" if match else "corpus drifted",
-            "reasons": reasons}
+    return {"pinned": True, "match": not reasons, "corpus": identity,
+            "reason": "corpus drifted" if reasons else "pin matches", "reasons": reasons}
 
 
-def corpus_identity(rows: List[Dict[str, Any]] | None = None) -> Dict[str, Any]:
-    """Compute a corpus identity (row count + sha256) for validation rows."""
-    import hashlib
-    if rows is None:
-        rows = read_val_rows()
+def corpus_identity(rows: List[Dict[str, Any]] | Path | str | None = None) -> Dict[str, Any]:
+    """Identify exact file bytes, or canonical JSON for an in-memory list of rows."""
+    if rows is None or isinstance(rows, (str, Path)):
+        return _read_evaluation_corpus(Path(rows) if rows is not None else DEFAULT_VAL)[1]
     h = hashlib.sha256()
     for row in rows:
         h.update(json.dumps(row, sort_keys=True).encode("utf-8"))
@@ -667,34 +673,77 @@ def gate_decision(base: Dict[str, Any], cand: Dict[str, Any],
 
 def paired_bootstrap(base: List[bool], cand: List[bool],
                      n_bootstrap: int = 1000, seed: int = 0) -> Dict[str, Any]:
-    """Paired bootstrap confidence interval for accuracy difference."""
+    """Paired interval for candidate minus baseline. A gain must exceed zero."""
     import numpy as np
+    before = np.asarray(base, dtype=bool)
+    after = np.asarray(cand, dtype=bool)
+    if before.ndim != 1 or before.shape != after.shape or not before.size:
+        return {"comparable": False, "rows": min(before.size, after.size), "significant": False}
+    delta = after.astype(float) - before.astype(float)
     rng = np.random.default_rng(seed)
-    n = len(base)
-    diffs: list[float] = []
-    gained = 0
-    lost = 0
-    for i in range(n):
-        if cand[i] and not base[i]:
-            gained += 1
-        if base[i] and not cand[i]:
-            lost += 1
-    for _ in range(n_bootstrap):
-        idx = rng.integers(0, n, size=n)
-        base_correct = sum(1 for i in idx if base[int(i)])
-        cand_correct = sum(1 for i in idx if cand[int(i)])
-        diffs.append(cand_correct / n - base_correct / n)
-    diffs_arr = np.asarray(diffs)
-    ci_lo = float(np.percentile(diffs_arr, 2.5))
-    ci_hi = float(np.percentile(diffs_arr, 97.5))
-    significant = ci_lo > 0 or ci_hi < 0
+    samples = [delta[rng.integers(0, delta.size, size=delta.size)].mean()
+               for _ in range(n_bootstrap)]
+    lo, hi = np.percentile(samples, [2.5, 97.5])
     return {
-        "lo": ci_lo,
-        "hi": ci_hi,
-        "significant": significant,
-        "gained": gained,
-        "lost": lost,
+        "comparable": True, "rows": len(delta), "delta": float(delta.mean()),
+        "lo": float(lo), "hi": float(hi), "significant": bool(lo > 0),
+        "gained": int((after & ~before).sum()), "lost": int((before & ~after).sum()),
     }
+
+
+def candidate_verdict(cand_onnx: Path, val: Path = DEFAULT_VAL, *,
+                      reference_onnx: Optional[Path] = None,
+                      include_details: bool = False) -> Dict[str, Any]:
+    """Compare two local graphs on the exact same split without changing either graph."""
+    candidate = Path(cand_onnx)
+    reference = Path(reference_onnx) if reference_onnx is not None else BASE_ONNX
+    try:
+        pin = json.loads(PROVENANCE_PATH.read_text(encoding="utf-8"))
+        pinned_base = (pin.get("base") or {}).get("onnx_sha256") or pin.get("manifest_sha256")
+        if sha256_file(BASE_ONNX) != pinned_base:
+            return {"error": "base model sha256 differs from provenance pin"}
+    except (OSError, ValueError, AttributeError):
+        return {"error": "baseline or provenance pin unreadable", "pin": str(PROVENANCE_PATH)}
+
+    rows, corpus = _read_evaluation_corpus(Path(val))
+    if not rows:
+        return {"error": "validation corpus is empty"}
+    if Path(val).resolve() == DEFAULT_VAL.resolve():
+        checked = check_pin()
+        if not checked["match"] or checked["corpus"] != corpus:
+            return {"error": "corpus differs from provenance pin", "pin": checked}
+
+    ref_sidecar = reference.with_suffix(".json")
+    if not ref_sidecar.is_file():
+        ref_sidecar = BASE_SIDECAR
+    cand_sidecar = candidate.with_suffix(".json")
+    base = export_manifest(reference, ref_sidecar)
+    cand = export_manifest(candidate, cand_sidecar if cand_sidecar.is_file() else ref_sidecar)
+    if cand["base"]["tools"] != base["base"]["tools"]:
+        return {"error": "candidate tool order differs from the reference"}
+
+    cand_eval = score_artifact(cand, rows, candidate, corpus_sha256=corpus["sha256"],
+                               return_correct=True)
+    base_eval = score_artifact(base, rows, reference, corpus_sha256=corpus["sha256"],
+                               return_correct=True)
+    accuracy = paired_bootstrap(base_eval["_correct"], cand_eval["_correct"])
+    optimal = paired_bootstrap(base_eval["_optimal_correct"], cand_eval["_optimal_correct"])
+    fields = ("rows", "val_accuracy", "optimal", "macro_f1", "macro_f1_common", "ece")
+    base_tools, candidate_tools = set(base_eval["reachable_tools"]), set(cand_eval["reachable_tools"])
+    result = {
+        "candidate": str(candidate), "candidate_sha256": cand["base"]["sha256"],
+        "reference": str(reference), "reference_sha256": base["base"]["sha256"],
+        "arch": cand["base"].get("arch") or "mlp", "params": cand["base"].get("params"),
+        "corpus": corpus, "base": {k: base_eval[k] for k in fields},
+        "candidate_metrics": {k: cand_eval[k] for k in fields},
+        "paired": accuracy, "paired_optimal": optimal, "decision": cand_eval["decision"],
+        "reachable": {"count": len(candidate_tools), "gained": sorted(candidate_tools - base_tools),
+                      "lost": sorted(base_tools - candidate_tools)},
+        "gate": gate_decision(base_eval, cand_eval, paired=accuracy, paired_optimal=optimal),
+    }
+    if include_details:
+        result.update(_base_eval=base_eval, _candidate_eval=cand_eval)
+    return result
 
 
 def pin_provenance(out: Path | None = None) -> Dict[str, Any]:
@@ -702,13 +751,14 @@ def pin_provenance(out: Path | None = None) -> Dict[str, Any]:
     import json
     import time
     manifest = export_manifest()
-    rows = read_val_rows()
-    identity = corpus_identity(rows)
+    rows, identity = _read_evaluation_corpus(DEFAULT_VAL)
+    model_sha = manifest["base"]["sha256"]
     record = {
         "version": 1,
         "created_at": time.time(),
         "corpus": identity,
-        "manifest_sha256": sha256_file(BASE_ONNX) if BASE_ONNX.is_file() else None,
+        "manifest_sha256": model_sha,
+        "base": {"onnx_sha256": model_sha},
         "metrics": score_artifact(manifest, rows),
     }
     if out is not None:

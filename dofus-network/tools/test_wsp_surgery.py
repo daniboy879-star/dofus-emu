@@ -80,6 +80,25 @@ def toy_onnx(folder):
 
 
 class MicroscopeScoreboardTests(unittest.TestCase):
+    def test_pin_uses_exact_corpus_bytes_and_accepts_older_local_pins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp) / "val.jsonl"
+            pin = Path(tmp) / "pin.json"
+            corpus.write_bytes(b'{"y":0}\r\n')
+            pin.write_text(json.dumps({"base": {}, "corpus": ws.corpus_identity(corpus)}),
+                           encoding="utf-8")
+            self.assertTrue(ws.check_pin(corpus, pin)["match"])
+            corpus.write_bytes(b'{"y":0}\n')
+            self.assertFalse(ws.check_pin(corpus, pin)["match"])
+            legacy = {"manifest_sha256": "fixture", "corpus": ws.corpus_identity([{"y": 0}])}
+            pin.write_text(json.dumps(legacy), encoding="utf-8")
+            self.assertTrue(ws.check_pin(corpus, pin)["match"])
+
+    def test_paired_regression_cannot_count_as_an_improvement(self):
+        result = ws.paired_bootstrap([True] * 40, [False] * 40)
+        self.assertFalse(result["significant"])
+        self.assertLess(result["hi"], 0.0)
+
     def test_raw_dump_preserves_numbers_row_order_and_model(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
