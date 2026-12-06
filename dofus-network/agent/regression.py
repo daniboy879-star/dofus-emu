@@ -5354,7 +5354,8 @@ def test_bundle_updater() -> None:
           and "the original script was restored" in src,
           "the candidate must not remain live when the complete bundle still fails validation")
     check("the updater promotes its pristine backup atomically",
-          "InstallScriptBackup(stagedBackupPath" in src
+          "InstallScriptBackup(stagedScript, stagedBackup," in src
+          and "changes.Add(BundleRelease.Backup)" in src
           and "File.Copy(source, candidate, false)" in src
           and "ReplaceFileAtomically(candidate, target)" in src
           and "File.Copy(stagedBackupPath, Path.Combine(dir" not in src,
@@ -5372,7 +5373,7 @@ def test_bundle_updater() -> None:
     check("the update transaction is single-flight",
           "lock (_gate)" in src,
           "Launch All runs one updater per instance over the same script.js")
-    stamp_at = src.find("File.WriteAllText(stampPath")
+    stamp_at = src.find("BundleRelease.Commit(dir, changes)")
     restamp_at = src.find("RewriteCacheBusters(dir, log);", stamp_at) if stamp_at >= 0 else -1
     check("the asset URLs are re-stamped after an adoption",
           stamp_at >= 0 and restamp_at > stamp_at,
@@ -5406,7 +5407,7 @@ def test_bundle_updater() -> None:
           "ASSET_MISSING is the vendor's reason too, so a single bad boot cannot tell our patch "
           "from Ankama's CDN -- that is what the watch list is for")
     check("the bundle identity is read from one place",
-          'if (m.Groups[1].Value == "build/script.js") return m.Groups[2].Value;' in src,
+          'BundleRelease.ReadReceipt(dir, null).TryGetValue("build/script.js",' in src,
           "the arming side and the answering side must name the build the same way")
 
     form = ROOT / "desktop" / "WebView2ClientForm.cs"
@@ -5600,6 +5601,7 @@ class Probe {
 }
 '''
     bundle_sources = [
+        ROOT / "desktop" / "BundleRelease.cs",
         ROOT / "desktop" / "PlatformPaths.cs",
         ROOT / "desktop" / "clientbundle.cs",
         ROOT / "desktop" / "BootState.cs",
