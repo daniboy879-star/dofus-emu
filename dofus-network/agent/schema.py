@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CAPABILITIES_FILE = REPO_ROOT / "data" / "capabilities.json"
@@ -627,17 +627,6 @@ def save_capabilities(path: Path = CAPABILITIES_FILE) -> None:
                           "directive": s.directive, "returns": s.returns, "read_only": s.read_only, "moves": s.moves,
                           "lists": s.lists, "params": s.params} for s in TOOLS],
     }, ensure_ascii=False, indent=1), encoding="utf-8")
-
-
-def add_capability(spec: ToolSpec, path: Path = CAPABILITIES_FILE) -> int:
-    """Append a capability at runtime. Returns its index in the action head."""
-    global TOOLS, TOOLS_BY_NAME
-    if spec.name in TOOLS_BY_NAME:
-        raise ValueError(f"capability {spec.name!r} already exists")
-    TOOLS = list(TOOLS) + [spec]
-    TOOLS_BY_NAME = {s.name: s for s in TOOLS}
-    save_capabilities(path)
-    return len(TOOLS) - 1
 
 
 TOOLS_BY_NAME: Dict[str, ToolSpec] = {spec.name: spec for spec in TOOLS}

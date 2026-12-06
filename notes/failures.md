@@ -293,3 +293,21 @@ pending an exit.
 >>>>>>> Stashed changes
 =======
 >>>>>>> Stashed changes
+
+Addendum 11 (same day): rules->model shrink slice 1. dialog_policy:
+deleted dead discrete rules _needs_travel/_travel_bias (zero callers;
+the scorer's fact block now also carries the DiscoverMap case the old
+rule had: verified travel_probability==1.0 for a DiscoverMap objective
+with no map_id); elemental-build choice deduplicated into one
+_elemental_matching helper used by both rank_dialog sites (primary +
+tie-break). planner: start-refusal retirement consolidated into
+_retire_start (both sites; plan-loop site now also records
+_start_refused, aligning code with its own comment). Net LOC:
+dialog_policy 565->546, planner 4851->4859 (helper ahead of site
+dedupe), combined -11 with two duplicated rule expressions removed.
+Offline smoke: elemental primary picks earth for a strength build;
+DiscoverMap/other-map travel facts = 1.0. Full regression gate result
+PENDING (background run sh_24d0c7d56001i6CKHkChR5Q6pJ at time of writing;
+do not cite as passed until it completes). Next candidates: NNPlanner
+deterministic fallback paths (planner_nn.py) duplicating QuestPlanner
+rules, consult_gate floor coverage (model-first where margin allows).

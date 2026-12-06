@@ -248,14 +248,3 @@ def child_for_objective(objective: Optional[Dict[str, Any]],
     return None
 
 
-def next_goal(stack: PlanStack, objective: Optional[Dict[str, Any]],
-              observation: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Return the active goal after one observation, pushing a child if needed."""
-    child = child_for_objective(objective, observation)
-    if child is not None:
-        stack.push(child["kind"], child.get("args"), parent="objective")
-        return stack.top().as_dict() if stack.top() else None
-    if stack.top() is None and objective:
-        stack.push("objective", {"objective_id": objective.get("objective_id"),
-                                 "quest_id": objective.get("quest_id")})
-    return stack.top().as_dict() if stack.top() else None

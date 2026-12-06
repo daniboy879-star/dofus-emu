@@ -7,7 +7,6 @@ Extracted to reduce regression.py's size and improve separation of concerns.
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -58,40 +57,6 @@ def _find_csharp_compiler() -> Optional[List[str]]:
         if csc.exists():
             return [str(csc)]
     return None
-
-
-def _builder_host_sources(build_cs: Path) -> List[str]:
-    """The host's .cs files, read out of builder/build.cs.
-
-    The builder is the authority on what DofusFarm.exe is made of; this gate only
-    borrows its answer. Parsing is deliberately narrow -- `Path.Combine(desktopDir,
-    "X.cs")` is the only shape the list uses -- so a reformat that changes the
-    shape returns an empty list and the gate says so instead of silently
-    compiling a subset.
-    """
-    try:
-        text = build_cs.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
-    # Only the host's list. build.cs also compiles setup.exe and uninstall.exe
-    # from their own `Path.Combine(desktopDir, ...)` blocks, and taking those too
-    # produced `Duplicate 'AssemblyCompany' attribute` -- a gate failure that says
-    # nothing about the host.
-    start = text.find("var farmSources")
-    if start < 0:
-        return []
-    end = text.find("};", start)
-    if end < 0:
-        return []
-    names: List[str] = []
-    for match in re.finditer(
-            r'Path\.Combine\(\s*desktopDir\s*,((?:\s*"[^"]+"\s*,?)+)\s*\)',
-            text[start:end]):
-        parts = re.findall(r'"([^"]+)"', match.group(1))
-        name = "/".join(parts)
-        if name not in names:
-            names.append(name)
-    return names
 
 
 def _empty_catch_count(sources: List[Path]) -> Tuple[int, List[Tuple[str, int]]]:

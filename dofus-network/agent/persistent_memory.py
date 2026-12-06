@@ -105,24 +105,6 @@ def context_key(context: Optional[Tuple]) -> str:
     return _SEP.join("" if part is None else str(part) for part in context)
 
 
-def parse_key(key: str) -> Tuple:
-    if not key:
-        return (None, None, None, None)
-    parts = key.split(_SEP)
-    out: List[Any] = []
-    for part in parts:
-        if part == "":
-            out.append(None)
-        else:
-            try:
-                out.append(int(part))
-            except ValueError:
-                out.append(part)
-    while len(out) < 4:
-        out.append(None)
-    return tuple(out[:4])
-
-
 class PersistentMemory(ActionMemory):
     """`ActionMemory` plus a cross-session record of dead ends and solutions."""
 

@@ -49,7 +49,7 @@ from __future__ import annotations
 import hashlib
 from collections import deque
 from functools import lru_cache
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -365,17 +365,6 @@ def _scaled(distance: Optional[int]) -> float:
     if distance is None:
         return -1.0
     return min(1.0, float(distance) / _DIST_SCALE)
-
-
-def feature_row_for(
-    here: Any,
-    target: Any,
-    exit_row: Any,
-    **kwargs: Any,
-) -> Optional[List[float]]:
-    """Convenience for a single border; None when the row is unusable."""
-    rows, _context, _cands = build(here, target, [exit_row], **kwargs)
-    return rows[0] if rows else None
 
 
 def describe() -> Dict[str, Any]:

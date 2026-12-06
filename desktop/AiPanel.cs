@@ -112,12 +112,9 @@ namespace DofusFarm.UI
         private static readonly int SentinelPort = DofusFarm.Engine.NetworkSettings.BrainPort;
         private bool _brainHadInstances;
         private string _idleTrainingUnavailableReason;
-        // This is the *net daemon*, a different service from the sentinel above, so
-        // it keeps its own override -- but the default is derived rather than
-        // written out, which leaves the port audit no literal to flag.
-        private static readonly int BrainPort =
-            int.TryParse(Environment.GetEnvironmentVariable("DOFUS_NET_DAEMON_PORT") ?? "", out var _bp) && _bp > 0
-                ? _bp : DofusFarm.Engine.NetworkSettings.NetDaemonPort;
+        // This is the agent/net daemon, separate from the sentinel. The port and
+        // environment override live in NetworkSettings so every desktop caller agrees.
+        private static readonly int BrainPort = DofusFarm.Engine.NetworkSettings.NetDaemonPort;
 
         // How long a stop may take to appear in the daemon's own active set before the
         // host says so instead of pretending. A step is normally a second or three and a

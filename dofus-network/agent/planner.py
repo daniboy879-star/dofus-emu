@@ -23,8 +23,6 @@ from __future__ import annotations
 import logging
 logger = logging.getLogger(__name__)
 
-import json
-
 import os
 
 import random
@@ -50,16 +48,12 @@ from agent.features import (CRAFT_TYPES, DELIVER_TYPES, FIGHT_TYPES,  # noqa: E4
                             KILL_TYPES, MAP_TYPES, OBJECTIVE_TYPES,
                             ObsTracker, TALK_TYPES,
                             _params, declares_monster_target, direction_hint,
-                            known_map, map_graph, map_walk, required_map,
+                            known_map, map_graph, map_walk, required_map,  # map_walk: patch target (regression patches planner.map_walk)
                             route_distance, route_first_hop, travel_hops)
-from agent.map_utils import (
-    cell_distance as _cell_distance,
-    groups_here as _groups_here,
-    map_interactives as _map_interactives,
-    map_npcs as _map_npcs,
-    sealed_borders as _sealed_borders,
-    visible_target as _visible_target,
-)
+# agent.map_utils helpers are imported at their staticmethod call sites
+# (_groups_here/_visible_target/_map_npcs/_map_interactives/_cell_distance/
+# _sealed_borders below); module-level aliases here shadowed nothing and
+# were removed as orphans.
 
 from agent.planner_utils import (
     _farm_target,
@@ -81,7 +75,7 @@ from agent.planner_utils import (
     ROUTE_STEP_LIMIT,
     SPAWN_WAIT_PASSES,
     START_ATTEMPT_LIMIT,
-    args_for_tool,
+    args_for_tool,  # noqa: F401  (re-exported: tools/bench_quest_policies imports it from here)
     catalog_objectives,
     client_quest_ids,
     dialog_offer,
@@ -2743,12 +2737,11 @@ class QuestPlanner:
         entries = self._open_objectives(obs)
 
         gate: Optional[Tuple[int, int, Dict[str, Any]]] = None
-        gate_target = 0
         for qid, oid, obj in entries:
             target = self._level_gate_target(obj)
             if target is None or level >= target:
                 continue
-            gate, gate_target = (qid, oid, obj), target
+            gate = (qid, oid, obj)
             break
         if gate is None:
             return None

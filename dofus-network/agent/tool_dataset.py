@@ -29,20 +29,17 @@ Usage (from ``dofus-network``)::
 
 from __future__ import annotations
 
-import argparse
-import hashlib
 import json
 import logging
 import sys
-from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from agent.schema import TOOL_SCHEMA, validate_call  # noqa: E402
+from agent.schema import TOOL_SCHEMA, validate_call  # noqa: E402,F401 -- validate_call re-exported for ai/build_core_sft
 
 logger = logging.getLogger(__name__)
 
@@ -126,10 +123,6 @@ def _canonical(value: Any) -> str:
 
 def _norm_goal(goal: str) -> str:
     return " ".join(str(goal).lower().split())
-
-
-def _example_id(goal: str, tool: str, args: Dict[str, Any]) -> str:
-    return hashlib.sha1(f"{_norm_goal(goal)}\x1f{tool}\x1f{_canonical(args)}".encode("utf-8")).hexdigest()[:16]
 
 
 def _obs_first(*values: Any) -> Any:

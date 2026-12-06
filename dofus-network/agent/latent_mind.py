@@ -72,10 +72,6 @@ def symlog(value: float) -> float:
     return math.copysign(math.log1p(abs(float(value))), float(value))
 
 
-def symlog_inv(value: float) -> float:
-    return math.copysign(math.expm1(abs(float(value))), float(value))
-
-
 def two_hot_decode(probs: np.ndarray, scale: float = SYMLOG_SCALE) -> np.ndarray:
     centers = np.linspace(-scale, scale, probs.shape[-1])
     return np.copysign(np.expm1(np.abs(probs @ centers)), probs @ centers)

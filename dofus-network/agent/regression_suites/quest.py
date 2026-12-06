@@ -235,13 +235,9 @@ def test_objective_parameter_table() -> None:
           and "return sorted(candidates, key=score, reverse=True)" in nn_src)
     # The four declaration guards live in the planner's planning route and
     # argument builder (`agent/planner.py`, `agent/planner_utils.py`).
-    # `agent.objective_utils` is a compatibility shim; include it so the count
-    # stays stable if a guard moves back there.
-    from agent import objective_utils as objective_module
     from agent import planner_utils as planner_utils_module
     monster_src = (inspect.getsource(planner_module)
-                   + inspect.getsource(planner_utils_module)
-                   + inspect.getsource(objective_module))
+                   + inspect.getsource(planner_utils_module))
     check("both monster routes consult the declaration",
           monster_src.count("declares_monster_target(obj) is False") == 4,
           monster_src.count("declares_monster_target(obj) is False"))

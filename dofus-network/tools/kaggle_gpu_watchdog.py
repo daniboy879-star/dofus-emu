@@ -95,6 +95,9 @@ def main():
     p.add_argument("--no-gpu", action="store_true")
     p.add_argument("--machine-shape", default="NvidiaTeslaT4")
     args = p.parse_args()
+    if args.poll_interval > args.queue_timeout:
+        p.error("--poll-interval must not exceed --queue-timeout, or the first "
+                "poll already past the hang threshold")
 
     # Kaggle rejects slugs longer than ~32 characters with a 400 on SaveKernel.
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%H%M%S")

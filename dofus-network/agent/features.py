@@ -497,11 +497,6 @@ FEATURE_NAMES: List[str] = (
 FEATURE_COUNT = len(FEATURE_NAMES)
 
 
-def objective_features_world(state: Dict[str, Any]) -> List[float]:
-    from agent.world_context import world_feature_vector
-    return world_feature_vector(state)
-
-
 # --- decision-history block (opt-in; shipped 42-wide head stays 42) -------
 
 HISTORY_STEPS = 8

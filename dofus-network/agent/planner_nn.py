@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from agent.planner import QuestPlanner
-from agent.policy_replay import PolicyReplay, ToolBiasTracker, apply_tool_bias
+from agent.policy_replay import PolicyReplay
+from agent.policy_replay import ToolBiasTracker, apply_tool_bias  # noqa: F401  (re-exported: test_calibration / tools/test_fit_tool_bias import them from here)
 
 logger = logging.getLogger(__name__)
 
@@ -117,14 +118,18 @@ class NNPlanner(QuestPlanner, PolicyReplay):
         return sorted(candidates, key=score, reverse=True)
 
     def _obs_to_features(self, obs: Dict[str, Any], step_idx: int = 0) -> List[float]:
-        """Build a 42-dim feature vector from an observation dict.
+        """Build the deployed tool-policy model's 42-dim feature vector.
 
-        Mirrors the live featuriser in ``agent/features.py``: one-hot encodings
-        for objective type, map context, and combat state, plus continuous
-        player stats (HP ratio, kamas, level, AP/MP, etc.).
+        Layout is PINNED by the shipped artifact (tool_policy_31.onnx /
+        tool_policy.onnx): indices 0-15 objective type by raw type id, 16-23
+        zone, 24-33 player stats, 34-41 tool hints. ``features.py``'s
+        ``objective_features`` is also 42 wide but a DIFFERENT layout
+        (OBJECTIVE_TYPES order + quest-level/step/history slots) feeding the
+        local-policy head; swapping featurisers without retraining the
+        artifact would silently permute its inputs. Unifying the two means
+        retraining tool_policy on the features.py layout first -- until then
+        this duplication is load-bearing, not drift.
         """
-        import numpy as np
-
         feats = [0.0] * 42
 
         # --- one-hot: objective type (indices 0-15) ---

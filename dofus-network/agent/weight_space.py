@@ -22,14 +22,10 @@ legality and safety stay in code; a weight edit may only re-rank legal tools.
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import math
-import shutil
 import sys
-import time
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import logging
@@ -77,11 +73,6 @@ def model_by_sha(prefix: str, root: Optional[Path] = None) -> Optional[Path]:
     return None
 
 
-def load_sidecar(path: Path = BASE_SIDECAR) -> Dict[str, Any]:
-    with open(path) as f:
-        return json.load(f)
-
-
 def feature_names() -> List[str]:
     from agent.features import FEATURE_NAMES
     return list(FEATURE_NAMES)
@@ -92,16 +83,6 @@ def feature_names_for(width: Optional[int]) -> List[str]:
     if width is None:
         return names
     return names[:width] + [f"history_{i}" for i in range(width - len(names))]
-
-
-def onnx_tensor_shapes(path: Path = BASE_ONNX) -> List[Tuple[str, Tuple[int, ...]]]:
-    try:
-        import onnx
-        model = onnx.load(str(path))
-        init = {i.name: i for i in model.graph.initializer}
-        return [(name, tuple(i.dims)) for name, i in init.items()]
-    except Exception:
-        return []
 
 
 def inventory(onnx_path: Path = BASE_ONNX, sidecar_path: Path = BASE_SIDECAR) -> Dict[str, Any]:
@@ -210,13 +191,6 @@ def _get(values: Any, index: Sequence[int]) -> float:
     for i in index:
         cur = cur[i]
     return float(cur)
-
-
-def _set(values: Any, index: Sequence[int], new_value: float) -> None:
-    cur = values
-    for i in index[:-1]:
-        cur = cur[i]
-    cur[index[-1]] = float(new_value)
 
 
 def validate_manifest(manifest: Dict[str, Any]) -> List[str]:

@@ -75,6 +75,24 @@ The import refuses to overwrite an existing private memory file. An operator who
 - Modes: auto (default), wireproxy (bin\warp\wireproxy.exe → SOCKS5, no Windows routing), warp (system WARP via warp-cli, takes over all routing), custom (upstream= or proxies.txt round-robin), direct (IP exposed)
 - Measured: TCP proxy works; WARP blocked on this host; supervisor re-probes and switches same day
 
+### Runtime path
+
+1. `MainForm` initializes the WebView2 backend, starts the C# proxy supervisor, and binds the loopback agent bridge. Each client instance gets an isolated WebView2 profile and a Go relay on its instance port.
+2. The agent bridge receives Python tool directives at `/directive`, checks the shared local bearer secret, selects the requested client instance, and invokes `window.__agentDirective(...)` in that page. The bridge publishes its actual port in `%LOCALAPPDATA%\DofusFarm\bridge_port.txt`; consumers must read that file because the default port can be occupied.
+3. When AI starts, `AiPanel` launches `dofus-network/run_brain.py` as a loopback observation and preview service. `run_brain.py` adds `--brain`; `agent.serve` maps that flag to observation-only mode, where `/agent/observe` and `/agent/preview` are available but live control and `/brain/start` are rejected. Although `agent.brain_daemon.BrainDaemon` implements multi-instance control, this service entrypoint does not construct or attach one.
+4. Therefore, the current live autopilot path is the desktop fallback: one `run_autopilot.py` child per selected instance. Each child sends directives through the C# bridge and records its own trajectory. The observation/preview service is not the process running those live loops.
+
+### Local service ports
+
+| Service | Default | Override | Role |
+| --- | ---: | --- | --- |
+| Per-instance Go relay | 8880 + slot | `network.ini` / `DOFUS_BASE_PORT` | WebView2 network traffic |
+| Sentinel | 8890 | `DOFUS_BRAIN_PORT` | Sentinel health and command endpoints |
+| C# agent bridge | 8893 | `DOFUS_BRIDGE_BASE_PORT` or `DOFUS_BRIDGE_PORTS` | Python-to-WebView2 directives; actual port is published in `bridge_port.txt` |
+| Python agent observation/preview service | 8895 | `DOFUS_NET_DAEMON_PORT` | Observation, preview, and service status |
+
+The desktop agent and bridge processes use the per-user `DofusFarm` data directory for their shared secret and runtime state. The Node service under `server/` is a separate loopback testbed; its documented gate status says it is not yet wire-compatible with the Dofus Touch 1.75 login and map flow.
+
 ## 4. Relay
 - Go binary: HTTP CONNECT proxy with CONNECT support, asset cache in asset_cache/ (hard-linked mirror at files/<host>/<path>, negative cache for 403/404, neighbour-map prefetch, graph crawler, mods rules.json)
 - Fail-closed: dials refused with error when upstream dead, not retried direct; -allow-direct is opt-out and logs every fire

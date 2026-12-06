@@ -76,7 +76,7 @@ def literals(text: str, name: str) -> list[tuple[str, str]]:
         for match in COMPILE.finditer(text):
             relative = match.group(1).replace("\\", "/")
             found.append((str((Path(name).parent / relative).resolve().relative_to(REPO)).replace("\\", "/"), relative))
-    # `_builder_host_sources`' docstring spells the shape as `"X.cs"`. A stem with
+    # build.cs spells its entries as `"X.cs"`. A stem with
     # no lowercase letter is a placeholder, not a filename -- every tracked .cs
     # file here has one, including `Ini.cs`.
     return [(path, literal) for path, literal in found

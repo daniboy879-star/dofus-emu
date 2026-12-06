@@ -195,8 +195,3 @@ def parse_command(text: str, model: Any = None, threshold: float = 0.55) -> Dict
                     logger.debug("[commands] Slot grounding failed, using fallback slots: %s", exc)
             return {"text": text, "lang": _lang(text), "intent": prediction["intent"], "slots": slots, "source": "model", "confidence": prediction["confidence"]}
     return rule_parse(text)
-
-
-def command_row(command: Dict[str, Any]) -> Dict[str, Any]:
-    """The row the loop logs so a prompt and its outcome can be paired later."""
-    return {"kind": "command", "text": command.get("text"), "lang": command.get("lang"), "intent": command.get("intent"), "slots": command.get("slots") or {}, "source": command.get("source"), "confidence": command.get("confidence")}

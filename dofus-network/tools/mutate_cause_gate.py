@@ -58,7 +58,6 @@ PLAN = ROOT / "agent" / "planner.py"
 PLAN_UTILS = ROOT / "agent" / "planner_utils.py"
 NAV_UTILS = ROOT / "agent" / "navigation_utils.py"
 AUTO_UTILS = ROOT / "agent" / "autopilot_utils.py"
-OBJ_UTILS = ROOT / "agent" / "objective_utils.py"
 COMMON = ROOT / "agent" / "regression_suites" / "common.py"
 EXEC = ROOT / "agent" / "executor.py"
 # Not REPORT: that name is rebound to session_report.py below, the same

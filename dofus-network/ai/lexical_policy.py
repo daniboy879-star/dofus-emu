@@ -264,7 +264,7 @@ class LexicalCommandPolicy:
             v = model.predict(x)[0]
         except Exception:                        # noqa: BLE001 - a bad field guess is dropped, not fatal
             return None
-        # scikit-learn hands back numpy scalars; command_row() and the trajectory logs json.dumps() the
+        # scikit-learn hands back numpy scalars; the trajectory logs json.dumps() the
         # slots, and np.str_ is not serialisable. Coerce at the boundary, not in the caller.
         return v.item() if hasattr(v, "item") else (v if isinstance(v, (str, int, float, bool)) or v is None
                                                     else str(v))

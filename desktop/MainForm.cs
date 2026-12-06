@@ -241,10 +241,9 @@ namespace DofusFarm.UI
         private Label _netLive;
         private WF.Timer _netLiveTimer;
         private int _netBusy;
-        // Same port as AiPanel.BrainPort, restated because that const is private to another
-        // class. If the two ever part, the file fallback still paints the pipeline's last real
-        // report -- the pill goes amber, it does not lie green.
-        private static readonly int NetDaemonPort = int.TryParse(Environment.GetEnvironmentVariable("DOFUS_NET_DAEMON_PORT") ?? "", out var _ndp) && _ndp > 0 ? _ndp : (8800 + 95);
+        // Shared source of truth with AiPanel and NetworkSettings. The pill can
+        // still fall back to the pipeline's last report if this service is down.
+        private static readonly int NetDaemonPort = NetworkSettings.NetDaemonPort;
         private bool _aiPushedRunning;
         // Per-instance badge state: the id is the client, the bool is whether ITS
         // loop was running the last time we told it.
