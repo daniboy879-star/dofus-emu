@@ -29,6 +29,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Linq;
+using System.Text.Json;
 using System.Text;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
@@ -344,7 +346,30 @@ namespace DofusFarm.Engine
         /// </summary>
         internal static bool SelfHeal(string dir, Action<string> log)
         {
-            lock (_gate) { return SelfHealLocked(dir, log); }
+            lock (_gate)
+            {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return SelfHealLocked(dir, log);
+                try
+                {
+                    using (var lease = BundleRelease.Lock(dir, readOnlyIfIdle: true))
+                    {
+                        if (lease == null)
+                        {
+                            CheckLocalPaths(dir);
+                            bool valid = Validate(dir, out var why);
+                            if (!valid) log?.Invoke("[UPDATER] read-only bundle needs repair: " + why);
+                            return valid;
+                        }
+                        RecoverRelease(dir);
+                        return SelfHealLocked(dir, log);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    log?.Invoke("[UPDATER] bundle recovery failed: " + ex.Message);
+                    return false;
+                }
+            }
         }
 
         private static bool SelfHealLocked(string dir, Action<string> log)
@@ -589,8 +614,13 @@ namespace DofusFarm.Engine
                         string rel = m.Groups[2].Value;
                         if (rel.StartsWith("http", StringComparison.OrdinalIgnoreCase)
                             || rel.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return m.Value;
-                        string abs = Path.Combine(dir, rel.Replace('/', Path.DirectorySeparatorChar));
-                        if (!File.Exists(abs)) return m.Value;
+                        string abs;
+                        try
+                        {
+                            abs = BundleRelease.Target(dir, rel);
+                            if (!File.Exists(abs)) return m.Value;
+                        }
+                        catch (InvalidDataException) { return m.Value; }
                         string stamp;
                         try { stamp = Sha10(abs); } catch { return m.Value; }
                         string want = string.Format("{0}=\"{1}?v={2}\"", m.Groups[1].Value, rel, stamp);
@@ -600,7 +630,13 @@ namespace DofusFarm.Engine
                     });
                 if (changed > 0)
                 {
-                    File.WriteAllText(html, stamped, new UTF8Encoding(false));
+                    string candidate = html + ".candidate-" + Guid.NewGuid().ToString("N");
+                    try
+                    {
+                        File.WriteAllText(candidate, stamped, new UTF8Encoding(false));
+                        ReplaceFileAtomically(candidate, html);
+                    }
+                    finally { TryDeleteFile(candidate); }
                     log?.Invoke(string.Format(
                         "[UPDATER] asset URLs re-stamped per file: {0} reference(s), bundle {1}",
                         changed, Sha10(script)));
@@ -664,12 +700,8 @@ namespace DofusFarm.Engine
             {
                 string dir = BundleDir();
                 if (dir == null) return "";
-                string p = Path.Combine(dir, "client_version.json");
-                if (!File.Exists(p)) return "";
-                foreach (Match m in Regex.Matches(File.ReadAllText(p),
-                             "\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\""))
-                    if (m.Groups[1].Value == "build/script.js") return m.Groups[2].Value;
-                return "";
+                return BundleRelease.ReadReceipt(dir, null).TryGetValue("build/script.js", out var stamp)
+                    ? stamp : "";
             }
             catch { return ""; }
         }
@@ -807,78 +839,139 @@ namespace DofusFarm.Engine
 
         public static event Action<string> OnBundleUpdated;
 
-        /// <summary>
-        /// Fast check comparing local client_version.json against Ankama CDN manifest.json.
-        /// Takes ~100 ms; downloads only ~150 bytes (manifest.json).
-        /// </summary>
+        private static void RecoverRelease(string dir)
+        {
+            BundleRelease.Recover(dir);
+            CheckLocalPaths(dir);
+        }
+
+        private static void CheckLocalPaths(string dir)
+        {
+            // The legacy repair and cache code works on these fixed local names.
+            foreach (string name in new[] { "build/script.js", BundleRelease.Backup,
+                         "build/styles-native.css", "standalone.html", "index.html" })
+                BundleRelease.Target(dir, name);
+        }
+
+        private static Dictionary<string, string> FetchManifest(WebClient wc, string server)
+        {
+            string json = DownloadString(wc, server + "/manifest.json");
+            try { return BundleRelease.ParseManifest(json); }
+            catch (Exception ex) when (ex is JsonException || ex is InvalidDataException)
+            {
+                throw new InvalidDataException("Invalid remote manifest: " + ex.Message, ex);
+            }
+        }
+
+        private static bool HasAsset(string dir, string name)
+        {
+            string file = BundleRelease.Target(dir, name);
+            if (Directory.Exists(file)) throw new IOException("Asset is a directory: " + name);
+            if (!File.Exists(file)) return false;
+            if (name == "build/script.js") return IsUsableScript(file, out _);
+            if (new FileInfo(file).Length < (name == "build/styles-native.css" ? 200 : 1)) return false;
+            string extension = Path.GetExtension(name);
+            if (extension.Equals(".html", StringComparison.OrdinalIgnoreCase)
+                || extension.Equals(".htm", StringComparison.OrdinalIgnoreCase)
+                || extension.Equals(".xhtml", StringComparison.OrdinalIgnoreCase)) return true;
+            using var stream = new StreamReader(file, Encoding.UTF8, true, 512);
+            char[] buffer = new char[256];
+            int count = stream.Read(buffer, 0, buffer.Length);
+            string head = new string(buffer, 0, count).TrimStart();
+            return !Regex.IsMatch(head, @"^<(?:!doctype\s+html\b|html\b)", RegexOptions.IgnoreCase);
+        }
+
+        private static List<string> ChangedFiles(string dir, Dictionary<string, string> release,
+                                                  Dictionary<string, string> known)
+        {
+            var changed = new List<string>();
+            foreach (var entry in release)
+            {
+                bool present = HasAsset(dir, entry.Key);
+                if (!present || !known.TryGetValue(entry.Key, out var current) || current != entry.Value)
+                    changed.Add(entry.Key);
+            }
+            return changed;
+        }
+
+        /// <summary>Read only the remote manifest and compare every listed local asset.</summary>
         public static bool CheckForCdnUpdate(int proxyPort, out string currentVersion, out string latestVersion, Action<string> log = null)
         {
             currentVersion = "";
             latestVersion = "";
-            try
+            lock (_gate)
             {
-                string dir = BundleDir();
-                if (dir == null) return false;
-
-                string stampPath = Path.Combine(dir, "client_version.json");
-                if (File.Exists(stampPath))
+                try
                 {
-                    foreach (Match m in Regex.Matches(File.ReadAllText(stampPath),
-                                 "\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\""))
+                    string dir = BundleDir();
+                    if (dir == null) return false;
+                    using (var lease = BundleRelease.Lock(dir, readOnlyIfIdle: true))
+                    using (var wc = new TimedWebClient { TimeoutMs = 7000 })
                     {
-                        if (m.Groups[1].Value == "build/script.js")
-                            currentVersion = m.Groups[2].Value;
+                        if (lease != null) RecoverRelease(dir);
+                        else CheckLocalPaths(dir);
+                        if (proxyPort > 0) wc.Proxy = new WebProxy("http://127.0.0.1:" + proxyPort);
+                        wc.Agent = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36";
+                        wc.Encoding = Encoding.UTF8;
+                        string server = "https://" + NetworkSettings.For().LoginHost;
+                        var release = FetchManifest(wc, server);
+                        var known = BundleRelease.ReadReceipt(dir, log);
+                        var changed = ChangedFiles(dir, release, known);
+                        string name = changed.Count != 0 ? changed[0]
+                            : release.ContainsKey("build/script.js") ? "build/script.js" : release.Keys.First();
+                        currentVersion = known.TryGetValue(name, out var token) && HasAsset(dir, name) ? token : "";
+                        latestVersion = release[name];
+                        if (changed.Count == 0)
+                        {
+                            if (!known.Keys.Any(key => !release.ContainsKey(key))) return false;
+                            log?.Invoke("[UPDATER] the local receipt includes assets retired from the manifest");
+                            return true;
+                        }
+                        log?.Invoke("[UPDATER] CDN update detected for " + string.Join(", ", changed));
+                        return true;
                     }
                 }
-
-                using (var wc = new TimedWebClient { TimeoutMs = 7000 })
+                catch (Exception ex)
                 {
-                    if (proxyPort > 0) wc.Proxy = new WebProxy("http://127.0.0.1:" + proxyPort);
-                    wc.Agent = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36";
-                    wc.Encoding = Encoding.UTF8;
-
-                    string server = "https://" + NetworkSettings.For().LoginHost;
-                    string manifest = DownloadString(wc, server + "/manifest.json");
-                    foreach (Match m in Regex.Matches(manifest,
-                                 "\"filename\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"version\"\\s*:\\s*\"([^\"]+)\""))
-                    {
-                        if (m.Groups[1].Value == "build/script.js")
-                            latestVersion = m.Groups[2].Value;
-                    }
+                    log?.Invoke("[UPDATER] CDN check failed: " + ex.Message);
+                    return false;
                 }
-
-                if (!string.IsNullOrEmpty(latestVersion) && !string.Equals(currentVersion, latestVersion, StringComparison.Ordinal))
-                {
-                    log?.Invoke(string.Format("[UPDATER] CDN update detected: script.js {0} -> {1}", currentVersion, latestVersion));
-                    return true;
-                }
-                return false;
-            }
-            catch (Exception ex)
-            {
-                log?.Invoke("[UPDATER] CDN check notice: " + ex.Message);
-                return false;
             }
         }
 
         public static int EnsureUpToDate(int proxyPort, Action<string> log)
         {
-            lock (_gate) { return UpdateLocked(proxyPort, log); }
+            lock (_gate)
+            {
+                try
+                {
+                    string dir = BundleDir();
+                    if (dir == null) return 0;
+                    using (BundleRelease.Lock(dir))
+                    {
+                        RecoverRelease(dir);
+                        return UpdateLocked(dir, proxyPort, log);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    log?.Invoke("[UPDATER] skipped: " + ex.Message);
+                    return 0;
+                }
+            }
         }
 
-        private static int UpdateLocked(int proxyPort, Action<string> log)
+        private static int UpdateLocked(string dir, int proxyPort, Action<string> log)
         {
             try
             {
-                string dir = BundleDir();
-                if (dir == null) return 0;
-
                 // Neither of these is an update: one repairs a broken bundle, the
                 // other keeps the page pointing at whatever is on disk. Both have to
                 // run even when auto-update is switched off. A failed repair does
                 // not stop the CDN transaction: a newly downloaded, validated bundle
                 // may be the only way back, but the failure is no longer silent.
-                if (!SelfHeal(log))
+                bool scriptNeedsRepair = !HasAsset(dir, "build/script.js");
+                if (!SelfHealLocked(dir, log))
                     log?.Invoke("[UPDATER] the local bundle could not be restored; a validated CDN update may repair it");
                 RewriteCacheBusters(dir, log);
 
@@ -889,14 +982,7 @@ namespace DofusFarm.Engine
                 bool updatesDisabled = File.Exists(
                     Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "no-client-update.flag"));
 
-                string stampPath = Path.Combine(dir, "client_version.json");
-                var known = new Dictionary<string, string>();
-                if (File.Exists(stampPath))
-                {
-                    foreach (Match m in Regex.Matches(File.ReadAllText(stampPath),
-                                 "\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\""))
-                        known[m.Groups[1].Value] = m.Groups[2].Value;
-                }
+                var known = BundleRelease.ReadReceipt(dir, log);
 
                 string error;
                 List<Rule> rules = LoadRules(out error);
@@ -910,26 +996,13 @@ namespace DofusFarm.Engine
                     wc.Encoding = Encoding.UTF8;
 
                     string server = "https://" + NetworkSettings.For().LoginHost;
-                    string manifest = DownloadString(wc, server + "/manifest.json");
-                    var files = new Dictionary<string, string>();
-                    foreach (Match m in Regex.Matches(manifest,
-                                 "\"filename\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"version\"\\s*:\\s*\"([^\"]+)\""))
-                        files[m.Groups[1].Value] = m.Groups[2].Value;
-                    if (files.Count == 0)
-                    {
-                        log?.Invoke("[UPDATER] manifest has no files; keeping the local bundle");
-                        return 0;
-                    }
-
-                    var todo = new List<string>();
-                    foreach (var pair in files)
-                    {
-                        string local = Path.Combine(dir, pair.Key.Replace('/', Path.DirectorySeparatorChar));
-                        string have;
-                        bool upToDate = known.TryGetValue(pair.Key, out have) && have == pair.Value && File.Exists(local);
-                        if (!upToDate) todo.Add(pair.Key);
-                    }
-                    if (todo.Count == 0) return 0;
+                    var files = FetchManifest(wc, server);
+                    var todo = ChangedFiles(dir, files, known);
+                    // A launch-time repair can restore an older copy with the same
+                    // receipt. Still fetch the release that was missing on entry.
+                    if (scriptNeedsRepair && files.ContainsKey("build/script.js") && !todo.Contains("build/script.js"))
+                        todo.Add("build/script.js");
+                    if (todo.Count == 0 && !known.Keys.Any(key => !files.ContainsKey(key))) return 0;
 
                     if (updatesDisabled)
                     {
@@ -940,32 +1013,17 @@ namespace DofusFarm.Engine
                         return 0;
                     }
 
-                    string staging = Path.Combine(dir, "staging-" + DateTime.UtcNow.Ticks);
-                    Directory.CreateDirectory(staging);
-                    var staged = new List<string>();
+                    string staging = BundleRelease.Start(dir);
                     try
                     {
                         foreach (string rel in todo)
                         {
-                            string target = Path.Combine(staging, rel.Replace('/', Path.DirectorySeparatorChar));
+                            string target = BundleRelease.Target(staging, rel);
                             Directory.CreateDirectory(Path.GetDirectoryName(target));
-                            try
-                            {
-                                DownloadFile(wc, server + "/" + rel, target);
-                                if (new FileInfo(target).Length == 0)
-                                    throw new IOException("empty response");
-                                staged.Add(rel);
-                            }
-                            catch (Exception ex)
-                            {
-                                log?.Invoke("[UPDATER] " + rel + " failed: " + ex.Message);
-                                try { if (File.Exists(target)) File.Delete(target); } catch (Exception exInner) { Debug.WriteLine("[WARN] ClientBundle: " + exInner.Message); }
-                            }
-                        }
-                        if (staged.Count == 0)
-                        {
-                            log?.Invoke("[UPDATER] nothing downloaded; keeping the local bundle");
-                            return 0;
+                            string url = server + "/" + string.Join("/", rel.Split('/').Select(Uri.EscapeDataString));
+                            DownloadFile(wc, url, target);
+                            if (!HasAsset(staging, rel))
+                                throw new InvalidDataException("Downloaded asset is empty or incomplete: " + rel);
                         }
 
                         // Patch the staged script BEFORE it can become live. This is
@@ -981,8 +1039,9 @@ namespace DofusFarm.Engine
                             // becomes the live backup after the staged tree validates.
                             // Writing it into build/ first meant a rejected download
                             // had already overwritten the last good backup.
-                            string stagedBackup = Path.Combine(staging, "build", "script.js.bak");
-                            try { File.Copy(stagedScript, stagedBackup, true); } catch (Exception ex) { Debug.WriteLine("[WARN] ClientBundle: " + ex.Message); }
+                            string stagedBackup = BundleRelease.Target(staging, BundleRelease.Backup);
+                            if (!InstallScriptBackup(stagedScript, stagedBackup, out var backupFailure))
+                                throw new IOException("Could not stage pristine backup: " + backupFailure);
 
                             string js = File.ReadAllText(stagedScript, Encoding.UTF8);
                             List<string> matched, skipped;
@@ -1021,8 +1080,18 @@ namespace DofusFarm.Engine
                             }
                         }
 
-                        // Validate the staged files, not the installed tree: the
-                        // manifest never ships index.html.
+                        // Validate the release as it will be served. Other assets
+                        // may change without a new script or stylesheet.
+                        foreach (string rel in new[] { "build/script.js", "build/styles-native.css" })
+                        {
+                            string candidate = BundleRelease.Target(staging, rel);
+                            string live = BundleRelease.Target(dir, rel);
+                            if (File.Exists(candidate) || !File.Exists(live)) continue;
+                            Directory.CreateDirectory(Path.GetDirectoryName(candidate));
+                            File.Copy(live, candidate);
+                        }
+                        if (!HasEntryPage(dir) && !HasEntryPage(staging))
+                            throw new InvalidDataException("Release has no local entry page.");
                         string stagedWhy;
                         if (!Validate(staging, false, out stagedWhy))
                         {
@@ -1050,101 +1119,55 @@ namespace DofusFarm.Engine
                             return 0;
                         }
 
-                        // Promote the pristine staged copy only after the staged tree
-                        // validated. A rejected update must leave the previous backup
-                        // untouched, and the promotion itself must not leave a partial
-                        // backup if the process stops between the copy and the swap.
-                        string stagedBackupPath = Path.Combine(staging, "build", "script.js.bak");
-                        if (File.Exists(stagedBackupPath))
+                        var changes = new List<string>(todo);
+                        if (File.Exists(BundleRelease.Target(staging, BundleRelease.Backup)))
+                            changes.Add(BundleRelease.Backup);
+                        BundleRelease.StageReceipt(staging, files);
+                        changes.Add(BundleRelease.Receipt);
+                        var confirmed = FetchManifest(wc, server);
+                        if (files.Count != confirmed.Count
+                            || files.Any(pair => !confirmed.TryGetValue(pair.Key, out var token) || token != pair.Value))
+                            throw new IOException("Release changed during download; retrying on the next update.");
+                        BundleRelease.Commit(dir, changes);
+                        int adopted = todo.Count;
+                        if (adopted == 0)
                         {
-                            string backupFailure;
-                            string liveBackupPath = Path.Combine(dir, "build", "script.js.bak");
-                            if (!InstallScriptBackup(stagedBackupPath, liveBackupPath, out backupFailure))
-                                log?.Invoke("[UPDATER] could not keep the pristine backup: " + backupFailure);
+                            log?.Invoke("[UPDATER] removed retired entries from the receipt; local assets were preserved");
+                            return 0;
+                        }
+                        log?.Invoke(string.Format(patching
+                            ? "[UPDATER] {0} file(s) updated and patched ({1}/{2} core rules)"
+                            : "[UPDATER] {0} file(s) updated unpatched ({1}/{2} core rules)",
+                            adopted, coreHit, coreTotal));
+
+                        // The stamp written at the top of this run describes the bundle
+                        // that is now replaced. Without re-stamping, the page keeps
+                        // asking for the old ?v= and Chromium serves the cached old
+                        // build -- an update that installs and stays invisible.
+                        RewriteCacheBusters(dir, log);
+
+                        // Synchronize buildVersion to DynamicVersionResolver and app_version.json
+                        string newServedBuild = ServedBuildVersion();
+                        if (!string.IsNullOrEmpty(newServedBuild))
+                        {
+                            DynamicVersionResolver.UpdateBuildVersion(newServedBuild, log);
                         }
 
-                        int adopted = 0;
-                        var adoptedRels = new List<string>();
-                        foreach (string rel in staged)
-                        {
-                            string src = Path.Combine(staging, rel.Replace('/', Path.DirectorySeparatorChar));
-                            string dst = Path.Combine(dir, rel.Replace('/', Path.DirectorySeparatorChar));
-                            try
-                            {
-                                Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                                // Old copy to .prev, new copy in, then drop .prev.
-                                // Never delete the live file before its replacement
-                                // is on disk -- that is how a 403 used to leave the
-                                // page with no bundle at all.
-                                string prev = dst + ".prev";
-                                if (File.Exists(dst))
-                                {
-                                    try { File.Copy(dst, prev, true); } catch (Exception ex) { Debug.WriteLine("[WARN] ClientBundle: " + ex.Message); }
-                                }
-                                File.Copy(src, dst, true);
-                                try { if (File.Exists(prev)) File.Delete(prev); } catch (Exception ex) { Debug.WriteLine("[WARN] ClientBundle: " + ex.Message); }
-                                adopted++;
-                                adoptedRels.Add(rel);
-                            }
-                            catch (Exception ex)
-                            {
-                                log?.Invoke("[UPDATER] could not adopt " + rel + ": " + ex.Message);
-                                // Put the previous copy back so the tree stays coherent.
-                                string prev = dst + ".prev";
-                                try { if (File.Exists(prev)) File.Copy(prev, dst, true); } catch (Exception exInner) { Debug.WriteLine("[WARN] ClientBundle: " + exInner.Message); }
-                            }
-                        }
+                        // A patched bundle is a hypothesis. Until a client says it booted,
+                        // this is the bundle being judged -- and if the answer never comes,
+                        // the note stays and says which build nobody got a verdict on.
+                        if (patching) ArmBootCanary(BundleStamp(), log);
 
-                        if (adopted > 0)
-                        {
-                            // Mark only what was actually installed. The old code wrote
-                            // the full remote manifest even when one file had failed,
-                            // so a partial update looked current and was never retried.
-                            foreach (string rel in adoptedRels) known[rel] = files[rel];
-                            var stamp = new StringBuilder("{\n");
-                            int i = 0;
-                            foreach (var pair in known)
-                            {
-                                stamp.AppendFormat("  \"{0}\": \"{1}\"{2}\n", pair.Key, pair.Value,
-                                    ++i < known.Count ? "," : "");
-                            }
-                            stamp.Append("}\n");
-                            File.WriteAllText(stampPath, stamp.ToString());
-
-                            string why;
-                            if (!Validate(dir, out why))
-                                log?.Invoke("[UPDATER] WARNING: live bundle failed validation after update: " + why);
-                            else
-                                log?.Invoke(string.Format(patching
-                                    ? "[UPDATER] {0} file(s) updated and patched ({1}/{2} core rules)"
-                                    : "[UPDATER] {0} file(s) updated unpatched ({1}/{2} core rules)",
-                                    adopted, coreHit, coreTotal));
-
-                            // The stamp written at the top of this run describes the bundle
-                            // that is now replaced. Without re-stamping, the page keeps
-                            // asking for the old ?v= and Chromium serves the cached old
-                            // build -- an update that installs and stays invisible.
-                            RewriteCacheBusters(dir, log);
-
-                            // Synchronize buildVersion to DynamicVersionResolver and app_version.json
-                            string newServedBuild = ServedBuildVersion();
-                            if (!string.IsNullOrEmpty(newServedBuild))
-                            {
-                                DynamicVersionResolver.UpdateBuildVersion(newServedBuild, log);
-                            }
-
-                            // A patched bundle is a hypothesis. Until a client says it booted,
-                            // this is the bundle being judged -- and if the answer never comes,
-                            // the note stays and says which build nobody got a verdict on.
-                            if (patching) ArmBootCanary(BundleStamp(), log);
-
-                            try { OnBundleUpdated?.Invoke(newServedBuild ?? ""); } catch (Exception ex) { Debug.WriteLine("[WARN] OnBundleUpdated: " + ex.Message); }
-                        }
+                        try { OnBundleUpdated?.Invoke(newServedBuild ?? ""); } catch (Exception ex) { Debug.WriteLine("[WARN] OnBundleUpdated: " + ex.Message); }
                         return adopted;
                     }
                     finally
                     {
-                        try { if (Directory.Exists(staging)) Directory.Delete(staging, true); } catch (Exception ex) { Debug.WriteLine("[WARN] ClientBundle: " + ex.Message); }
+                        try { BundleRelease.DiscardStaging(dir); }
+                        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                        {
+                            log?.Invoke("[UPDATER] staged files await cleanup: " + ex.Message);
+                        }
                     }
                 }
             }
@@ -1156,4 +1179,3 @@ namespace DofusFarm.Engine
         }
     }
 }
-

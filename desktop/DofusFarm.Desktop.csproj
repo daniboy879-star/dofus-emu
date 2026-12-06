@@ -65,6 +65,7 @@
     <Compile Include="AccountIsolation.cs" />
     <Compile Include="DynamicVersionResolver.cs" />
     <Compile Include="EmulatorBackend.cs" />
+    <Compile Include="BundleRelease.cs" />
     <Compile Include="clientbundle.cs" />
     <Compile Include="hardware.cs" />
     <Compile Include="BootState.cs" />
@@ -100,6 +101,7 @@
     <Compile Include="agentbridge.cs" />
     <Compile Include="..\builder\Program.JsonQuoteUtil.cs" Link="JsonText.cs" />
     <Compile Include="BootState.cs" />
+    <Compile Include="BundleRelease.cs" />
     <Compile Include="clientbundle.cs" />
     <Compile Include="DynamicVersionResolver.cs" />
     <Compile Include="EmulatorBackend.cs" />

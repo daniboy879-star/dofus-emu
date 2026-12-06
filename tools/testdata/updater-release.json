@@ -1,0 +1,18 @@
+{
+  "files": {
+    "build/script.js": {
+      "version": "Js4R7nPk",
+      "filename": "build/script.js"
+    },
+    "build/styles-native.css": {
+      "filename": "build/styles-native.css",
+      "kind": "stylesheet",
+      "version": "Cx8v2Qsm"
+    },
+    "assets/ui/menu.svg": {
+      "version": "Ui9z6Kwb",
+      "filename": "assets/ui/menu.svg"
+    }
+  },
+  "load": []
+}

@@ -1,0 +1,47 @@
+name: Client updater
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/client-updater.yml'
+      - 'desktop/**'
+      - 'tools/autoupdate-linux.js'
+      - 'tools/sync_client_build.py'
+      - 'tools/test_autoupdate_linux.js'
+      - 'tools/test_sync_client_build.py'
+      - 'tools/testdata/updater-release.json'
+  push:
+    branches: [fix/client-updater-version-handling]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-fixture:
+    name: Local release fixture on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Exercise desktop update detection, installation and recovery
+        run: dotnet run --project desktop/tests/ClientBundleUpdateTests/ClientBundleUpdateTests.csproj --configuration Release
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: '24'
+      - name: Exercise the Linux web updater
+        if: runner.os == 'Linux'
+        run: node --test tools/test_autoupdate_linux.js
+      - name: Exercise build archives and installed receipts
+        if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s tools -p test_sync_client_build.py -v

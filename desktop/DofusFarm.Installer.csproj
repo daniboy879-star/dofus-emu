@@ -22,6 +22,7 @@
     <Compile Include="win32.cs" />
     <Compile Include="hardware.cs" />
     <Compile Include="DynamicVersionResolver.cs" />
+    <Compile Include="BundleRelease.cs" />
     <Compile Include="clientbundle.cs" />
     <Compile Include="BootState.cs" />
     <Compile Include="IClientBackend.cs" />

@@ -96,11 +96,13 @@ The import refuses to overwrite an existing private memory file. An operator who
 - Supervisor candidates: userspace tunnel, configured upstream, proxies.txt entries; probe real exit IP + latency; reject candidate whose exit IP equals this machine's own; rank: local tunnel first, then lowest latency; re-test every 45s; fail-over rebuilds relays on same ports
 - Directives: POST http://127.0.0.1:8893/directive (live port from bridge_port.txt, defaults to 8893); envelope: {id, ts, directive, tool, args, source, target_instance}; response: {ok, id, target, result:{ok,data,error,at}, snapshot}
 
-## 7. The updater (transactional)
-- Bundle patched at build time by tools/patch-engine.js (23 rules → tools/patch-rules.txt → C# runtime pacher)
-- Transaction: manifest.json → download changed files → apply patch-rules.txt to staged script.js → validate (size/HTML/css non-empty, index.html) → commit each file with .prev copy, then drop .prev → write client_version.json
-- build/script.js.bak holds unpatched original; self-heal on launch: if live bundle unusable (<1MB or starts with <), restore from .bak
-- no-client-update.flag disables all updater logic
+## 7. Client bundle updates
+
+The desktop and Linux web updaters read the release's `manifest.json`. Each asset has its own version token. A changed stylesheet, a newly listed image, or a missing file can trigger an update even when the JavaScript version stays the same. The Linux web updater checks each installed copy of `www`.
+
+The updater downloads and validates changed files before replacing installed files. It writes `client_version.json` after installing the assets. If a download fails, retry the update. If a process stops during installation, restart the same updater so it can recover its transaction. The desktop's `no-client-update.flag` allows checks while pausing installation. Its `build/script.js.bak` stores the original script used for local recovery.
+
+On Linux, the launcher's Python sync step archives the build script, stylesheet and release metadata. It updates the receipts for the two files it manages and preserves other installed assets. A stylesheet-only release gets its own archive. `python3 tools/sync_client_build.py --check-only` reports a pending sync with exit code 2. The build stamp records the source build and the per-file receipt records the installed asset versions.
 
 ## 8. Configuration reference
 - network.ini: mode(=auto), socks_port(40000), upstream(empty=proxies.txt), base_port(8880), fail_closed(1), extra_args(empty), wireproxy_conf(empty), log_path(empty), exit_proxy(empty)
