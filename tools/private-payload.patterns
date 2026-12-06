@@ -23,6 +23,8 @@ learned_facts.jsonl
 observed_quests.jsonl
 posteriors.json
 experience.jsonl
+problem_rows.jsonl
+problem_net.json
 traces.jsonl
 autopilot*.jsonl
 objectives.*.json
