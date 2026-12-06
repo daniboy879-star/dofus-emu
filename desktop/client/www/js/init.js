@@ -1,8 +1,7 @@
 ﻿/**
  * Stealth Mobile Environment & WebGL Disguise Shim
  * Normalizes WebView DOM, WebGL rendering context, Navigator, Battery/Thermal,
- * Touch/Cursor interactions, and Cordova APIs to appear as a physical Samsung
- * Galaxy A51 (ARM Mali-G76 MP12) mobile device with zero desktop cursor leaks.
+ * and Cordova APIs.
  */
 (function() {
     'use strict';
@@ -49,7 +48,6 @@
     defineProp(navigator, 'platform', MOBILE_PLATFORM);
     defineProp(navigator, 'userAgent', MOBILE_UA);
     defineProp(navigator, 'appVersion', MOBILE_APP_VERSION);
-    defineProp(navigator, 'maxTouchPoints', 5);
     defineProp(navigator, 'hardwareConcurrency', 8);
     defineProp(navigator, 'deviceMemory', 4);
     defineProp(navigator, 'vendor', 'Google Inc.');
@@ -184,125 +182,7 @@
         }, 'getBattery');
     }
 
-    // --- 5. Touch Events, Pointer Normalization & Hover Suppression ---
-    // Physical mobile phones do NOT possess hovering cursors.
-    // Passive mouse movement without an active touch contact is completely dropped.
-    // Active mouse clicks/drags are masked to report as genuine capacitive touch events.
-    try {
-        // Do not fabricate ontouchstart handlers on desktop browsers.
-        // Setting window.ontouchstart makes 'ontouchstart' in window true,
-        // which tricks the game's input layer into reading e.touches from
-        // mouse events. Mouse events have no touches, so every click falls
-        // back to the last cached position and all clicks land on one point.
-        // Leave ontouchstart undefined so the game uses e.clientX/e.clientY.
-
-        if (window.PointerEvent) {
-            try {
-                Object.defineProperty(PointerEvent.prototype, 'pointerType', {
-                    get: makeNative(function() { return 'touch'; }, 'get pointerType'),
-                    configurable: true,
-                    enumerable: true
-                });
-                Object.defineProperty(PointerEvent.prototype, 'width', {
-                    get: makeNative(function() { return 25; }, 'get width'),
-                    configurable: true,
-                    enumerable: true
-                });
-                Object.defineProperty(PointerEvent.prototype, 'height', {
-                    get: makeNative(function() { return 25; }, 'get height'),
-                    configurable: true,
-                    enumerable: true
-                });
-                Object.defineProperty(PointerEvent.prototype, 'pressure', {
-                    get: makeNative(function() { return this.buttons > 0 ? 0.5 : 0; }, 'get pressure'),
-                    configurable: true,
-                    enumerable: true
-                });
-            } catch (err) {}
-        }
-
-        // Global cursor suppression handler: drops hover when no button is pressed
-        function suppressPassiveHover(e) {
-            if (e.buttons === 0 && !e.__isSyntheticTouch__) {
-                e.stopImmediatePropagation();
-                e.stopPropagation();
-                e.preventDefault();
-                return false;
-            }
-            // Active click/touch: mask pointer type and dimensions to mobile touch standard
-            if (e.buttons > 0) {
-                try {
-                    Object.defineProperty(e, 'pointerType', { get: function() { return 'touch'; }, configurable: true });
-                    Object.defineProperty(e, 'pointerId', { get: function() { return 1; }, configurable: true });
-                    Object.defineProperty(e, 'width', { get: function() { return 25; }, configurable: true });
-                    Object.defineProperty(e, 'height', { get: function() { return 25; }, configurable: true });
-                    Object.defineProperty(e, 'pressure', { get: function() { return 0.5; }, configurable: true });
-                    Object.defineProperty(e, 'tangentialPressure', { get: function() { return 0; }, configurable: true });
-                    Object.defineProperty(e, 'tiltX', { get: function() { return 0; }, configurable: true });
-                    Object.defineProperty(e, 'tiltY', { get: function() { return 0; }, configurable: true });
-                    Object.defineProperty(e, 'twist', { get: function() { return 0; }, configurable: true });
-                } catch (err) {}
-            }
-        }
-
-        var hoverEvents = ['mousemove', 'pointermove', 'mouseover', 'mouseenter', 'mouseout', 'mouseleave'];
-        for (var h = 0; h < hoverEvents.length; h++) {
-            window.addEventListener(hoverEvents[h], suppressPassiveHover, true); // Capture phase: intercepted before page scripts
-            if (document) {
-                document.addEventListener(hoverEvents[h], suppressPassiveHover, true);
-            }
-        }
-
-        // Wrap EventTarget.prototype.addEventListener to guarantee no element callback catches hover
-        var origAddEventListener = EventTarget.prototype.addEventListener;
-        EventTarget.prototype.addEventListener = makeNative(function(type, listener, options) {
-            if (typeof listener === 'function' && hoverEvents.indexOf(type) !== -1) {
-                var wrappedListener = function(event) {
-                    if (event.buttons === 0 && !event.__isSyntheticTouch__) {
-                        return; // Ghost cursor dropped
-                    }
-                    return listener.apply(this, arguments);
-                };
-                return origAddEventListener.call(this, type, wrappedListener, options);
-            }
-            return origAddEventListener.apply(this, arguments);
-        }, 'addEventListener');
-
-        // Media queries for touch/hover
-        if (window.matchMedia) {
-            var origMatchMedia = window.matchMedia;
-            window.matchMedia = makeNative(function(query) {
-                var q = query.toLowerCase();
-                if (q.indexOf('hover: none') !== -1 || q.indexOf('any-hover: none') !== -1 ||
-                    q.indexOf('pointer: coarse') !== -1 || q.indexOf('any-pointer: coarse') !== -1) {
-                    return {
-                        matches: true,
-                        media: query,
-                        onchange: null,
-                        addListener: function() {},
-                        removeListener: function() {},
-                        addEventListener: function() {},
-                        removeEventListener: function() {},
-                        dispatchEvent: function() { return false; }
-                    };
-                }
-                if (q.indexOf('hover: hover') !== -1 || q.indexOf('any-hover: hover') !== -1 ||
-                    q.indexOf('pointer: fine') !== -1 || q.indexOf('any-pointer: fine') !== -1) {
-                    return {
-                        matches: false,
-                        media: query,
-                        onchange: null,
-                        addListener: function() {},
-                        removeListener: function() {},
-                        addEventListener: function() {},
-                        removeEventListener: function() {},
-                        dispatchEvent: function() { return false; }
-                    };
-                }
-                return origMatchMedia.apply(this, arguments);
-            }, 'matchMedia');
-        }
-    } catch (e) {}
+    // Leave touch, pointer and media query APIs as supplied by the host.
 
     // --- 6. Cordova Device Plugin Interception ---
     function patchCordovaDevice() {
@@ -345,36 +225,7 @@
         }
     }
 
-    console.log('[disguise] Mobile phone environment disguise activated: Samsung SM-A515F (Mali-G76 MP12 / ARM, Touch Normalized, Hover Suppressed)');
-    // Robust fallback: synthesize touches from mouse coordinates so the game's
-    // getPosition reads the correct clientX/Y even when 'ontouchstart' in window
-    // is true (WebKitGTK exposes it natively on desktop without a touchscreen).
-    try {
-        if (window.MouseEvent && !window.MouseEvent.prototype.__dfTouchPatched) {
-            Object.defineProperty(window.MouseEvent.prototype, 'touches', {
-                get: function () {
-                    return [{ clientX: this.clientX, clientY: this.clientY }];
-                },
-                configurable: true,
-                enumerable: true,
-            });
-            Object.defineProperty(window.MouseEvent.prototype, 'targetTouches', {
-                get: function () {
-                    return [{ clientX: this.clientX, clientY: this.clientY }];
-                },
-                configurable: true,
-                enumerable: true,
-            });
-            Object.defineProperty(window.MouseEvent.prototype, 'changedTouches', {
-                get: function () {
-                    return [{ clientX: this.clientX, clientY: this.clientY }];
-                },
-                configurable: true,
-                enumerable: true,
-            });
-            window.MouseEvent.prototype.__dfTouchPatched = true;
-        }
-    } catch (e2) {}
+    console.log('[disguise] Mobile phone environment disguise activated: Samsung SM-A515F (Mali-G76 MP12 / ARM)');
 })();
 
 'use strict';

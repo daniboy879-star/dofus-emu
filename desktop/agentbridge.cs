@@ -149,7 +149,8 @@ namespace DofusFarm.Engine
                 catch (Exception ex)
                 {
                     _running = false;
-                    try { if (listener != null) listener.Stop(); } catch { }
+                    try { if (listener != null) listener.Stop(); }
+                    catch (Exception stopError) { Debug.WriteLine("[WARN] AgentBridge.Start listener cleanup: " + stopError.Message); }
                     if (ReferenceEquals(_listener, listener)) _listener = null;
                     _thread = null;
                     if (published) UnpublishPort();
@@ -192,7 +193,8 @@ namespace DofusFarm.Engine
             catch (Exception ex)
             {
                 _running = false;
-                try { if (osListener != null) osListener.Stop(); } catch { }
+                try { if (osListener != null) osListener.Stop(); }
+                catch (Exception stopError) { Debug.WriteLine("[WARN] AgentBridge.Start OS listener cleanup: " + stopError.Message); }
                 if (ReferenceEquals(_listener, osListener)) _listener = null;
                 _thread = null;
                 if (osPortPublished) UnpublishPort();

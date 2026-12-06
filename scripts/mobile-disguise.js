@@ -566,12 +566,9 @@
     }
 
     const FROZEN_LANGUAGES = Object.freeze ? Object.freeze(['fr-FR', 'fr', 'en-US', 'en']) : ['fr-FR', 'fr', 'en-US', 'en'];
-    // Photino uses native mouse/touch input. Forcing a touch-only surface there
-    // makes the vendor client ignore ordinary mouse coordinates and handlers.
-    const nativeInput = window.__DOFUS_INPUT_MODE === 'native';
     const navOverrides = {
         platform: MOBILE_PLATFORM, userAgent: MOBILE_UA, appVersion: MOBILE_APP_VERSION,
-        maxTouchPoints: nativeInput ? undefined : 5, hardwareConcurrency: _hwSpecs.cores, deviceMemory: _hwSpecs.ram,
+        hardwareConcurrency: _hwSpecs.cores, deviceMemory: _hwSpecs.ram,
         vendor: 'Google Inc.', webdriver: false, pdfViewerEnabled: false, language: 'fr-FR', languages: FROZEN_LANGUAGES,
         onLine: true, plugins: emptyPluginArray, mimeTypes: emptyMimeTypeArray,
         connection: connectionObj, mozConnection: connectionObj, webkitConnection: connectionObj, battery: fakeBattery,
@@ -688,110 +685,9 @@
         }, 'getContext');
     }
 
-    // 6. Coherent Touch & PointerEvent Disguise
-    try {
-        // Do not fabricate ontouchstart handlers on desktop browsers.
-        // Setting window.ontouchstart makes 'ontouchstart' in window true,
-        // which tricks the game's input layer (script.js getPosition) into
-        // reading e.touches from mouse events. Mouse events have no touches,
-        // so every click falls back to the last cached position and all
-        // clicks land on the same point.
-        // WebKitGTK on desktop may expose ontouchstart natively even without
-        // a touchscreen, so delete it outright to guarantee
-        // 'ontouchstart' in window is false and the game uses e.clientX/Y.
-        // If the property lives on Window.prototype (inherited), delete from
-        // there too. If delete fails (non-configurable), the game's
-        // getPosition will still see a touch-capable browser -- in that case
-        // the game itself needs the fix, not our shim.
-        try {
-            if ('ontouchstart' in window) {
-                delete window.ontouchstart;
-                delete window.ontouchend;
-                delete window.ontouchmove;
-                delete window.ontouchcancel;
-            }
-            if ('ontouchstart' in window && typeof Window !== 'undefined' && Window.prototype) {
-                delete Window.prototype.ontouchstart;
-                delete Window.prototype.ontouchend;
-                delete Window.prototype.ontouchmove;
-                delete Window.prototype.ontouchcancel;
-            }
-        } catch (e) {}
-        // Fallback: if ontouchstart could not be removed (non-configurable on
-        // some WebKitGTK builds), the game's getPosition still takes the touch
-        // path and reads e.touches from mouse events. Mouse events have no
-        // touches, so every click falls back to the cached (0,0) position and
-        // all clicks land on the same point. Synthesize touches from mouse
-        // coordinates so the touch path reads the correct clientX/Y.
-        try {
-            if (window.MouseEvent && !window.MouseEvent.prototype.__dfTouchPatched) {
-                Object.defineProperty(window.MouseEvent.prototype, 'touches', {
-                    get: function () {
-                        return [{ clientX: this.clientX, clientY: this.clientY }];
-                    },
-                    configurable: true,
-                    enumerable: true,
-                });
-                Object.defineProperty(window.MouseEvent.prototype, 'targetTouches', {
-                    get: function () {
-                        return [{ clientX: this.clientX, clientY: this.clientY }];
-                    },
-                    configurable: true,
-                    enumerable: true,
-                });
-                Object.defineProperty(window.MouseEvent.prototype, 'changedTouches', {
-                    get: function () {
-                        return [{ clientX: this.clientX, clientY: this.clientY }];
-                    },
-                    configurable: true,
-                    enumerable: true,
-                });
-                window.MouseEvent.prototype.__dfTouchPatched = true;
-            }
-        } catch (e2) {}
-        const eventContactCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
-        const baseTouchRadius = 14 + (_instanceHash % 4);
-        function getEventContact(ev) {
-            if (eventContactCache && ev && typeof ev === 'object') { const c = eventContactCache.get(ev); if (c) return c; }
-            const res = { radius: Math.max(11, Math.min(23, baseTouchRadius + Math.round((Math.random() - 0.5) * 4))), pressure: +(0.58 + (Math.random() - 0.5) * 0.14).toFixed(2) };
-            if (eventContactCache && ev && typeof ev === 'object') eventContactCache.set(ev, res);
-            return res;
-        }
-        if (window.PointerEvent && PointerEvent.prototype) {
-            const ptrSz = function() { return (this.buttons === 0 && this.type !== 'pointerdown') ? 1 : getEventContact(this).radius * 2; };
-            defineGetters(PointerEvent.prototype, {
-                width: ptrSz, height: ptrSz,
-                pressure: function() { return (this.type === 'pointerup' || this.type === 'pointercancel' || (this.buttons === 0 && this.type !== 'pointerdown')) ? 0 : getEventContact(this).pressure; }
-            });
-        }
-        if (typeof Touch !== 'undefined' && Touch.prototype) {
-            defineGetters(Touch.prototype, {
-                radiusX: function() { return getEventContact(this).radius; },
-                radiusY: function() { return getEventContact(this).radius + 1; },
-                force: function() { return getEventContact(this).pressure; }
-            });
-        }
-        if (window.matchMedia) {
-            const origMatchMedia = window.matchMedia;
-            const mqlProto = (typeof MediaQueryList !== 'undefined' && MediaQueryList.prototype) ? MediaQueryList.prototype : Object.prototype;
-            const mqlAddL = makeNative(function addListener() {}, 'addListener'), mqlRemL = makeNative(function removeListener() {}, 'removeListener');
-            const mqlAddEL = makeNative(function addEventListener() {}, 'addEventListener'), mqlRemEL = makeNative(function removeEventListener() {}, 'removeEventListener');
-            const makeMql = function(query, matches) {
-                const mql = Object.create(mqlProto);
-                Object.defineProperties(mql, {
-                    matches: { value: matches, enumerable: true, configurable: true }, media: { value: String(query), enumerable: true, configurable: true }, onchange: { value: null, writable: true, enumerable: true, configurable: true },
-                    addListener: { value: mqlAddL, configurable: true }, removeListener: { value: mqlRemL, configurable: true }, addEventListener: { value: mqlAddEL, configurable: true }, removeEventListener: { value: mqlRemEL, configurable: true }, dispatchEvent: { value: falseNative, configurable: true }
-                });
-                return mql;
-            };
-            window.matchMedia = makeNative(function matchMedia(query) {
-                const q = (query || '').toLowerCase();
-                if (/(?:any-)?hover:\s*none|(?:any-)?pointer:\s*coarse/.test(q)) return makeMql(query, true);
-                if (/(?:any-)?hover:\s*hover|(?:any-)?pointer:\s*fine/.test(q)) return makeMql(query, false);
-                return origMatchMedia.apply(this, arguments);
-            }, 'matchMedia');
-        }
-    } catch (e) {}
+    // The host supplies touch and pointer capabilities. The vendor selects its
+    // input events from those capabilities; linux-input.js handles mouse drags
+    // on native WebKit surfaces that expose touch events.
 
     // 7 & 10. Sensors & EventTarget - Untouched native browser implementations
 

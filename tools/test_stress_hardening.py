@@ -7,6 +7,7 @@ they are about memory growth and recursion limits, not a copied rule.
 from __future__ import annotations
 
 import http.client
+import json
 import sys
 import tempfile
 import threading
@@ -128,7 +129,9 @@ class HttpWireTests(unittest.TestCase):
         conn2 = self._connection()
         good = self._health(conn2)
         self.assertEqual(good.status, 200)
-        self.assertIn(b'"status":"ok"', good.read())
+        health = json.load(good)
+        self.assertEqual(health["status"], "ok")
+        self.assertEqual(health["service"], "dofus-agent")
         conn2.close()
 
 

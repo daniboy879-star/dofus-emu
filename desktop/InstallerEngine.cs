@@ -1111,7 +1111,7 @@ namespace DofusStandaloneSetup
                         // Also initialize isolated WebView2 profile directory
 
                         string wvProf = Path.Combine(
-                            PlatformPaths.AppDataRoot, "webview2_profiles", slotName);
+                            DofusFarm.PlatformPaths.AppDataRoot, "webview2_profiles", slotName);
 
                         try { InstallFiles.NoLinks(wvProf); Directory.CreateDirectory(wvProf); } catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
 
