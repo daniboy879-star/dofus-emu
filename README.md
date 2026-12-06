@@ -31,7 +31,23 @@ python -m pip install -r requirements.txt
 python dofus-network/run_brain.py --preview-example
 ```
 
-The preview reads the original model and its label list locally, scores the snapshot, and exits. The standard requirements include NumPy and CPU ONNX Runtime. The desktop brain service in this checkout supports local observation and preview. Its older multi-instance controller is absent, so it reports live controls as unavailable.
+The preview reads the original model and its label list locally, scores the snapshot, and exits. The standard requirements include NumPy and CPU ONNX Runtime. The desktop brain service supports local observation and preview and reports that live controls are unavailable.
+
+To check a model against your own examples, save a JSON file such as `examples.json`. Give each snapshot an `expected_tool` when you know which action should come next.
+
+```json
+{
+  "snapshots": [
+    {
+      "objective": {"type_id": 4, "map_id": 120},
+      "state": {"map_id": 120, "level": 20, "inventory": {}},
+      "expected_tool": "nav.goto"
+    }
+  ]
+}
+```
+
+Run `python dofus-network/run_brain.py --replay examples.json` from the repository root. The summary gives the model hash, the number of labelled examples and how often its first choice matched the label. Unlabelled examples count towards the total number of snapshots. The replay writes an aggregate report in the user's DofusFarm data folder. Use saved sessions the model has never trained on when comparing two versions.
 
 Local trajectories and learned state are stored in the user's DofusFarm data folder. **Before updating an older source installation, back up your own `dofus-network/data/learned_memory.json` and any local configuration or account files outside the checkout.** After updating, you can import your own memory once from the `dofus-network` folder.
 

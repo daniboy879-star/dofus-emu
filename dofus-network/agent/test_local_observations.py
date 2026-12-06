@@ -57,7 +57,10 @@ class LocalObservationTests(unittest.TestCase):
                     health = request("/agent/health")
                     self.assertTrue(health["observation_only"])
                     self.assertEqual(health["local_preview"], "/agent/preview")
-                    self.assertFalse(request("/brain/health")["live_control"])
+                    brain_health = request("/brain/health")
+                    self.assertFalse(brain_health["live_control"])
+                    self.assertEqual(brain_health["service"], "dofus-brain")
+                    self.assertEqual(brain_health["pid"], proc.pid)
                     with self.assertRaises(urllib.error.HTTPError) as invalid:
                         request("/agent/preview", {"objective": 123})
                     self.assertEqual(invalid.exception.code, 400)

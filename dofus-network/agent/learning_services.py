@@ -86,7 +86,7 @@ class LearningServices:
                     snapshot_path=self.root / "posteriors.json")
             return self._experience
 
-    def attach(self, pilot: Any) -> None:
+    def attach(self, pilot: Any, *, enable_schedule: bool = True) -> None:
         instance = str(getattr(pilot.runtime, "instance", None) or "default")
         key = _instance_key(instance)
         try:
@@ -108,6 +108,9 @@ class LearningServices:
         except Exception as exc:  # learning availability must not block gameplay
             logger.warning("experience store unavailable: %s: %s", type(exc).__name__, exc)
 
+        if not enable_schedule:
+            pilot.schedule_tap = None
+            return
         try:
             from planning.live_tap import attach as attach_schedule_tap
 
@@ -120,8 +123,9 @@ class LearningServices:
             logger.warning("schedule tap unavailable: %s: %s", type(exc).__name__, exc)
 
 
-def save_learning(pilot: Any) -> None:
-    """Flush short and failed sessions before their pilot is released."""
+def save_learning(pilot: Any) -> bool:
+    """Flush each available service and report whether every save succeeded."""
+    saved = True
     for name in ("ledger", "experience"):
         service = getattr(pilot, name, None)
         if service is None:
@@ -130,3 +134,5 @@ def save_learning(pilot: Any) -> None:
             service.save()
         except Exception as exc:  # one failed save must not prevent the others
             logger.warning("%s not saved: %s: %s", name, type(exc).__name__, exc)
+            saved = False
+    return saved

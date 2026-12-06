@@ -349,7 +349,8 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
                 limit = 50
             self._send_json(200, {"records": self.server.recorder.tail(limit)})
         elif self.server.observation_only and path in ("/brain/health", "/brain/status"):
-            self._send_json(200, {"status": "ok", "mode": "observation", "live_control": False,
+            from agent.brain_daemon import process_diagnostics
+            self._send_json(200, {**process_diagnostics(), "status": "ok", "mode": "observation", "live_control": False,
                                   "local_preview": "/agent/preview",
                                   "observations_seen": self.server.runtime.observations_seen,
                                   "recorder": self.server.recorder.stats()})
@@ -484,7 +485,8 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agent.serve", description="Dofus agent HTTP service.",
-        epilog="For one local CPU prediction, run run_brain.py --preview FILE or --preview-example.")
+        epilog="Run run_brain.py --preview FILE for one CPU prediction, "
+               "--preview-example for a sample, or --replay FILE for saved snapshot evaluation.")
     parser.add_argument("--host", default=os.environ.get("DOFUS_AGENT_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int,
                         default=int(os.environ.get("DOFUS_AGENT_PORT", "8895")))
@@ -499,20 +501,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--schedule", action="store_true",
                         help="wire ScheduleManager.active_objective as policy context (§C)")
     parser.add_argument("--brain", action="store_true",
-                        help="serve the multi-instance brain control plane "
-                             "(POST /brain/start, /brain/stop; GET /brain/status)")
+                        help="serve the desktop's loopback observation and CPU preview endpoints")
     parser.add_argument("--observations-only", action="store_true",
                         help="record observations locally with live controls and network probes disabled")
-    # The default has to be a policy that can serve the default goal. "rule" cannot: RulePolicy
-    # has no quest planner, so `/brain/start` with no explicit policy answers "do all the quests"
-    # with None and no reason -- measured 2026-11-04, where the same live observation gave
-    # `choose -> None, last_no_call: ''` under rule and a real (if unhappy) verdict under planner.
-    # `_base_policy` already learned this lesson for the CLI path on 2026-10-29; the daemon
-    # default quietly kept the broken value.
+    # Older desktop launchers still pass these switches when opening the service.
     parser.add_argument("--brain-policy", choices=["auto", "rule", "planner", "encoder"],
-                        default="auto", help="default policy for /brain/start: auto tries the trained encoder first, then planner, then rule")
+                        default="auto", help=argparse.SUPPRESS)
     parser.add_argument("--brain-log-dir", type=Path, default=None,
-                        help="per-instance autopilot logs (default: LOCALAPPDATA/DofusFarm)")
+                        help=argparse.SUPPRESS)
     return parser
 
 
@@ -524,14 +520,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     args = build_parser().parse_args(argv)
 
-    brain_factory = None
-    if args.brain and not args.observations_only:
-        try:
-            from agent import brain_daemon
-            brain_factory = getattr(brain_daemon, "BrainDaemon", None)
-        except ImportError as exc:
-            logger.warning("Live brain import unavailable: %s", exc)
-    observation_only = args.observations_only or (args.brain and brain_factory is None)
+    # The saved-snapshot replay worker is an offline library. Its installation
+    # must never turn the desktop service into a live control plane.
+    observation_only = args.observations_only or args.brain
     if observation_only:
         try:
             loopback = args.host.lower() == "localhost" or ipaddress.ip_address(args.host).is_loopback
@@ -575,26 +566,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             logger.debug("schedule wiring failed: %s; running without objective context", exc)
 
     server = AgentHTTPServer((args.host, args.port), runtime, recorder,
-                             brain=brain_factory(
-                                 log_dir=args.brain_log_dir,
-                                 recorder_dir=args.recorder_dir,
-                                 default_policy=args.brain_policy,
-                             ) if brain_factory else None,
                              observation_only=observation_only)
     logger.info(f"Dofus agent service listening on http://{args.host}:{server.server_port} "
                 f"({len(TOOL_SCHEMA['tools'])} tools, policy {type(runtime.policy).__name__}, "
-                f"trajectory {recorder.path}"
-                + (", live brain" if server.brain is not None else "") + ")")
-    if server.brain is not None:
-        # The network watchdog rides the brain daemon because that process is already the long-lived
-        # one the farm depends on, and it is python -- so this lands without rebuilding the host.
-        # Failures here are logged and ignored: a network check must never stop the agent serving.
-        try:
-            from net.orchestrator import start_watchdog
-            start_watchdog(interval_s=float(os.environ.get("DOFUS_NET_INTERVAL", "120")),
-                           log=logger.info)
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("net watchdog not started: %s: %s", type(exc).__name__, exc)
+                f"trajectory {recorder.path})")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
