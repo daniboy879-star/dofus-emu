@@ -101,6 +101,26 @@ def map_id_of(obs: Optional[Dict[str, Any]]) -> Any:
     return flatten(obs).get("map_id")
 
 
+def recorded_objective(before: Dict[str, Any]) -> tuple[Optional[Dict[str, Any]], int]:
+    """Objective and quest-level inputs used to encode a recorded observation."""
+    quest_level = 0
+    active = before.get("quests_active")
+    if isinstance(active, list):
+        for entry in active:
+            if isinstance(entry, dict):
+                try:
+                    quest_level = int(entry.get("level") or 0)
+                except (TypeError, ValueError):
+                    quest_level = 0
+                break
+    obj = before.get("current_objective")
+    if not isinstance(obj, dict):
+        ready = before.get("ready_objectives")
+        if isinstance(ready, list):
+            obj = next((r for r in ready if isinstance(r, dict)), None)
+    return (obj if isinstance(obj, dict) else None), quest_level
+
+
 def flatten(obs: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Return the observation with the flat keys the planner reads filled in.
 

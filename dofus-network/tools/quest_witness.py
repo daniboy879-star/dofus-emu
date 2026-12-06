@@ -85,8 +85,21 @@ def element_cells(map_cache: Optional[Path], map_ids: Sequence[int]
 def witness(paths: Sequence[Path], quests: Optional[Sequence[int]] = None,
             window_ms: float = WINDOW_MS,
             map_cache: Optional[Path] = DEFAULT_MAP_CACHE) -> Dict[str, Any]:
-    """Pair validations with the accepted use that precedes them on the same map."""
-    events = load_events(paths)
+    """Pair evidence within each capture, then present it in time order."""
+    reports = [_witness_capture(path, quests, window_ms, map_cache) for path in paths]
+    result: Dict[str, Any] = {
+        key: sorted((row for report in reports for row in report[key]),
+                    key=lambda row: row["at"])
+        for key in ("uses", "validations", "steps", "failed_uses", "unattributed")
+    }
+    result["events"] = sum(report["events"] for report in reports)
+    result["attributed_count"] = sum(v["attributed"] for v in result["validations"])
+    return result
+
+
+def _witness_capture(path: Path, quests: Optional[Sequence[int]], window_ms: float,
+                     map_cache: Optional[Path]) -> Dict[str, Any]:
+    events = load_events([path])
     uses: List[Dict[str, Any]] = []
     requests: List[Dict[str, Any]] = []
     validations: List[Dict[str, Any]] = []
@@ -171,7 +184,6 @@ def witness(paths: Sequence[Path], quests: Optional[Sequence[int]] = None,
         validation["attributed"] = (use is not None
                                     and (use["distance"] is None
                                          or use["distance"] <= 1))
-    attributed = {(v["log"], v["at"]) for v in validations if v.get("use")}
     failed = [use for use in uses if not any(
         v.get("use") is use for v in validations)]
     if quests is not None:
@@ -184,8 +196,7 @@ def witness(paths: Sequence[Path], quests: Optional[Sequence[int]] = None,
     return {"events": len(events), "uses": uses,
             "validations": shown_validations, "steps": shown_steps,
             "failed_uses": failed,
-            "unattributed": [v for v in shown_validations if not v["attributed"]],
-            "attributed_count": len(attributed)}
+            "unattributed": [v for v in shown_validations if not v["attributed"]]}
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -206,7 +217,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     print("events %d  accepted uses %d  validations %d  attributed %d"
           % (result["events"], len(result["uses"]), len(result["validations"]),
-             len([v for v in result["validations"] if v["attributed"]])))
+             result["attributed_count"]))
     for v in result["validations"]:
         use = v.get("use")
         if use:

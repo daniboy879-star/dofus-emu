@@ -26,6 +26,8 @@ that a formula ignoring its input would survive:
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
+from importlib.util import find_spec
 
 import numpy as np
 
@@ -85,6 +87,43 @@ def act(spell=0, target=1, move=1):
 def legal_player_spell(state, tables, spell=0):
     masks = action_masks(state, tables, CFG)
     return bool(np.asarray(masks["spell"])[0, 0, spell])
+
+
+@unittest.skipUnless(find_spec("jax"), "the offline scripted opponent requires JAX")
+class OpponentMovementTests(unittest.TestCase):
+    def test_melee_opponent_walks_on_pass_turns_and_then_hits(self):
+        from combat.encounter.heuristic import heuristic_actions
+
+        spec, tables = board(enemy_dist=9, spell_rmax=1)
+        state = initial_state(spec, tables, CFG)
+        for distance, hp in ((6, 200), (3, 200), (1, 190)):
+            actions = heuristic_actions(state, tables, CFG)
+            state = step(state, actions, tables, CFG)
+            self.assertEqual(float(state["dist"][0, 1]), distance)
+            self.assertEqual(float(state["hp"][0, 0]), hp)
+            state = step(state, act(spell=CFG.spells), tables, CFG)
+
+    def test_opponent_repositions_for_minimum_range_in_both_move_vocabularies(self):
+        from combat.encounter.heuristic import heuristic_actions
+
+        spec, tables = board(enemy_dist=1, spell_rmax=12)
+        tables["spell_rmin"] = XP.full_like(tables["spell_rmin"], 8)
+        for moves in (3, 5):
+            with self.subTest(moves=moves):
+                cfg = replace(CFG, moves=moves)
+                state = initial_state(spec, tables, cfg)
+                actions = heuristic_actions(state, tables, cfg)
+                self.assertEqual(int(actions["spell"][0, 1]), cfg.spells)
+                state = step(state, actions, tables, cfg)
+                self.assertEqual(float(state["dist"][0, 1]), 4)
+
+    def test_unaffordable_and_empty_spell_slots_do_not_trigger_a_walk(self):
+        from combat.encounter.heuristic import heuristic_actions
+
+        spec, tables = board(enemy_dist=9, spell_rmax=1, enemy_ap=1)
+        state = initial_state(spec, tables, CFG)
+        state = step(state, heuristic_actions(state, tables, CFG), tables, CFG)
+        self.assertEqual(float(state["dist"][0, 1]), 9)
 
 
 class KillTests(unittest.TestCase):

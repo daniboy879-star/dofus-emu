@@ -24,7 +24,7 @@ Setup may download WebView2 or Python dependencies on first install. For a new i
 
 ### Local AI and upgrades
 
-In the desktop app, open the AI tab and select **Try example** to see the model's three highest-scoring actions. **Open snapshot** accepts your own JSON file. Both work with the game closed. To try the example from a source checkout, use your Python virtual environment and run
+In the desktop app, open the AI tab and select **Try example** to see the model's three highest-scoring actions. **Open snapshot** accepts your own JSON file, including a single saved game observation or a planner replay row with an `obs` field. A recording needs a current or ready quest objective. Both previews work with the game closed. To try the example from a source checkout, use your Python virtual environment and run
 
 ```powershell
 python -m pip install -r requirements.txt

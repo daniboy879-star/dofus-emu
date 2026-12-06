@@ -11,8 +11,8 @@ character into a wall the deterministic planner was built to avoid.
 encoder that the offline GPU budget pays for. The live head is *not* baked into
 the graph. Its trained weights ship as an initialisation and are re-implemented
 in numpy as a test-time-training state (`agent/ttt_head.py`), updated online from
-the outcome of each border the loop asks. Measured leave-map-out, adapting beats
-the frozen head by +0.053 AUC on maps neither the trunk nor the head ever saw.
+the outcome of each border the loop asks. Leave-map-out evaluation compares the
+adapting and frozen heads on maps excluded from training.
 
 Two scores come back per candidate:
 

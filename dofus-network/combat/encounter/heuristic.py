@@ -97,20 +97,23 @@ def heuristic_actions(state: Dict[str, jax.Array],
     spell = jnp.where(has_real, spell, cfg.spells)
     target = jnp.where(has_real, target, 0)
 
-    dist = state["dist"]
-    # The chosen spell is only worth casting from a distance that makes it legal, and
-    # `action_masks` now admits every MP-reachable spell, so "I can cast something" is not a
-    # reason to stand still: an actor that holds while its best spell is out of range spends
-    # the turn doing nothing. Walk the gap that this very spell needs -- close it if we are too
-    # far, open it if we are inside the minimum -- otherwise hold and cast from here.
-    # `pass` has no column in the spell tables, and numpy's gather refuses an out-of-range
-    # index, so clamp: these values are only read where `has_real` is true.
-    chosen = jnp.minimum(spell, cfg.spells - 1)[..., None]
-    too_far = dist > jnp.take_along_axis(tables["spell_rmax"], chosen, axis=2)[:, :, 0]
-    too_close = ((dist < jnp.take_along_axis(tables["spell_rmin"], chosen, axis=2)[:, :, 0])
-                 & ~jnp.take_along_axis(tables["spell_ally"], chosen, axis=2)[:, :, 0])
-    move = jnp.where(has_real, jnp.where(too_far, 0, jnp.where(too_close, 2, 1)), 1)
-    move = jnp.where(acting_actor, move, 1)
+    dist = state["dist"][..., None]
+    rmin = jnp.maximum(tables["spell_rmin"], 1)
+    rmax = jnp.minimum(tables["spell_rmax"], cfg.max_dist)
+    gap = jnp.clip(dist, rmin, rmax) - dist
+    # If no spell can land this turn, pass while walking toward the closest
+    # affordable enemy spell's range. Padding has no legal range on the board.
+    candidate = (~tables["spell_ally"] & (tables["spell_ap"] <= state["ap"][..., None])
+                 & (rmin <= rmax))
+    nearest = jnp.argmin(jnp.where(candidate, jnp.abs(gap), jnp.inf), axis=2)
+    destination = jnp.where(spell < cfg.spells, spell, nearest)[..., None]
+    # Ally casts ignore distance in this simulator. Holding is also preferable
+    # when the actor has no affordable enemy spell to move into range for.
+    gap = jnp.where(tables["spell_ally"], 0, gap)
+    delta = jnp.take_along_axis(gap, destination, axis=2)[..., 0]
+    away = 4 if cfg.n_moves == 5 else 2
+    move = jnp.where(delta < 0, 0, jnp.where(delta > 0, away, 1))
+    move = jnp.where(acting_actor & (has_real | jnp.any(candidate, axis=2)), move, 1)
     return {"move": move.astype(jnp.int32),
             "spell": jnp.where(acting_actor, spell, cfg.spells).astype(jnp.int32),
             "target": jnp.where(acting_actor, target, 0).astype(jnp.int32)}

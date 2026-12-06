@@ -30,3 +30,6 @@
 /dofus-network/models/tool_policy_probe.json text eol=lf
 /dofus-network/models/tool_policy_sae.json text eol=lf
 
+# Keep the small routing dataset available to both local and Kaggle training checkouts.
+/dofus-network/data/map_relations/map_relations.npz -filter -merge -diff -text
+/dofus-network/kaggle/map_attention/dataset/map_relations.npz -filter -merge -diff -text
