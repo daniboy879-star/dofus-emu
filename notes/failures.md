@@ -174,3 +174,25 @@ flavor-closed in this build's data. Objective 14068 (Astrub City) still
 unreached; no new area opened. Also observed: snapshot dialog state lags
 one talk behind (read after talk shows the previous NPC's dialog); poll
 until dialog.npc_id matches the intended NPC before replying.
+
+Addendum 4 (same day): quest chain 4284 completed (Jedo tour: Kanojedo
+208 -> training hall ground 146800640 via tap 513201 -> first floor
+146801664 via stairs 513197 -> last floor 146800642 via stairs 513200 ->
+talks at each floor). 4282 advanced to 14018 "Take the zeppelin to Astrub
+once quest4284 is complete" (dock map 146014465 = top neighbour of
+146014208 in its JSON). Zaap travel verified both directions between
+Belladonna 145752064 and Kanojedo 146014720 (50 kamas). Keeper 4737 gave
+key item 18986; quest 4280 completed by talking to 3908 on 145752833.
+
+Unresolved: no exit from training-hall ground floor back to 146014208 was
+found. Entry was tap-use on 513201 (208 side). Ground-side renderer lists
+(identifiedElements and interactiveElements, probed repeatedly) contain
+only the stairs object 513197; map JSON midground has no door graphic
+either (only 513197 carries an id). Walk-onto probes (316/317/328/329/
+330/340/343/344/406/437), direction-door fallback, NPC dialogs (Jedo,
+Bellaphone master 5001 incl. transformation, class master 3868) offer no
+exit. Character is currently inside the hall (level 16, Bellaphone
+transformed, stats 300). Suspected same class of build-data gap as
+513208's missing skills: the ground-side door object is absent from this
+build's data. Zeppelin boarding object candidate 513205 (146014208 cell
+142) still untested because it needs being back on 208.

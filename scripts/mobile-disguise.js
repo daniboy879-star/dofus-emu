@@ -9813,21 +9813,31 @@
                     let exitCell = wantCell;
                     const pool = (crossing.cells || []).slice();
                     if (exitCell == null || pool.indexOf(exitCell) < 0) {
-                        // Advance past a border cell the character actually reached
-                        // and the map still did not change: that cell is not the
-                        // crossing. `change_requested_at_edge` is a direct request
-                        // from the cell, `walk_then_change` is a completed walk that
-                        // ended on it. A walk still in flight matches neither, so a
-                        // caller polling faster than the walk cannot skip a good cell.
+                        // Advance past a border cell that did not cross: reached
+                        // and still here (`change_requested_at_edge`,
+                        // `walk_then_change` ended on it), refused
+                        // (`walk_failed` noPath, `walk_stopped_short`), or a
+                        // `walk_then_change` attempt older than 3 s with no map
+                        // change (its walk stopped short somewhere en route —
+                        // measured: cell 549 on 145752835 is unreachable from
+                        // the north side, and rotation keyed only on arrival
+                        // retried it forever). A walk still in flight is
+                        // younger than that, so a caller polling faster than
+                        // the walk cannot skip a good cell.
                         const edgeKey = here + ':' + changeDir;
                         const lastNav = window.__agentLastNav;
+                        const navAgeMs = lastNav && lastNav.at != null
+                            ? Date.now() - Number(lastNav.at) : 0;
                         const stalled = !!(lastNav && lastNav.from_map != null
                             && Number(lastNav.from_map) === Number(here)
                             && lastNav.direction === changeDir
                             && (lastNav.stage === 'change_requested_at_edge'
+                                || lastNav.stage === 'walk_failed'
+                                || lastNav.stage === 'walk_stopped_short'
                                 || (lastNav.stage === 'walk_then_change'
                                     && lastNav.cell != null && details.cell != null
-                                    && Number(lastNav.cell) === Number(details.cell))));
+                                    && Number(lastNav.cell) === Number(details.cell))
+                                || (lastNav.stage === 'walk_then_change' && navAgeMs > 3000)));
                         let idx = _agentEdgeTry[edgeKey] || 0;
                         if (stalled && pool.length > 1) {
                             idx = (idx + 1) % pool.length;
@@ -9916,6 +9926,35 @@
                                         iso._requestMapChange(Number(crossing.map_id), changeDir);
                                     });
                                 });
+                                // Fallback: a movement STARTING on an exit cell
+                                // may never be confirmed (measured live on
+                                // 145752835 cell 554: the step-off walk went
+                                // unanswered, the callback never fired, and the
+                                // crossing hung forever at edge_step_off). If
+                                // 4 s later the character still stands on the
+                                // exit cell of the same map, ask directly.
+                                setTimeout(function () {
+                                    try {
+                                        const uaNow = window.isoEngine
+                                            && window.isoEngine.actorManager
+                                            && window.isoEngine.actorManager.userActor;
+                                        const mrNow = window.isoEngine
+                                            && window.isoEngine.mapRenderer;
+                                        const stillHere = mrNow && mrNow.map
+                                            && Number(mrNow.map.id) === Number(here);
+                                        if (stillHere && uaNow && uaNow.cellId != null
+                                                && Number(uaNow.cellId) === Number(exitCell)
+                                                && typeof iso._requestMapChange === 'function') {
+                                            window.__agentLastNav = { action_id: args && args.__action_id || null,
+                                                at: Date.now(), stage: 'change_requested_at_edge',
+                                                from_map: here,
+                                                to_map: Number(crossing.map_id),
+                                                direction: changeDir, cell: exitCell,
+                                                via: '_requestMapChange (step-off walk unconfirmed)' };
+                                            iso._requestMapChange(Number(crossing.map_id), changeDir);
+                                        }
+                                    } catch (eFb) {}
+                                }, 4000);
                                 outcome.via = 'isoEngine._movePlayerOnMap (step off the '
                                     + 'border cell, then walk back on)';
                                 return _agentResult(true, outcome);
