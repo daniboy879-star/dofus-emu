@@ -1057,6 +1057,10 @@ class Board:
                    and f.summoner_id == self.my_id)
 
     @property
+    def available_summon_slots(self) -> int:
+        return max(0, self.max_summons - self.active_my_summons)
+
+    @property
     def active_summon_types(self) -> FrozenSet[int]:
         types = set()
         for f in self.fighters:
