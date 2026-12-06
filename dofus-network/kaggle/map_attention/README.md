@@ -29,6 +29,39 @@ agent/planner.py                        -> _explore_call re-ranking + border out
 `ttt_head.py` in this directory is a byte-identical mirror of `agent/ttt_head.py`
 so the kernel can import it. A regression check fails if the two ever differ.
 
+## Kaggle queueing (measured, not guessed)
+
+A run that sits in `KernelWorkerStatus.QUEUED` is not necessarily misconfigured.
+Measured on this account on 2026-12-06:
+
+* `quota_view` reported **0s used / 0s reserved of 21600s** — quota was not the cause.
+* The dataset was `ready`, the kernel metadata was GPU-enabled with an
+  `NvidiaTeslaT4` shape, and the same image digest had run successfully on
+  another kernel two days earlier.
+* A fresh slug and a known-good GPU notebook probe both queued identically.
+* The actual blocker surfaced on push: **"Maximum batch GPU session count of 2
+  reached."** Queued GPU versions occupy those two slots. Pushing more versions
+  onto the same slug only piles onto the stalled sessions.
+* Switching the probe to `enable_gpu: false` made it `RUNNING` immediately,
+  confirming CPU allocation is instant and the wait is GPU capacity/session
+  management, not code or metadata.
+
+`tools/kaggle_gpu_watchdog.py` stages a clean copy, rotates the slug on every
+attempt, treats a version queued longer than `--queue-timeout` as hung, and
+exits early with a distinct code on `Maximum batch GPU session count`. It also
+tracks the slug Kaggle actually created (the title must slugify to the id, or
+Kaggle silently picks a different slug from the title).
+
+```bash
+/usr/bin/python3 tools/kaggle_gpu_watchdog.py \
+  --kernel-dir kaggle/map_attention --base-slug dofus-map-attn \
+  --queue-timeout 5 --attempts 2 --output-dir /tmp/map-attention-output
+```
+
+Free a GPU slot before retrying: stop the session in the Kaggle UI, or delete a
+throwaway kernel with `kaggle kernels delete -y <slug>`. Do not cancel a healthy
+queued run just because it has not started within seconds.
+
 ## Rebuild and retrain
 
 ```bash
