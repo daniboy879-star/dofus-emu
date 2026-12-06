@@ -215,11 +215,23 @@ test('loader and rendering exceptions release locks even if fading also fails', 
 });
 
 test('both shipped bundles carry the exact tested rules and runtime text rules agree', () => {
+  // The bundle half flips while `client-patches.quarantine` exists: the patch set is
+  // deliberately off, so the served bundle must NOT carry the rules. Asserting the inverse
+  // is stronger than skipping -- a bundle that still contains them was re-patched past the
+  // flag, and a half-applied set is worse than none.
+  const quarantine = require('./quarantine.js').state();
   for (const tree of ['client/www', 'desktop/client/www']) {
     const bundle = fs.readFileSync(path.join(root, tree, 'build/script.js'), 'utf8');
     for (const rule of guarded) {
-      assert.equal(bundle.split(rule.new).length - 1, 1, tree + ' rule ' + rule.id);
-      assert.equal(bundle.includes(rule.old), false, tree + ' old rule ' + rule.id);
+      if (quarantine.active) {
+        assert.equal(bundle.includes(rule.new), false,
+          tree + ' rule ' + rule.id + ' is in a quarantined bundle');
+        assert.equal(bundle.includes(rule.old), true,
+          tree + ' rule ' + rule.id + ' old text is gone from the vendor bundle');
+      } else {
+        assert.equal(bundle.split(rule.new).length - 1, 1, tree + ' rule ' + rule.id);
+        assert.equal(bundle.includes(rule.old), false, tree + ' old rule ' + rule.id);
+      }
     }
   }
   // Git may check this text file out with CRLF on Windows. Normalize record

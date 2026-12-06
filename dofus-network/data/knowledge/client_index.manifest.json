@@ -1,5 +1,5 @@
 {
- "checked_at": "2026-12-04T15:23:35",
+ "checked_at": "2026-12-06T17:32:22",
  "logs": [
   {
    "name": "dofus-01.20261108-205337-063447.jsonl",
@@ -8,8 +8,8 @@
   },
   {
    "name": "dofus-01.jsonl",
-   "size": 52613734,
-   "mtime": 1796224982
+   "size": 62194738,
+   "mtime": 1796430403
   },
   {
    "name": "dofus-02.20261029-022349-419629.jsonl",
@@ -127,5 +127,5 @@
   "current": 45,
   "step": 52
  },
- "index_sha256": "8aa8346686292f2f01eeba833d048adbd4663aeccc206e4d949fdaf03dd82b6f"
+ "index_sha256": "865bc26984b0328f1782bd4df6dd4b338f811a1a9a24866e363a607b2292291c"
 }

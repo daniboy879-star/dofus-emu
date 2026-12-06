@@ -6904,6 +6904,37 @@
         // move to complete. Neighbours are the client's own cell layout (14 per
         // row), checked with the renderer's walkability; `avoid` keeps the caller
         // off cells that mean something else (another map's border).
+        // One GameMapMovementRequestMessage may be outstanding at a time: the
+        // client sets isMovementWaitingForConfirmation when it sends one, and
+        // the server answers a second request made before the first confirms
+        // with GameMapNoMovementMessage, which cancels the walk locally.
+        // Measured live: a border step-off issued during the previous walk's
+        // animation lost both movements and the crossing with them.
+        // cancelMoveAndDo is the client's own gate (its tap handler uses it):
+        // idle it runs the callback synchronously, busy it defers to settle.
+        // Returns 'issued', 'deferred' (will issue on settle), 'no_path'
+        // (synchronous refusal, nothing sent) or 'unavailable'.
+        const _agentWalkCell = function(cell, adjacent, cb) {
+            const iso = window.isoEngine || null;
+            if (!iso || typeof iso._movePlayerOnMap !== 'function') {
+                return 'unavailable';
+            }
+            let state = 'issued';
+            const issue = function() {
+                let r = null;
+                try { r = iso._movePlayerOnMap(cell, adjacent, cb); }
+                catch (eWalk) { state = 'no_path'; return; }
+                if (r == null) state = 'no_path';
+            };
+            if (typeof iso.cancelMoveAndDo === 'function') {
+                let ran = false;
+                iso.cancelMoveAndDo(function() { ran = true; issue(); });
+                return ran ? state : 'deferred';
+            }
+            issue();
+            return state;
+        };
+
         const _agentStepOffCell = function(cell, avoid) {
             if (cell == null) return null;
             const mr = (window.isoEngine && window.isoEngine.mapRenderer) || null;
@@ -6979,14 +7010,14 @@
             report.candidates = cands.slice(0);
             for (let j = 0; j < cands.length; j++) {
                 const chosen = cands[j];
-                let moved = null;
+                let movedState = 'unavailable';
                 try {
                     // The cell is bound per candidate rather than read from the loop
                     // variable: the success callback fires on the server's confirmation,
                     // after this function has returned. The early return below keeps
                     // `chosen` correct today, but that is a property of the return, not of
                     // the callback, and arriving on the wrong cell is a silent wrong walk.
-                    moved = iso3._movePlayerOnMap(chosen, false,
+                    movedState = _agentWalkCell(chosen, false,
                         (function (walked) {
                             return function (err) {
                                 if (err) return;      // rejected: the loop moves on
@@ -6996,9 +7027,9 @@
                             };
                         })(chosen));
                 } catch (eCand) {
-                    moved = null;
+                    movedState = 'no_path';
                 }
-                if (moved != null) {
+                if (movedState === 'issued' || movedState === 'deferred') {
                     report.ok = chosen;
                     return chosen;
                 }
@@ -7116,6 +7147,28 @@
             return out;
         };
 
+        // The connection manager emits every protocol message twice: once as the
+        // raw 'data' envelope carrying _messageType and once under the message's
+        // own name. Logging both halved the ring's reach (20 snapshot rows held
+        // 10 real messages, measured live). Drop a 'data' row only when the
+        // named emit of the same message follows it immediately, so a
+        // message with no named listener is still recorded.
+        const _agentIncomingDeduped = function () {
+            const ring = window.__agentIncomingRing || [];
+            const out = [];
+            for (let ri = 0; ri < ring.length; ri++) {
+                const row = ring[ri];
+                const nxt = ring[ri + 1];
+                if (row.name === 'data' && row.messageType && nxt
+                        && nxt.name === row.messageType
+                        && nxt.messageType === row.messageType) {
+                    continue;
+                }
+                out.push(row);
+            }
+            return out.slice(-20);
+        };
+
         const _agentMapDetails = function () {
             const iso = window.isoEngine || null;
             const pd = (window.gui && window.gui.playerData) || null;
@@ -7139,9 +7192,11 @@
             const keys = { left: 'leftNeighbourId', right: 'rightNeighbourId',
                          top: 'topNeighbourId', bottom: 'bottomNeighbourId' };
             const byDir = {};
+            let flagsAvailable = false;
             try {
                 const cells = map.cells || [];
                 if (mr && typeof mr.getChangeMapFlags === 'function') {
+                    flagsAvailable = true;
                     for (let c = 0; c < cells.length; c++) {
                         const flags = mr.getChangeMapFlags(c) || {};
                         for (let fi = 0; fi < dirs.length; fi++) {
@@ -7195,15 +7250,19 @@
                 if (nid == null) continue;
                 let listed = (byDir[d] && byDir[d].length) ? byDir[d] : null;
                 let inferred = false;
-                if (!listed) {
-                    // No cell carried the flag: fall back to the border geometry.
+                if (!listed && !flagsAvailable) {
+                    // The client could not report flags at all: fall back to the
+                    // border geometry. When flags WERE available, zero flagged
+                    // cells means the server has no exit on this edge even though
+                    // the map data carries a neighbour id there -- measured live:
+                    // every inferred bottom-row cell on 145490435 was refused.
                     if (!borderCache[d]) {
                         borderCache[d] = _agentBorderCells(d, map.cells, walkTest);
                     }
                     listed = borderCache[d];
                     inferred = listed.length > 0;
                 }
-                if (!listed.length) continue;
+                if (!listed || !listed.length) continue;
                 exits.push({ direction: d, map_id: nid,
                              blocked: !!(gate && gate[d] === false),
                              inferred: inferred,
@@ -7284,7 +7343,7 @@
                 groups_scan: window.__agentGroupScan || null,
                 transition: {
                     outgoing: (window.__agentOutgoingRing || []).slice(-20),
-                    incoming: (window.__agentIncomingRing || []).slice(-20),
+                    incoming: _agentIncomingDeduped(),
                     map_info: window.__agentLastMapInfo || null,
                     no_move: window.__agentLastMapNoMove || null,
                     last_nav: window.__agentLastNav || null
@@ -8097,12 +8156,18 @@
         const _agentCloseWindow = function(name) {
             const mgr = _agentWindowManager();
             if (!mgr || typeof mgr.close !== 'function') return false;
+            // getOpenWindows reports display paths ("grimoire > spells": window
+            // id, then its opened tab), but getWindow/close take the plain id.
+            // Passing the display path made every tabbed window unclosable
+            // while reporting it open (measured live). Strip the tab suffix.
+            const id = String(name == null ? '' : name).split(' > ')[0].trim();
+            if (!id) return false;
             let win = null;
             try {
-                win = typeof mgr.getWindow === 'function' ? mgr.getWindow(name) : null;
+                win = typeof mgr.getWindow === 'function' ? mgr.getWindow(id) : null;
             } catch (e) { win = null; }
             if (!win || !win.openState) return false;
-            try { mgr.close(name); return true; } catch (e2) { return false; }
+            try { mgr.close(id); return true; } catch (e2) { return false; }
         };
         // A permanently banned guest is not a cooldown: no wait makes the next
         // press succeed, and every press is another auth attempt. The client's own
@@ -8654,7 +8719,7 @@
                 try {
                     window.__agentLastFight = { action_id: args && args.__action_id || null, at: Date.now(), stage: 'walk_then_attack',
                         group_id: gid, cell: cell };
-                    iso._movePlayerOnMap(cell, false, function (err) {
+                    const joinWalk = _agentWalkCell(cell, false, function (err) {
                         if (err) {
                             window.__agentLastFight = {
                                 action_id: args && args.__action_id || null,
@@ -8669,6 +8734,18 @@
                             group_id: gid, cell: cell,
                             error: result.ok ? null : String(result.error || '') };
                     });
+                    if (joinWalk === 'no_path' || joinWalk === 'unavailable') {
+                        // No walk was issued, so the attack callback will never
+                        // fire: answering ok here left the caller believing a
+                        // fight was starting. nav.goto refuses the same null.
+                        window.__agentLastFight = {
+                            action_id: args && args.__action_id || null,
+                            at: Date.now(), stage: 'no_path',
+                            group_id: gid, cell: cell
+                        };
+                        return _agentResult(false, { group_id: gid, cell: cell },
+                            'no path to the monster group cell ' + cell);
+                    }
                     return _agentResult(true, { group_id: gid, cell: cell, via: 'walk then attack' });
                 } catch (e) {
                     window.__agentLastFight = { action_id: args && args.__action_id || null, at: Date.now(), stage: 'walk_failed',
@@ -8676,7 +8753,28 @@
                     return _agentResult(false, { group_id: gid, cell: cell }, 'walk failed: ' + e);
                 }
             },
-            'fight.pass': function() { return _agentResult(true, _agentCommander('PASS_TURN')); },
+            'fight.pass': function() {
+                // Passing a turn that does not exist reported ok measured live:
+                // outside a fight the commander still answered status ok and the
+                // only record was executed_at. Refuse on the fight latches the
+                // same way fight.join reads them, and propagate a commander
+                // refusal instead of wrapping it in success.
+                const pdP = (window.gui && window.gui.playerData) || null;
+                const fmP = (window.gui && window.gui.fightManager) || null;
+                let inFightP = false;
+                try {
+                    inFightP = !!(pdP && pdP.isFighting)
+                        || !!(fmP && fmP.isInFight && fmP.isInFight());
+                } catch (eP) {}
+                if (!inFightP) {
+                    return _agentResult(false, { in_fight: false },
+                        'fight.pass outside a fight: there is no turn to pass');
+                }
+                const passRes = _agentCommander('PASS_TURN');
+                const passOk = !!(passRes && passRes.status === 'ok');
+                return _agentResult(passOk, passRes,
+                    passOk ? null : 'the fight commander refused PASS_TURN');
+            },
             'fight.state': function() {
                 const gui = window.gui || {};
                 const fm = gui.fightManager || null;
@@ -9262,7 +9360,12 @@
                 return _agentResult(true, state);
             },
             'nav.follow': function(args) {
-                return _agentResult(true, _agentCommander('FOLLOW'), null);
+                // _agentCommander's own unavailable answer is an error status;
+                // wrapping it in ok reported a follow that never started.
+                const followRes = _agentCommander('FOLLOW');
+                const followOk = !!(followRes && followRes.status === 'ok');
+                return _agentResult(followOk, followRes,
+                    followOk ? null : 'the commander refused FOLLOW');
             },
             // Travel, using the client's own machinery instead of a blind protocol
             // message. The client already owns a pathfinder and a map transition:
@@ -9342,16 +9445,17 @@
                                 from_map: here, to_map: toMap == null ? null : Number(toMap),
                                 cell: cell, off: off };
                             hint();
-                            iso._movePlayerOnMap(off, false, function () {
+                            _agentWalkCell(off, false, function () {
                                 setTimeout(function () {
                                     hint();
-                                    iso._movePlayerOnMap(cell, false, function () {});
+                                    _agentWalkCell(cell, false, function () {});
                                 }, 700);
                             });
                             return true;
                         }
                         hint();
-                        return iso._movePlayerOnMap(cell, false, function () {}) != null;
+                        const doorWalk = _agentWalkCell(cell, false, function () {});
+                        return doorWalk === 'issued' || doorWalk === 'deferred';
                     } catch (eDoorWalk) {
                         return false;
                     }
@@ -9375,6 +9479,28 @@
                 if (here == null || here === undefined) {
                     return _agentResult(false, { map_id: null },
                         'not in world yet: there is no current map');
+                }
+
+                // A cell id outside this map's grid must never reach the client's
+                // pathfinder. Measured live: cell 99999 was accepted,
+                // GameMapMovementRequestMessage went out for it, the handler
+                // answered ok, and the session disconnected moments later. The
+                // client's own cell count is the authority; terrain (one hex
+                // digit per four cells) is the fallback when the renderer has
+                // not published its map yet.
+                if (wantCell != null) {
+                    const mapCellsNow = (iso && iso.mapRenderer && iso.mapRenderer.map
+                            && iso.mapRenderer.map.cells)
+                        || (iso && iso.mapData && iso.mapData.cells) || null;
+                    const cellCountNow = (mapCellsNow && mapCellsNow.length)
+                        || (details.terrain ? details.terrain.length * 4 : 0);
+                    if (wantCell < 0 || (cellCountNow > 0 && wantCell >= cellCountNow)) {
+                        return _agentResult(false, { cell: wantCell, map_id: here,
+                            cell_count: cellCountNow > 0 ? cellCountNow : null },
+                            'cell ' + wantCell + ' is outside map ' + here + "'s grid"
+                            + (cellCountNow > 0
+                                ? ' (0..' + (cellCountNow - 1) + ')' : ''));
+                    }
                 }
 
                 // The tutorial is the authority on what may happen next. Its gate is
@@ -9435,6 +9561,21 @@
                 // client's map data says is on that edge.
                 if (!wantMap && dir) {
                     const edge = exitFor(dir);
+                    if (!edge && exits.length) {
+                        // Other edges have real exits but this one does not: a
+                        // neighbour id without a flagged cell is not an exit
+                        // (measured: ChangeMapMessage to it is refused), and a
+                        // door on this map leads somewhere else entirely. Refuse
+                        // locally instead of sending a packet the server ignores.
+                        return _agentResult(false, { map_id: here, direction: dir,
+                            exits: exits, neighbours: details.neighbours,
+                            doors: details.doors },
+                            'no exit to the ' + dir + ' on map ' + here
+                            + '; its exits are '
+                            + exits.map(function (e) {
+                                return e.direction + '->' + e.map_id;
+                            }).join(', '));
+                    }
                     if (!edge) {
                         // An interior map (an inn, a house, a solo area) has neighbours but
                         // no change-map cell: the way out is a door, and the client
@@ -9467,17 +9608,36 @@
                             doorHere = walkedDoor ? walkedDoor.cell
                                 : (allDoors.length ? allDoors[0].cell : null);
                         }
+                        // The door's own destination is what the walk reaches, which
+                        // on an interior map is not the neighbour on the named edge:
+                        // measured live, `direction: top` on the Belladonna inn
+                        // walked door 451 and landed on 145490435 while the answer
+                        // claimed to_map 146276609 (the top neighbour). Report the
+                        // door's destination so the planner routes from where the
+                        // character actually is.
+                        let doorDest = nearDir != null ? Number(nearDir) : null;
+                        if (doorHere != null) {
+                            const doorListNow = _agentDoorList(here);
+                            for (let dd2 = 0; dd2 < doorListNow.length; dd2++) {
+                                if (Number(doorListNow[dd2].cell) === Number(doorHere)
+                                        && doorListNow[dd2].to_map != null) {
+                                    doorDest = Number(doorListNow[dd2].to_map);
+                                    break;
+                                }
+                            }
+                        }
                         if (doorHere != null && iso
                                 && typeof iso._movePlayerOnMap === 'function') {
-                            let walked = _agentWalkOntoDoor(doorHere, nearDir);
+                            let walked = _agentWalkOntoDoor(doorHere, doorDest);
                             if (walked) {
                                 window.__agentLastNav = { action_id: args && args.__action_id || null, at: Date.now(),
                                     stage: 'walk_to_door_by_direction', from_map: here,
-                                    to_map: nearDir != null ? Number(nearDir) : null,
+                                    to_map: doorDest,
                                     direction: dir, cell: doorHere };
                                 return _agentResult(true, { from_map: here,
-                                    to_map: nearDir != null ? Number(nearDir) : null,
-                                    direction: dir, cell: doorHere,
+                                    to_map: doorDest, door_to_map: doorDest,
+                                    direction: dir, requested_direction: dir,
+                                    cell: doorHere,
                                     via: 'isoEngine._movePlayerOnMap (door, no exit cell)'
                                         + (_agentDoorStepOff
                                             ? ' (door step off then on)' : ''),
@@ -9540,7 +9700,7 @@
                                 }
                             }
                         } catch (eNear) {}
-                        if (nearKey && !(tutorialActive && tutorial.can_change_map
+                        if (nearKey && !exits.length && !(tutorialActive && tutorial.can_change_map
                                 && tutorial.can_change_map[nearKey] === false)
                                 && typeof iso._requestMapChange === 'function') {
                             window.__agentLastNav = { action_id: args && args.__action_id || null, at: Date.now(),
@@ -9645,23 +9805,41 @@
                             const pin = tutorialActive && allowedCells;
                             const offEdge = pin ? null : _agentStepOffCell(currentCell, edgeAvoid);
                             if (offEdge != null && typeof iso._movePlayerOnMap === 'function'
-                                    && typeof iso.gotoNeighbourMap === 'function') {
+                                    && typeof iso._requestMapChange === 'function') {
                                 window.__agentLastNav = { action_id: args && args.__action_id || null, at: Date.now(),
                                     stage: 'edge_step_off', from_map: here,
                                     to_map: Number(crossing.map_id),
                                     direction: changeDir, cell: exitCell, off: offEdge };
-                                iso._movePlayerOnMap(offEdge, false, function () {
-                                    setTimeout(function () {
-                                        try {
-                                            iso.gotoNeighbourMap(changeDir, exitCell, 0, 0);
-                                            window.__agentLastNav = { action_id: args && args.__action_id || null, at: Date.now(),
-                                                stage: 'walk_then_change', from_map: here,
+                                // Walk back with the client's own two steps by hand
+                                // (walk, arrived on the cell, request the change)
+                                // instead of gotoNeighbourMap: measured live, that
+                                // call cancels the actor movement to retry itself,
+                                // which drops the step-off callback it was chained
+                                // from, and the crossing never fired. Chaining the
+                                // walks through _agentWalkCell keeps one movement
+                                // outstanding at a time, as the client requires.
+                                _agentWalkCell(offEdge, false, function () {
+                                    _agentWalkCell(exitCell, false, function (errBack, reachedBack) {
+                                        if (errBack || reachedBack == null
+                                                || Number(reachedBack) !== Number(exitCell)) {
+                                            window.__agentLastNav = { action_id: args && args.__action_id || null,
+                                                at: Date.now(), stage: 'walk_stopped_short',
+                                                from_map: here,
                                                 to_map: Number(crossing.map_id),
                                                 direction: changeDir, cell: exitCell,
                                                 off: offEdge,
-                                                via: 'isoEngine.gotoNeighbourMap (from one cell off the border)' };
-                                        } catch (eEdge) {}
-                                    }, 700);
+                                                reached: reachedBack == null ? null : Number(reachedBack),
+                                                via: 'step off, walk back short' };
+                                            return;
+                                        }
+                                        window.__agentLastNav = { action_id: args && args.__action_id || null, at: Date.now(),
+                                            stage: 'change_requested', from_map: here,
+                                            to_map: Number(crossing.map_id),
+                                            direction: changeDir, cell: exitCell,
+                                            off: offEdge,
+                                            via: '_movePlayerOnMap back onto the border cell, then _requestMapChange' };
+                                        iso._requestMapChange(Number(crossing.map_id), changeDir);
+                                    });
                                 });
                                 outcome.via = 'isoEngine._movePlayerOnMap (step off the '
                                     + 'border cell, then walk back on)';
@@ -9691,7 +9869,7 @@
                             return _agentResult(false, outcome,
                                 'the client has no map transition method');
                         }
-                        let moved = iso._movePlayerOnMap(exitCell, false,
+                        const moved = _agentWalkCell(exitCell, false,
                             function (err, reached) {
                                 if (err) {
                                     window.__agentLastNav = { action_id: args && args.__action_id || null, at: Date.now(),
@@ -9715,7 +9893,7 @@
                                     to_map: Number(crossing.map_id),
                                     direction: changeDir, cell: exitCell };
                             });
-                        if (moved == null) {
+                        if (moved === 'no_path' || moved === 'unavailable') {
                             return _agentResult(false, outcome,
                                 'no path to the ' + changeDir + ' border cell ' + exitCell);
                         }
@@ -9759,7 +9937,7 @@
                     // The callback fires after the server confirms; the request itself
                     // goes out synchronously inside the call, so ok here means "asked",
                     // and the next state.snapshot says whether the character moved.
-                    let walked = iso._movePlayerOnMap(wantCell, stopAdjacent, function (err, reached) {
+                    const walkedState = _agentWalkCell(wantCell, stopAdjacent, function (err, reached) {
                         if (err) {
                             walkOutcome.error = String(err);
                             window.__agentLastNav = { action_id: args && args.__action_id || null, at: Date.now(),
@@ -9776,7 +9954,7 @@
                             };
                         }
                     });
-                    if (walked == null) {
+                    if (walkedState === 'no_path' || walkedState === 'unavailable') {
                         // The client's adjacency form is the one that fails live:
                         // `noPath:242:269` while cells 243/241/258/289 beside the same
                         // target all take a walk. Fall back to walking onto a free
@@ -12059,7 +12237,8 @@
                                 // observation, which still says "not active".
                                 return _agentResult(true,
                                     { quest_id: startKey, via: 'QuestStartRequestMessage',
-                                      pending: true, waited_ms: waited }, null);
+                                      pending: true, waited_ms: waited,
+                                      unverified: true }, null);
                             }
                             delete starts[startKey];
                             window.__agentLastTalk = { action_id: args && args.__action_id || null,
@@ -12081,8 +12260,13 @@
                             quest_id: startKey,
                             error: start.ok ? null : String(start.error || '')
                         };
+                        // ok here means the client sent the request, not that the
+                        // server accepted it (measured live with an invented id,
+                        // which returned ok with nothing activated): activation is
+                        // confirmed only by the quest entering standardQuests.
                         return _agentResult(start.ok,
-                            { quest_id: startKey, via: 'QuestStartRequestMessage' },
+                            { quest_id: startKey, via: 'QuestStartRequestMessage',
+                              unverified: true },
                             start.ok ? null : start.error);
                     }
                 }
@@ -12241,9 +12425,9 @@
                 if (myCell != null && npcCell != null && iso2
                         && typeof iso2._movePlayerOnMap === 'function') {
                     let walkError = null;
-                    let moved = null;
+                    let movedState = 'unavailable';
                     try {
-                        moved = iso2._movePlayerOnMap(npcCell, true, function (err) {
+                        movedState = _agentWalkCell(npcCell, true, function (err) {
                             if (err) {
                                 walkError = String(err && err.message || err);
                                 window.__agentLastTalk = { action_id: args && args.__action_id || null, at: Date.now(), stage: 'walk_failed',
@@ -12255,7 +12439,7 @@
                             try { doTalk(); } catch (e) {}
                         });
                     } catch (e) { walkError = String(e); }
-                    if (moved != null && !walkError) {
+                    if ((movedState === 'issued' || movedState === 'deferred') && !walkError) {
                         window.__agentLastTalk = { action_id: args && args.__action_id || null, at: Date.now(), stage: 'walking_then_talking',
                             npc_template: npc.templateId,
                             npc_contextual_id: npc.contextualId, map_id: mapId,

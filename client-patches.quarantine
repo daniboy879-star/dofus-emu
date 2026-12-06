@@ -1,0 +1,1 @@
+2026-12-06: the served bundle is the vendor's again (commit 754fbcc replaced it) and 2 of the 23 rules no longer match it, so the patch set is off. Re-derive against the current build, prove it in-game, then delete this file.
