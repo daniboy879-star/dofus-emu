@@ -200,15 +200,21 @@ def test_objective_parameter_table() -> None:
           all(c["tool"] not in ("fight.join", "farm.start") for c in merged_plan),
           merged_plan)
 
+    class _ScoredModel:
+        """A model that would put `fight.join` first if it were offered."""
+
+        def run(self, _inputs, feeds):  # noqa: ARG002 - one output, as ONNX gives
+            import numpy as np
+            names = [c["id"] for c in json.loads(
+                (REPO_ROOT / "data" / "capabilities.json").read_text(encoding="utf-8"))["capabilities"]]
+            return [np.asarray([[10.0 if name == "fight.join" else 0.0 for name in names]])]
+
     class _Head(nn_module.NNPlanner):
-        """A head that always answers `fight.join`.
+        """The deployed head re-ranks; it cannot invent a call."""
 
-        The learned planner's argument plumbing is what G27 has to hold: the head
-        picks the tool, and this is the code that decides what it is pointed at.
-        """
-
-        def _choose_tool(self, quest, step_idx, obj, obs):  # noqa: ARG002
-            return "fight.join"
+        def _ensure_model(self):
+            self._model = _ScoredModel()
+            self._note = "test model"
 
     # A group whose ids happen to include the wrapper's number: `_visible_target`
     # says the target is standing right here, so only the declaration stops the call.
@@ -216,15 +222,17 @@ def test_objective_parameter_table() -> None:
     crowded["map"]["groups"] = [{"monster_ids": [715354]}]
     nn_planned = _Head().plan_objective({"id": 3841}, 0, freeform, crowded)
     check("the learned head sends no empty hunt for a text-only objective",
-          nn_planned == [], nn_planned)
+          all(c["tool"] not in ("fight.join", "farm.start") for c in nn_planned),
+          nn_planned)
     nn_hunt = _Head().plan_objective({"id": 3841}, 0, hunt, obs)
     check("and still hunts a declared monster with its real id",
           [c["tool"] for c in nn_hunt] == ["fight.join"]
           and nn_hunt[0]["args"] == {"monster": 4194}, nn_hunt)
 
     nn_src = inspect.getsource(nn_module)
-    check("the learned planner drops a call whose target the client denies",
-          'not args and tool in ("quest.advance", "fight.join", "farm.start")' in nn_src)
+    check("the learned planner only re-ranks calls the rules already made",
+          "candidates = super().plan_objective" in nn_src
+          and "return sorted(candidates, key=score, reverse=True)" in nn_src)
     # The four declaration guards live in the planner's planning route and
     # argument builder (`agent/planner.py`, `agent/planner_utils.py`).
     # `agent.objective_utils` is a compatibility shim; include it so the count

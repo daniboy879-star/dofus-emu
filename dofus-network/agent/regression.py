@@ -3020,10 +3020,12 @@ def test_consult_gate_is_fitted_and_live() -> None:
           consult_gate.should_defer(gap=0.01, gate={}) is False)
     src = (REPO_ROOT / "agent" / "consult_gate.py").read_text(encoding="utf-8", errors="replace")
     wired = (REPO_ROOT / "agent" / "planner_nn.py").read_text(encoding="utf-8", errors="replace")
-    check("the encoder arm calls the gate on its own logits, at one site only",
-          wired.count("consult_gate.should_defer(gap=self.last_margin)") == 1
-          and "consult_gate.margin(logits)" in wired,
-          str((wired.count("should_defer"), wired.count("consult_gate.margin"))))
+    check("the tool head re-ranks rule candidates from one ONNX logit vector",
+          "candidates = super().plan_objective" in wired
+          and "logits = self._model.run" in wired
+          and "consult_gate" not in wired,
+          str((wired.count("logits = self._model.run"),
+               wired.count("consult_gate"))))
     # The docstring quotes the bad idiom to explain it, so search the function
     # body, not the file.
     body = src[src.index("def margin("):src.index("def should_defer(")]
@@ -6611,15 +6613,15 @@ def test_tool_ensemble() -> None:
 
     planner = (REPO_ROOT / "agent" / "planner_nn.py").read_text(
         encoding="utf-8", errors="replace")
-    check("the planner passes state context into the stack",
-          "self.stack.context(x)" in planner
-          and "self.stack.rank(logits, cells, self.tools, context=context)" in planner)
-    check("stacking fails open and still applies the safety guards",
-          "stacking must fail open" in planner
-          and "self.stack.active" in planner
-          and 'self.stack_mode == "act"' in planner)
-    check("the planner exposes off/shadow/act",
-          all(('"%s"' % mode) in planner for mode in ("off", "shadow", "act")))
+    check("the deployed head scores only the rule planner's calls",
+          "candidates = super().plan_objective" in planner
+          and "return sorted(candidates, key=score, reverse=True)" in planner)
+    check("a missing model fails open to the deterministic planner",
+          "if self._model is None or not candidates:" in planner
+          and "return candidates" in planner)
+    check("the offline replay stack mode is still exposed",
+          "stack_mode: Optional[str] = None" in planner
+          and "offline stack={self.stack_mode}" in planner)
     auto = (REPO_ROOT / "agent" / "autopilot.py").read_text(encoding="utf-8",
                                                              errors="replace")
     check("the CLI defaults to the learned planner and still offers the rules",
