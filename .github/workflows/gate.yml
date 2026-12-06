@@ -31,6 +31,7 @@ env:
   PYTHONDONTWRITEBYTECODE: "1"
   PYTHONIOENCODING: utf-8
   ORT_DISABLE_TELEMETRY: "1"
+  DOFUS_COMMUNITY_OFFLINE: "1"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
 jobs:
@@ -139,6 +140,7 @@ jobs:
         run: |
           python -c "import agent.serve"
           python -m unittest -v agent.test_local_observations agent.test_local_policy agent.test_history_block combat.test_metrics tools.test_gate_profile
+          python -m unittest -v agent.test_community_exchange agent.test_community_model
 
       # The offline agent regression harness gets its own budget because it runs
       # for several minutes. --only regression runs just that step.

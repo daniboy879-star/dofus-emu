@@ -46,7 +46,7 @@ from agent.serve import main  # noqa: E402
 if __name__ == "__main__":
     from agent.community import start_model_check
 
-    if not any(flag in sys.argv[1:] for flag in ("-h", "--help")):
+    if not any(flag in sys.argv[1:] for flag in ("-h", "--help", "--observations-only")):
         start_model_check()
     argv = list(sys.argv[1:])
     if "--brain" not in argv:

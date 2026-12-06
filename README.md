@@ -41,6 +41,20 @@ python -m agent.persistent_memory --import-legacy "C:\path\to\my-backed-up-memor
 
 The import refuses to overwrite an existing private memory file. An operator who uses an account list can put their own list in the per-user DofusFarm folder. Keep account and service credentials outside the source tree.
 
+### Optional shared learning
+
+This branch lets Sao pool counts of successful state refreshes when an observation is incomplete, stale or points at the wrong target. The resulting file adjusts the confidence assigned to those three read-only recovery cases. The ONNX action policy has a separate training process.
+
+In **Settings → Community learning**, **Export to file** writes a summary you can inspect and send privately. **Review on GitHub** asks for consent before copying the same summary to a draft. Submitting it makes the summary and your GitHub username public. A contribution contains a random installation identifier, a revision and counts. The app never automatically uploads a contribution.
+
+Sao can save reviewed reports in a folder on his PC and pool them from the `dofus-network` directory.
+
+```powershell
+python run_community.py train --reports "C:\DofusFarm\reviewed-reports" --generation 1
+```
+
+The trainer includes Sao's own local counts when available and uses the latest revision from each contributor. To release the result, Sao reviews `dofus-network/data/community-model.json` and publishes that file to his repository's `main` branch. Use a higher generation for each changed release. The desktop launcher checks that location at most once a day. If the file is unreachable, it keeps the most recent valid bundled or cached version. Set `DOFUS_COMMUNITY_OFFLINE=1` to skip automatic checks. Generation zero contains no shared observations.
+
 ### Run from source
 - Run: `DofusFarm.exe`, Settings → Network → Auto, Test for healthy candidate
 - Instances: slot n → relay port base_port(8880)+n, profile dir %LOCALAPPDATA%\DofusFarm\webview2_profiles\<instance>
