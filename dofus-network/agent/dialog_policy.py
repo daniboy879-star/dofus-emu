@@ -120,6 +120,12 @@ class DialogScorer:
         here_emb = self._embed(str(here)) if here is not None else np.zeros(self._dim)
 
         entries = [obs.get("current_objective")] + list(obs.get("ready_objectives") or [])
+        # A discover-map objective always asks for another map, even when the
+        # observation carries no destination map id yet (the fact the deleted
+        # discrete `_needs_travel` rule encoded; the scorer must not lose it).
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("type") == "QuestObjectiveDiscoverMap":
+                return 1.0
         # An objective that names another map is a fact, not a guess the attention
         # head has to rediscover from prose. Without this, the learned mass stayed
         # under the 0.5 cut on the Albuera dialog and the quest-icon "Enter" reply
@@ -347,39 +353,16 @@ def _question_tokens(dialog: Dict[str, Any]) -> set:
     return _tokens(raw)
 
 
-def _needs_travel(obs: Dict[str, Any]) -> bool:
-    """Whether an open objective names a map other than the one the player is on."""
-    try:
-        here = int(obs.get("map_id"))
-    except (TypeError, ValueError) as exc:
-        logger.debug("[dialog_policy] map_id parse failed: %s", exc)
-        here = None
-    entries = [obs.get("current_objective")] + list(obs.get("ready_objectives") or [])
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        try:
-            need = int(entry.get("map_id"))
-        except (TypeError, ValueError) as exc:
-            logger.debug("[dialog_policy] entry map_id parse failed: %s", exc)
-            need = None
-        if need is not None and need > 0 and (here is None or need != here):
-            return True
-        # A discover-map objective always asks for another map even when the
-        # observation does not carry the destination yet.
-        if str(entry.get("type")) == "QuestObjectiveDiscoverMap":
-            return True
-    return False
+def _elemental_matching(candidates: List[Dict[str, Any]], obs: Dict[str, Any]):
+    """(target_element, matching) for the elemental-build reply choice.
 
-
-def _travel_bias(text: str) -> int:
-    """+1 for a reply that leaves, -1 for one that goes further inside."""
-    words = _tokens(text)
-    if words & _LEAVE_WORDS:
-        return 1
-    if words & _ENTER_WORDS:
-        return -1
-    return 0
+    One definition for both rank_dialog sites (the pre-score primary and the
+    tie-break): replies already carrying an `element` tag, filtered to the
+    character's build element.
+    """
+    target = _character_element(obs)
+    matching = [r for r in candidates if r.get("element") == target]
+    return target, matching
 
 
 def _is_closing(text: str) -> bool:
@@ -451,8 +434,7 @@ def rank_dialog(obs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     # choose according to the character's dynamic element/build.
     elemental_candidates = [reply for reply in candidates if reply.get("element")]
     if len(elemental_candidates) >= 2:
-        target_element = _character_element(obs)
-        matching = [r for r in elemental_candidates if r.get("element") == target_element]
+        target_element, matching = _elemental_matching(elemental_candidates, obs)
         if matching:
             return {**decision, "status": "choose",
                     "reason": f"character build element ({target_element})",
@@ -526,8 +508,7 @@ def rank_dialog(obs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         # Check elemental build choices matching the character's primary build
         elemental_replies = [reply for reply in tied if reply.get("element")]
         if elemental_replies:
-            target_element = _character_element(obs)
-            matching = [r for r in elemental_replies if r.get("element") == target_element]
+            target_element, matching = _elemental_matching(elemental_replies, obs)
             if len(matching) == 1:
                 return {**decision, "status": "choose",
                         "reason": f"character build element ({target_element})",

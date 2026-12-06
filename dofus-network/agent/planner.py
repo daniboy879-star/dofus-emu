@@ -2995,6 +2995,19 @@ class QuestPlanner:
         self._skipped.add(qid)
         self._skip_reasons[qid] = reason
 
+    def _retire_start(self, qid: int) -> None:
+        """Retire a quest whose start the server never confirmed.
+
+        One memory for both sites that retire a start (the attempt counter in
+        note_result and the plan loop's limit check): the refusal set is what
+        survives scene and quest-log clears, so both paths record it here
+        rather than restating skip+refusal+cleanup inline.
+        """
+        self._start_refused.add(qid)
+        self._skip(qid, "the server never showed it active")
+        self._start_failures.pop(qid, None)
+        self._start_waits.discard(qid)
+
     def retirement_report(self, limit: int = 4) -> str:
         """A compact `reason xN` line for the retirements this session made."""
         if not self._skip_reasons:
@@ -4029,10 +4042,7 @@ class QuestPlanner:
             return
         self._start_failures[started] = self._start_failures.get(started, 0) + 1
         if self._start_failures[started] >= START_ATTEMPT_LIMIT:
-            self._start_refused.add(started)
-            self._skip(started, "the server never showed it active")
-            self._start_failures.pop(started, None)
-            self._start_waits.discard(started)
+            self._retire_start(started)
 
     def fork(self) -> "QuestPlanner":
         """A planner for a counterfactual fork.
@@ -4778,9 +4788,7 @@ class QuestPlanner:
                     self._skip(qid, "the server refused to start it")
                     continue
                 if self._start_failures.get(qid, 0) >= START_ATTEMPT_LIMIT:
-                    self._skip(qid, "the server never showed it active")
-                    self._start_failures.pop(qid, None)
-                    self._start_waits.discard(qid)
+                    self._retire_start(qid)
                     continue
                 self.current_quest = qid
                 self.current_objective = None   # accepting has no objective yet
