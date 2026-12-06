@@ -398,6 +398,13 @@ class PairedFitTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        # The dueling fit is the only arm that needs jax. It is an optional
+        # accelerator, not a requirement for the small paired-corpus tests, so a
+        # machine without it skips this class instead of reporting six errors.
+        try:
+            import jax  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("the dueling fit needs the optional jax dependency")
         dv, X, groups, returns, seats, pairs, meta = _paired_rows(games=20)
         if len(set(groups.tolist())) < 8:
             raise unittest.SkipTest("not enough decision points to fit")
