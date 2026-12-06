@@ -210,3 +210,44 @@ class of gap as 513208's missing skills). Character remains inside the
 hall (free to move between its three floors). Zeppelin dock 146014465 is
 146014208's top neighbour in JSON; boarding candidate 513205 (cell 142 on
 146014208) still untested pending an exit.
+
+Addendum 8 (same day): input-data fixes. (1) Snapshot NPC names were
+always null: _listNpcActors read si.name/d.name/a.name, but the resolved
+name lives at actor.data.npcData.nameId (already a UI string on this
+build). Producer now reads it first; live snapshot shows "Master Jedo",
+"Class-Changing Sorcerer", "Procrastinator" on 146801664. (2) Dialog
+staleness is now measurable: _agentDialogState stamps seq (increments on
+content change) + age_ms; world_state parses dialog_seq/dialog_age_ms
+into WorldState and to_dict context. Verified live: seq 1->2 on talk
+open (age 590ms), ->4 after close; age grows between polls otherwise.
+An additive `actions` field on NPC rows was reverted to keep
+test_npc_actor exact-shape green. Snapshot payload audit: 71KB total,
+prices already capped (20 rows), no bloat fix needed there.
+
+Addendum 9 (same day): snapshot UI/DOM input gaps closed.
+- Structured windows now ride the snapshot (snap.windows from
+  _agentUIState, previously dropped after deriving ui_open/top_window):
+  per window {type,title,close_button,buttons,inputs,focused}, bounded
+  by the producer (24 windows).
+- _agentUIWindows lookup used the display path ("grimoire > spells") as
+  the manager key, so every tabbed window vanished; now splits the tab
+  suffix like _agentCloseWindow. _agentWindowDom also learned the
+  rootElement key (equipment window previously reported no DOM at all).
+- Button scan: wui buttons are divs; the <button> tag query found none.
+  Now scans visible [class*=Button] with own-text then descendant-text
+  fallback and class preserved. Live: grimoire shows selector/sort/+-
+  controls; equipment shows category filters, Bank, quantity input.
+- world_state.py: "windows" registered in ENCODED_TOP (typed, not
+  encoded), parsed into WorldState.windows and to_dict context.
+  dialog_seq/dialog_age_ms from Addendum 8 ride the same path.
+
+Addendum 10 (same day): snapshot input completeness continued.
+_agentWindowFocused now uses mgr.getLastFocusedWindowId() (measured on
+this build's managers; field guesses read undefined). snap.controls
+added: bounded digest of visible [class*=Button] DOM nodes outside
+window-manager windows (fight HUD leaveButton/tacticalMode/fightLock,
+popup OK buttons), menu-bar icons excluded (already in menu_icons).
+world_state.py: "controls" typed like "windows" (ENCODED_TOP, parsed
+into WorldState.controls, carried in to_dict context). Verified live:
+grimoire focused resolves, fight controls captured mid-fight, surrender
+via leaveButton + ConfirmPopup yesButton still works.

@@ -127,6 +127,7 @@ ENCODED_TOP = frozenset({
     # Structured UI state, piggybacked on the snapshot (client-side;
     # typed on WorldState, not encoded).
     "ui_open", "top_window", "dialog_question", "dialog_options", "overlay",
+    "windows", "controls",
 })
 
 IGNORED_TOP: Dict[str, str] = {
@@ -363,6 +364,13 @@ class WorldState:
     # distinguish a settled dialog from a just-changed (possibly stale) one.
     dialog_seq: Optional[int] = None
     dialog_age_ms: Optional[float] = None
+    # Structured open-window list from the client (type/title/buttons/inputs/
+    # focused per window, producer-bounded). Carried raw for the policy and
+    # trajectory recorder; not encoded into the fixed-width feature vector.
+    windows: List[Dict[str, Any]] = field(default_factory=list)
+    # Visible DOM button-class controls outside window-manager windows
+    # (fight HUD, popups): {label, class, rect, disabled}, producer-bounded.
+    controls: List[Dict[str, Any]] = field(default_factory=list)
     overlay: Optional[str] = None
     extra: Dict[str, Any] = field(default_factory=dict)
 
@@ -400,6 +408,8 @@ class WorldState:
                         "dialog_options": self.dialog_options,
                         "dialog_seq": self.dialog_seq,
                         "dialog_age_ms": self.dialog_age_ms,
+                        "windows": self.windows,
+                        "controls": self.controls,
                         "overlay": self.overlay},
             "extra": self.extra,
         }
@@ -506,6 +516,8 @@ def from_observation(obs: Any) -> WorldState:
 
     windows = obs.get("open_windows")
     state.open_windows = [str(w) for w in windows] if isinstance(windows, list) else []
+    state.windows = _dicts(obs.get("windows"))
+    state.controls = _dicts(obs.get("controls"))
     # Structured UI state. Values the client did not send (or sent as the
     # wrong shape) read as empty/null; `dialog_options` is a list of reply ids.
     state.ui_open = bool(obs.get("ui_open"))

@@ -4787,12 +4787,20 @@
                         return o.replyId;
                     });
                     snap.overlay = uiState.overlay.visible ? uiState.overlay.type : null;
+                    // The structured window list itself (type/title/buttons/
+                    // inputs/focused): ui_open/top_window alone cannot tell a
+                    // policy which buttons a window offers or what its fields
+                    // hold. Bounded by _agentUIWindows (24 windows).
+                    snap.windows = uiState.windows;
+                    snap.controls = uiState.controls;
                 } catch (eUI) {
                     snap.ui_open = false;
                     snap.top_window = null;
                     snap.dialog_question = null;
                     snap.dialog_options = [];
                     snap.overlay = null;
+                    snap.windows = [];
+                    snap.controls = [];
                 }
                 // Why the previous connection ended, if it did. Carried in the
                 // observation so a session that died of a kick can be told apart from one
@@ -6404,7 +6412,7 @@
             // The client's window objects do not publish a DOM handle on a
             // documented field, so a few plausible ones are tried; absence
             // simply disables the DOM scan for that window.
-            const keys = ['_container', 'container', '_dom', '_element', 'element', '_root'];
+            const keys = ['rootElement', '_container', 'container', '_dom', '_element', 'element', '_root'];
             for (let i = 0; i < keys.length; i++) {
                 const el = win[keys[i]];
                 if (el && typeof el.querySelectorAll === 'function') return el;
@@ -6436,17 +6444,56 @@
                 for (let i = 0; i < win.buttons.length && i < 16; i++) {
                     const b = win.buttons[i];
                     const label = (b && b.label != null) ? b.label : b;
-                    out.push({ label: label != null ? String(label).slice(0, 60) : null });
+                    out.push({ label: label != null ? String(label).slice(0, 60) : null,
+                               class: null });
                 }
                 return out;
             }
             if (!dom) return out;
             try {
-                const els = dom.querySelectorAll('button');
-                for (let i = 0; i < els.length && i < 16; i++) {
-                    if (/close/i.test(String(els[i].className || ''))) continue;
-                    const txt = _agentPlainText(els[i].textContent);
-                    out.push({ label: txt ? txt.slice(0, 60) : null });
+                // wui buttons are divs carrying a Button class, not <button>
+                // elements; the tag scan found none of them (measured: every
+                // window reported zero buttons). Visible [class*=Button]
+                // nodes only, own text only, close chrome excluded.
+                const els = dom.querySelectorAll('[class*=Button]');
+                for (let i = 0; i < els.length && out.length < 16; i++) {
+                    const el = els[i];
+                    const cls = String(el.className || '');
+                    if (/close/i.test(cls)) continue;
+                    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                    if (!r || !r.width || !r.height) continue;
+                    let txt = '';
+                    for (let c = 0; c < el.childNodes.length; c++) {
+                        if (el.childNodes[c].nodeType === 3) txt += el.childNodes[c].nodeValue;
+                    }
+                    txt = _agentPlainText(txt);
+                    if (!txt) txt = _agentPlainText(el.textContent);
+                    out.push({ label: txt ? txt.slice(0, 60) : null,
+                               class: cls.slice(0, 60) || null });
+                }
+            } catch (e) {}
+            return out;
+        };
+        const _agentWindowInputs = function (dom) {
+            // Form controls inside a window (quantities, search fields): what
+            // a ui.tap would press is useless without knowing a field exists
+            // and what it holds. Password-typed values are never carried.
+            const out = [];
+            if (!dom) return out;
+            try {
+                const els = dom.querySelectorAll('input, select, textarea');
+                for (let i = 0; i < els.length && out.length < 8; i++) {
+                    const el = els[i];
+                    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                    if (!r || !r.width || !r.height) continue;
+                    const typ = String(el.type || el.tagName || '').toLowerCase();
+                    out.push({
+                        tag: String(el.tagName || '').toLowerCase(),
+                        type: typ || null,
+                        name: String(el.name || el.id || '').slice(0, 40) || null,
+                        value: typ === 'password' ? null
+                            : String(el.value != null ? el.value : '').slice(0, 40)
+                    });
                 }
             } catch (e) {}
             return out;
@@ -6454,6 +6501,16 @@
         const _agentWindowFocused = function (win, mgr, name, dom) {
             try {
                 if (win && typeof win.focused !== 'undefined') return !!win.focused;
+                if (mgr && typeof mgr.getLastFocusedWindowId === 'function') {
+                    // The manager's own answer (measured live: the method exists
+                    // on this build's managers; the field guesses below read
+                    // undefined and left every window focused:null).
+                    const fid = mgr.getLastFocusedWindowId();
+                    if (fid != null) {
+                        const plain = String(name).split(' > ')[0].trim();
+                        return fid === plain || fid === name;
+                    }
+                }
                 if (mgr) {
                     const f = (mgr.focusedWindow !== undefined) ? mgr.focusedWindow
                         : (mgr._focusedWindow !== undefined) ? mgr._focusedWindow
@@ -6474,7 +6531,13 @@
                 const name = names[i];
                 let win = null;
                 try {
-                    win = mgr && typeof mgr.getWindow === 'function' ? mgr.getWindow(name) : null;
+                    // getOpenWindows reports display paths ("grimoire > spells");
+                    // getWindow keys are the plain ids ("grimoire") -- the same
+                    // split _agentCloseWindow does, missing here meant every
+                    // tabbed window vanished from the structured list.
+                    const plainName = String(name).split(' > ')[0].trim();
+                    win = mgr && typeof mgr.getWindow === 'function'
+                        ? mgr.getWindow(plainName) : null;
                 } catch (eW) { win = null; }
                 if (!win || !win.openState) continue;  // closed between listing and read
                 const dom = _agentWindowDom(win);
@@ -6483,6 +6546,7 @@
                     title: _agentWindowTitle(win, dom),
                     close_button: _agentWindowCloseButton(win, dom),
                     buttons: _agentWindowButtons(win, dom),
+                    inputs: _agentWindowInputs(dom),
                     focused: _agentWindowFocused(win, mgr, name, dom)
                 });
             }
@@ -6506,6 +6570,38 @@
             }
             return { type: null, visible: false };
         };
+        // Visible button-class controls anywhere in the game DOM, whether or
+        // not a window manager owns them: the fight HUD (leaveButton and
+        // friends), popups rendered outside the window list, and similar
+        // chrome a policy needs to see before it can act. Menu-bar icons are
+        // already carried separately (menu_icons) and skipped here.
+        const _agentDomControls = function () {
+            const out = [];
+            try {
+                const els = document.documentElement.querySelectorAll('[class*=Button]');
+                for (let i = 0; i < els.length && out.length < 24; i++) {
+                    const el = els[i];
+                    const cls = String(el.className || '');
+                    if (cls.indexOf('menuBarIcon') !== -1) continue;
+                    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                    if (!r || !r.width || !r.height) continue;
+                    let txt = '';
+                    for (let c = 0; c < el.childNodes.length; c++) {
+                        if (el.childNodes[c].nodeType === 3) txt += el.childNodes[c].nodeValue;
+                    }
+                    txt = _agentPlainText(txt);
+                    if (!txt) txt = _agentPlainText(el.textContent);
+                    out.push({
+                        label: txt ? txt.slice(0, 60) : null,
+                        class: cls.slice(0, 80) || null,
+                        rect: [Math.round(r.left), Math.round(r.top),
+                               Math.round(r.width), Math.round(r.height)],
+                        disabled: /(?:^|\s)disabled(?:\s|$)/.test(cls)
+                    });
+                }
+            } catch (e) {}
+            return out;
+        };
         const _agentUIState = function () {
             const windows = _agentUIWindows();
             let d = { open: false };
@@ -6522,7 +6618,8 @@
                 unanswered: replies.length
             };
             const overlay = _agentUIOverlay();
-            return { windows: windows, dialog: dialog, overlay: overlay };
+            return { windows: windows, dialog: dialog, overlay: overlay,
+                     controls: _agentDomControls() };
         };
         window.__uiState = function () {
             return _agentUIState();
