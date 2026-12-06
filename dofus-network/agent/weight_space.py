@@ -176,6 +176,7 @@ def export_manifest(onnx_path: Path = BASE_ONNX, sidecar_path: Path = BASE_SIDEC
         "base": {
             "sha256": sha256_file(onnx_path) if onnx_path.is_file() else None,
             "arch": arch,
+            "history": sidecar.get("history", base.get("history", {})),
             "features": features,
             "tools": tools,
             "params": params,
@@ -326,107 +327,198 @@ def read_val_rows(path: Optional[Path] = None) -> List[Dict[str, Any]]:
     return rows
 
 
-def evaluate(weights: Dict[str, Any], rows: List[Dict[str, Any]],
-             tools: List[str]) -> Dict[str, Any]:
-    """Evaluate model weights on validation rows.
-
-    Returns dict with val_accuracy, optimal, reachable_tools, unreachable_tools, n.
-    """
+def _softmax(logits) -> Any:
     import numpy as np
-    correct = 0
-    total = 0
-    reachable: set[str] = set()
-    for row in rows:
-        x = np.asarray(row["x"], dtype="float64")
-        y = int(row["y"])
-        logits = forward(weights, x)
-        pred = int(np.argmax(logits))
-        if pred < len(tools):
-            reachable.add(tools[pred])
-        if pred == y:
-            correct += 1
-        total += 1
-    val_accuracy = correct / total if total else 0.0
-    optimal = 1.0
-    unreachable = set(tools) - reachable
-    return {
-        "val_accuracy": round(val_accuracy, 6),
-        "optimal": round(optimal, 6),
-        "reachable_tools": sorted(reachable),
-        "unreachable_tools": sorted(unreachable),
-        "n": total,
+    z = logits - logits.max(axis=1, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(axis=1, keepdims=True)
+
+
+def gain_of_row(row: Dict[str, Any], tool_name: str) -> float:
+    """Counterfactual gain recorded by the corpus for this choice."""
+    gains = row.get("gains") or {}
+    return float(gains.get(tool_name, 0.0)) if isinstance(gains, dict) else 0.0
+
+
+def metrics_from_logits(logits, rows: Sequence[Dict[str, Any]],
+                        tools: Sequence[str],
+                        corpus_sha256: Optional[str] = None,
+                        return_correct: bool = False) -> Dict[str, Any]:
+    """Score label agreement, calibration and recorded decision gains for one corpus."""
+    import numpy as np
+
+    logits = np.asarray(logits, dtype="float64")
+    if not rows and logits.size == 0:
+        result = {"rows": 0, "n": 0, "val_accuracy": 0.0, "optimal": 0.0,
+                  "reachable_tools": [], "unreachable_tools": sorted(tools)}
+        if corpus_sha256:
+            result["corpus_sha256"] = corpus_sha256
+        if return_correct:
+            result.update(_correct=[], _optimal_correct=[], _predictions=[])
+        return result
+    if not tools or logits.shape != (len(rows), len(tools)):
+        raise ValueError("logits must have one row per observation and one column per tool")
+    if not np.isfinite(logits).all():
+        raise ValueError("logits must be finite")
+    y = np.array([int(row["y"]) for row in rows])
+    if np.any((y < 0) | (y >= len(tools))):
+        raise ValueError("validation label is outside the model's tool list")
+    probs = _softmax(logits)
+    pred = logits.argmax(axis=1)
+    correct = pred == y
+    per_class = []
+    for c in range(len(tools)):
+        tp = int(((pred == c) & (y == c)).sum())
+        fp = int(((pred == c) & (y != c)).sum())
+        fn = int(((pred != c) & (y == c)).sum())
+        support = int((y == c).sum())
+        precision = tp / (tp + fp) if tp + fp else 0.0
+        recall = tp / (tp + fn) if tp + fn else 0.0
+        f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+        per_class.append({"tool": tools[c], "support": support,
+                          "predicted": int((pred == c).sum()),
+                          "recall": round(recall, 4),
+                          "precision": round(precision, 4),
+                          "f1": round(f1, 4)})
+    f1s = [p["f1"] for p in per_class]
+    common = [p["f1"] for p in per_class if p["support"] >= COMMON_SUPPORT]
+    conf: Dict[Tuple[int, int], int] = {}
+    for true_c, pred_c in zip(y.tolist(), pred.tolist()):
+        if true_c != pred_c:
+            conf[(true_c, pred_c)] = conf.get((true_c, pred_c), 0) + 1
+    confusion_top = [{"true": tools[t], "predicted": tools[p], "n": n}
+                     for (t, p), n in sorted(conf.items(), key=lambda kv: -kv[1])[:12]]
+    confidence = probs.max(axis=1)
+    ece = 0.0
+    for lo in range(10):
+        upper = (lo + 1) / 10 + (1e-9 if lo == 9 else 0)
+        mask = (confidence >= lo / 10) & (confidence < upper)
+        if mask.any():
+            ece += float(mask.mean()) * abs(float(correct[mask].mean())
+                                             - float(confidence[mask].mean()))
+
+    model_gain = sum(gain_of_row(r, tools[int(p)]) for r, p in zip(rows, pred.tolist())) / len(rows)
+    teacher_gain = sum(gain_of_row(r, str(r.get("teacher") or "")) for r in rows) / len(rows)
+    oracle_gain = sum(gain_of_row(r, str(r.get("tool") or "")) for r in rows) / len(rows)
+    capture = ((model_gain - teacher_gain) / (oracle_gain - teacher_gain)
+               if oracle_gain != teacher_gain else 0.0)
+
+    # Several tools may tie for the best counterfactual gain on the same row.
+    optimal = []
+    for r, p in zip(rows, pred.tolist()):
+        gains = r.get("gains") or {}
+        if not gains:
+            optimal.append(True)
+            continue
+        best_gain = max(gains.values())
+        optimal.append(abs(gain_of_row(r, tools[int(p)]) - best_gain) < 1e-9)
+    optimal_arr = np.asarray(optimal, dtype=bool)
+
+    out = {
+        "rows": len(rows),
+        "n": len(rows),
+        "val_accuracy": round(float(correct.mean()), 4),
+        "optimal": round(float(optimal_arr.mean()), 4),
+        "macro_f1": round(float(sum(f1s) / len(f1s)), 4) if f1s else 0.0,
+        "macro_f1_common": round(float(sum(common) / len(common)), 4) if common else 0.0,
+        "ece": round(ece, 4),
+        "per_class": per_class,
+        "confusion_top": confusion_top,
+        "decision": {
+            "expected_gain_model": round(model_gain, 4),
+            "expected_gain_teacher": round(teacher_gain, 4),
+            "expected_gain_oracle": round(oracle_gain, 4),
+            "gain_capture": round(capture, 4),
+        },
     }
+    out["reachable_tools"] = sorted({tools[int(p)] for p in pred.tolist()})
+    out["unreachable_tools"] = sorted(set(tools) - set(out["reachable_tools"]))
+    if corpus_sha256:
+        out["corpus_sha256"] = corpus_sha256
+    if return_correct:
+        out["_correct"] = correct.tolist()
+        out["_optimal_correct"] = optimal_arr.tolist()
+        out["_predictions"] = pred.tolist()
+    return out
 
 
-def score_artifact(manifest: Dict[str, Any],
-                   rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Score a shipped artifact against validation rows.
-
-    Tries ONNX runtime first for real models (handles MoE architecture),
-    falls back to numpy forward pass for fixture manifests.
-    """
+def evaluate(weights: Dict[str, Any], rows: Sequence[Dict[str, Any]],
+             tools: Sequence[str],
+             corpus_sha256: Optional[str] = None,
+             return_correct: bool = False) -> Dict[str, Any]:
+    """Score the manifest-weights MLP. Definitions live in `metrics_from_logits`."""
     import numpy as np
-    try:
-        import onnxruntime as ort
-        onnx_path = manifest.get("base", {}).get("onnx")
-        if onnx_path and Path(onnx_path).is_file():
-            sess = ort.InferenceSession(onnx_path)
-            input_name = sess.get_inputs()[0].name
-            expected_dim = sess.get_inputs()[0].shape[1] if sess.get_inputs()[0].shape[1] else None
-            tools = list(manifest["base"]["tools"])
-            correct = 0
-            total = 0
-            reachable: set[str] = set()
-            for row in rows:
-                x = np.asarray(row["x"], dtype=np.float32).reshape(1, -1)
-                # Pad or truncate to match model's expected input dimension
-                if expected_dim is not None and x.shape[1] != expected_dim:
-                    if x.shape[1] < expected_dim:
-                        x = np.pad(x, ((0, 0), (0, expected_dim - x.shape[1])), mode='constant')
-                    else:
-                        x = x[:, :expected_dim]
-                logits = sess.run(None, {input_name: x})[0]
-                pred = int(np.argmax(logits[0]))
-                if pred < len(tools):
-                    reachable.add(tools[pred])
-                if pred == int(row["y"]):
-                    correct += 1
-                total += 1
-            val_accuracy = correct / total if total else 0.0
-            unreachable = set(tools) - reachable
-            return {
-                "val_accuracy": round(val_accuracy, 6),
-                "optimal": round(1.0, 6),
-                "reachable_tools": sorted(reachable),
-                "unreachable_tools": sorted(unreachable),
-                "n": total,
-            }
-    except Exception:
-        pass
-    # Fall back to numpy forward for fixture manifests
-    weights = manifest_weights(manifest)
-    tools = list(manifest["base"]["tools"])
-    return evaluate(weights, rows, tools)
+    logits = forward(weights, np.array([r["x"] for r in rows], dtype="float64")) if rows else []
+    return metrics_from_logits(logits, rows, tools,
+                               corpus_sha256=corpus_sha256,
+                               return_correct=return_correct)
 
 
-def metrics_from_logits(logits: Any,
-                        rows: List[Dict[str, Any]],
-                        tools: List[str]) -> Dict[str, Any]:
-    """Compute validation metrics from logits and rows."""
+def _history_rows(rows: Sequence[Dict[str, Any]], obs: bool = False,
+                  derived: bool = False) -> List[List[float]]:
+    """Build prior-step features in episode order, returning them in the input order."""
+    from agent.features import HISTORY_STEPS, _err_slot, history_tokens, obs_summary
+
+    grouped: Dict[Any, List[Tuple[int, int]]] = {}
+    for index, row in enumerate(rows):
+        # A row without an episode cannot safely share history with another row.
+        episode = ("episode", row["ep"]) if row.get("ep") is not None else ("row", index)
+        grouped.setdefault(episode, []).append((int(row.get("t", 0)), index))
+    history: List[List[float]] = [[] for _ in rows]
+    for items in grouped.values():
+        window: List[Dict[str, Any]] = []
+        for _, index in sorted(items):
+            history[index] = history_tokens(window, obs=obs, derived=derived)
+            row = rows[index]
+            record = {"tool": row.get("tool"), "ok": bool(row.get("ok")),
+                      "err": _err_slot(row.get("note"))}
+            if obs:
+                record["summary"] = obs_summary(row["x"])
+            window.append(record)
+            if len(window) > HISTORY_STEPS:
+                window.pop(0)
+    return history
+
+
+def _onnx_logits(onnx_path: Path, rows: Sequence[Dict[str, Any]],
+                 base: Dict[str, Any]) -> Any:
+    """Score the local graph with the state and history it was trained to receive."""
     import numpy as np
-    logits = np.asarray(logits, dtype=np.float64)
-    correct = 0
-    total = 0
-    for i, row in enumerate(rows):
-        if i >= len(logits):
-            break
-        y = int(row["y"])
-        pred = int(np.argmax(logits[i]))
-        if pred == y:
-            correct += 1
-        total += 1
-    val_accuracy = correct / total if total else 0.0
-    return {"val_accuracy": round(val_accuracy, 6), "n": total}
+    import onnxruntime as ort
+    from agent.features import HISTORY_STEPS, HISTORY_TOKEN, HISTORY_TOKEN_OBS
+
+    state = np.asarray([row["x"] for row in rows], dtype="float32")
+    history = base.get("history") or {}
+    steps = int(history.get("steps") or 0)
+    if steps:
+        token = int(history.get("token", HISTORY_TOKEN))
+        if steps != HISTORY_STEPS or token not in (HISTORY_TOKEN, HISTORY_TOKEN_OBS):
+            raise ValueError(f"unsupported history layout: {steps} steps of {token} features")
+        blocks = _history_rows(rows, obs=token == HISTORY_TOKEN_OBS,
+                               derived=bool(history.get("derived")))
+        state = np.hstack((state, np.asarray(blocks, dtype="float32")))
+    session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    outputs = [output.name for output in session.get_outputs()]
+    output = outputs[0] if len(outputs) == 1 else "logits"
+    return session.run([output], {session.get_inputs()[0].name: state})[0]
+
+
+def score_artifact(manifest: Dict[str, Any], rows: Sequence[Dict[str, Any]],
+                   onnx_path: Optional[Path] = None, corpus_sha256: Optional[str] = None,
+                   return_correct: bool = False) -> Dict[str, Any]:
+    """Evaluate the actual ONNX graph, or the weights of a standalone dense manifest."""
+    base = manifest["base"]
+    tools = list(base["tools"])
+    if not rows:
+        return metrics_from_logits([], rows, tools, corpus_sha256, return_correct)
+    model_path = onnx_path or base.get("onnx")
+    if model_path or (base.get("arch") or "mlp") != "mlp":
+        path = Path(model_path or BASE_ONNX)
+        if not path.is_file():
+            raise FileNotFoundError(f"missing ONNX artifact: {path}")
+        logits = _onnx_logits(path, rows, base)
+        return metrics_from_logits(logits, rows, tools, corpus_sha256, return_correct)
+    return evaluate(manifest_weights(manifest), rows, tools, corpus_sha256, return_correct)
 
 
 # ── Edit substrate ─────────────────────────────────────────────────────────
@@ -617,10 +709,7 @@ def pin_provenance(out: Path | None = None) -> Dict[str, Any]:
         "created_at": time.time(),
         "corpus": identity,
         "manifest_sha256": sha256_file(BASE_ONNX) if BASE_ONNX.is_file() else None,
-        "metrics": {
-            "val_accuracy": manifest.get("metrics", {}).get("val_accuracy", 0.0),
-            "rows": len(rows),
-        },
+        "metrics": score_artifact(manifest, rows),
     }
     if out is not None:
         Path(out).parent.mkdir(parents=True, exist_ok=True)

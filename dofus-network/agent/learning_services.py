@@ -10,13 +10,13 @@ from __future__ import annotations
 import copy
 import hashlib
 import logging
-import os
 import re
 import threading
 from functools import wraps
 from pathlib import Path
 from typing import Any, Optional
 
+from agent.bridge import app_data_root
 from planning.experience import ExperienceStore
 
 logger = logging.getLogger(__name__)
@@ -73,10 +73,7 @@ def _instance_key(instance: str) -> str:
 class LearningServices:
     def __init__(self, root: Optional[Path] = None, *,
                  isolate_schedule: bool = False) -> None:
-        # Preserve the CLI's existing history location. The daemon supplies its
-        # configured app-data/log directory explicitly.
-        self.root = (Path(root) if root is not None else
-                     Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DofusFarm")
+        self.root = Path(root) if root is not None else app_data_root()
         self.isolate_schedule = isolate_schedule
         self._experience: Optional[_SharedExperienceStore] = None
         self._lock = threading.RLock()

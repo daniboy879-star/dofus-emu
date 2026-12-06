@@ -74,6 +74,7 @@ from agent.planner import _goal_mode
 from agent.thinking import ThinkingLayer
 from agent.knowledge_context import enrich_observation, load_default_store
 from agent.controller import Controller, Decision
+from agent.bridge import app_data_root
 from agent.verifier import (LISTING_TOOLS, READ_ONLY_TOOLS, Verdict, Verifier, changed_keys,
                             promise_state, split_attribution)
 from agent.gate import RuleGate
@@ -82,10 +83,10 @@ from agent.action_memory import (ActionMemory, context_signature, label_call,
 try:  # durable memory is an upgrade, not a dependency: the loop must start without it
     from agent.persistent_memory import DEFAULT_PATH as MEMORY_PATH, PersistentMemory
 except Exception:  # noqa: BLE001
-    MEMORY_PATH = Path(__file__).resolve().parent.parent / "data" / "learned_memory.json"
+    MEMORY_PATH = app_data_root() / "learned_memory.json"
     PersistentMemory = None  # type: ignore[assignment]
 from agent.schema import TOOL_SCHEMA, validate_call
-from agent.recorder import _redact
+from agent.recorder import DEFAULT_ROOT as RECORDER_ROOT, _redact
 from agent.features import DELIVER_TYPES
 from agent.command_shadow import (DEFAULT_MODEL as COMMAND_SHADOW_MODEL,
                                   load_command_model, shadow_row)
@@ -100,7 +101,7 @@ except Exception:  # noqa: BLE001
     AppendStore = None
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_LOG = REPO_ROOT / "trajectories" / "autopilot.jsonl"
+DEFAULT_LOG = RECORDER_ROOT / "autopilot.jsonl"
 DEFAULT_STOP = REPO_ROOT / "AUTOPILOT_STOP"
 SESSION_CLOSE_OFF = ("0", "off", "false", "no")
 SESSION_CLOSE_TIMEOUT_S = int(os.environ.get("AUTOPILOT_SESSION_CLOSE_TIMEOUT_S", "300"))
@@ -5924,7 +5925,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="command encoder heads for the shadow")
     parser.add_argument("--memory", type=Path, default=MEMORY_PATH,
                         help="durable memory file: dead ends and solutions carried "
-                             "between runs (default: data/learned_memory.json)")
+                             "between runs (default: the user's DofusFarm data folder)")
     parser.add_argument("--no-memory", action="store_true",
                         help="start with an empty memory and persist nothing, so a run "
                              "can be measured without a previous run's experience in it")

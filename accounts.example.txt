@@ -1,0 +1,5 @@
+# Optional account file. Add only accounts you control, one login:password per line.
+# Save a private copy as accounts.txt in your DofusFarm user data folder.
+# Windows uses %LOCALAPPDATA%\DofusFarm. Linux uses $XDG_DATA_HOME/DofusFarm
+# or ~/.local/share/DofusFarm. DOFUS_APP_DATA_ROOT overrides this folder.
+# The app does not read credentials from the checkout or installation directory.

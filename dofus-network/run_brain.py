@@ -23,6 +23,12 @@ from agent.console_guard import install as _install_console_guard  # noqa: E402
 
 _install_console_guard()
 
+# A local preview reads the saved snapshot and exits before initializing any
+# service, session token, recorder, or game integration.
+if __name__ == "__main__" and any(opt in sys.argv[1:] for opt in ("--preview", "--preview-example")):
+    from agent.local_policy import main as preview_main
+    raise SystemExit(preview_main(sys.argv[1:]))
+
 # Mint this session's run token before anything is spawned, so every child inherits it and the
 # network pipeline can tell this run's helpers from a leftover that outlived its parent
 # (net/orchestrator.py; the 2026-11-04 incident was a 50-minute-old brain answering :8891).

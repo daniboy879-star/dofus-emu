@@ -163,7 +163,6 @@ namespace DofusFarm.Engine
         private static readonly Regex WmUrlRe = new Regex("\"url\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
         private static readonly Regex WmCodeRe = new Regex("\"code\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
         private static readonly Regex WmLoginRe = new Regex("\"login\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
-        private static readonly Regex WmPasswordRe = new Regex("\"password\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
         private static readonly Regex WmActionRe = new Regex("\"action\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
         private static readonly Regex WmBootOkRe = new Regex("\"ok\"\\s*:\\s*(true|false)", RegexOptions.Compiled);
         private static readonly Regex WmBootStampRe = new Regex("\"stamp\"\\s*:\\s*\"([^\"]*)\"", RegexOptions.Compiled);
@@ -618,10 +617,6 @@ namespace DofusFarm.Engine
 })();";
 
         private bool _skipPoolSeed;
-        // Set only by the reset's flag, never by an OAuth login: an OAuth account is the
-        // operator's own and must not overwrite the slot's pool entry, while a guest
-        // registered on a wiped profile IS the slot's new identity and has to own it.
-        private bool _freshIdentityMode;
         private bool _explicitAccount;
         private string _claimedLogin;
 
@@ -647,7 +642,6 @@ namespace DofusFarm.Engine
                 string flag = Path.Combine(_userDataDir, "force_fresh_identity.flag");
                 if (!File.Exists(flag)) return;
                 _skipPoolSeed = true;
-                _freshIdentityMode = true;
                 string cleared = Path.Combine(_userDataDir, "fresh_identity.cleared");
                 if (!File.Exists(cleared))
                 {
@@ -1766,16 +1760,6 @@ namespace DofusFarm.Engine
                 {
                     HandleAccountIdentity(json);
                 }
-                else if (json.Contains("\"type\":\"GUEST_ACCOUNT_PERSIST\""))
-                {
-                    Match mLog = WmLoginRe.Match(json);
-                    Match mPass = WmPasswordRe.Match(json);
-                    if (mLog.Success && mPass.Success)
-                    {
-                        SavePermanentAccount(mLog.Groups[1].Value, mPass.Groups[1].Value);
-                        RegisterAccountIdentity(mLog.Groups[1].Value);
-                    }
-                }
             }
             catch (Exception ex)
             {
@@ -2020,87 +2004,6 @@ namespace DofusFarm.Engine
                 if (InvokeRequired) UiDispatcher.Instance.Post("form-close", Close); else Close();
             }
             catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
-        }
-
-        // accounts.txt is global, and the page re-posts the SAME guest credentials on every write
-        // to its localStorage key -- 782 identical posts in one hour-long session, each of which
-        // used to re-read the whole file to answer "is this login already known". That is O(files
-        // x messages) of disk for a question with a one-word answer. One cached set answers it in
-        // O(1) and reloads only when the file's timestamp says someone else touched it.
-        private static readonly HashSet<string> KnownAccountLogins =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private static DateTime _knownAccountsStamp = DateTime.MinValue;
-
-        private static void RefreshKnownAccounts(string path)
-        {
-            DateTime stamp;
-            try { stamp = File.GetLastWriteTimeUtc(path); }
-            catch { return; }
-            lock (KnownAccountLogins)
-            {
-                if (stamp == _knownAccountsStamp) return;
-                _knownAccountsStamp = stamp;
-                KnownAccountLogins.Clear();
-                try
-                {
-                    foreach (var l in File.ReadAllLines(path))
-                    {
-                        int at = l.IndexOf(':');
-                        string name = (at >= 0 ? l.Substring(0, at) : l).Trim();
-                        if (name.Length > 0) KnownAccountLogins.Add(name);
-                    }
-                }
-                catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
-            }
-        }
-
-        private void SavePermanentAccount(string login, string password)
-        {
-            try
-            {
-                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "accounts.txt");
-                if (!File.Exists(path))
-                {
-                    string parent = Directory.GetParent(AppDomain.CurrentDomain.BaseDirectory)?.FullName;
-                    if (parent != null && File.Exists(Path.Combine(parent, "accounts.txt")))
-                        path = Path.Combine(parent, "accounts.txt");
-                }
-                string line = login + ":" + password;
-                RefreshKnownAccounts(path);
-                bool alreadyExists;
-                lock (KnownAccountLogins) { alreadyExists = KnownAccountLogins.Contains(login); }
-                if (!alreadyExists)
-                {
-                    // A reset slot must own the guest it just registered. Appending put the
-                    // new line at the end while the slot's positional index still named the
-                    // account it was reset to escape -- so the "fresh" instance was handed
-                    // the banned guest on the next launch. In fresh-identity mode the slot
-                    // rewrites its own line and no other slot's index moves; every other
-                    // profile keeps appending exactly as before.
-                    int slotIdx = _freshIdentityMode ? FarmEngine.AccountIndexOf(_instanceId) : -1;
-                    bool replaced = slotIdx >= 0 && FarmEngine.ReplaceAccountAt(slotIdx, login, password);
-                    if (!replaced) File.AppendAllText(path, line + "\r\n");
-                    lock (KnownAccountLogins) { KnownAccountLogins.Add(login); }
-                    // Own the timestamp we just caused, or the next post reloads the file it
-                    // already has an answer for.
-                    try { _knownAccountsStamp = File.GetLastWriteTimeUtc(path); } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
-                    // The slot owns a real identity again, so the reset's flag has done its
-                    // job: leaving it would keep the slot out of the pool forever, which is
-                    // not what a new instance looks like after its first guest registers.
-                    if (replaced)
-                    {
-                        try { File.Delete(Path.Combine(_userDataDir, "force_fresh_identity.flag")); } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
-                    }
-                    LogLine(string.Format(
-                        "[{0}] Auto-harvested visitor credentials into accounts.txt: {1}{2}",
-                        _instanceId, login,
-                        replaced ? string.Format(" (slot index {0} now owns this guest)", slotIdx) : ""));
-                }
-            }
-            catch (Exception ex)
-            {
-                LogLine(string.Format("[{0}] Failed to persist visitor credentials: {1}", _instanceId, ex.Message));
-            }
         }
 
         [DllImport("user32.dll")]

@@ -44,8 +44,9 @@ from agent.action_memory import (
     FAIL_VERDICTS, SOLUTION_ARG_KEYS, ActionMemory, call_signature, context_signature,
     label_call,
 )
+from agent.bridge import app_data_root
 
-DEFAULT_PATH = Path(__file__).resolve().parent.parent / "data" / "learned_memory.json"
+DEFAULT_PATH = app_data_root() / "learned_memory.json"
 
 # A context is (objective id, objective type, step id, map id). Serialised as a joined
 # string because JSON object keys must be strings, and a tuple would round-trip as a
@@ -216,13 +217,16 @@ class PersistentMemory(ActionMemory):
                 return None
 
     def _write_atomic(self, target: Path) -> None:
-        doc = {
+        self._write_snapshot(target, {
             "version": 1,
             "saved_at": round(time.time(), 3),
             "solutions": self._solutions,
             "dead": self._dead,
             "evidence_outcomes": self._evidence_outcomes,
-        }
+        })
+
+    @staticmethod
+    def _write_snapshot(target: Path, doc: dict) -> None:
         temporary = None
         try:
             handle = tempfile.NamedTemporaryFile(
@@ -489,6 +493,33 @@ def self_check() -> None:
         assert not again.known_failure(other, "nav.goto", {"map_id": 145752833})
 
 
+def import_legacy_memory(source: Path, destination: Path) -> None:
+    """Adopt a user's own pre-upgrade memory once, keeping the original."""
+    doc = json.loads(source.read_text(encoding="utf-8"))
+    if (not isinstance(doc, dict) or doc.get("version", 1) != 1
+            or not {"solutions", "dead"}.intersection(doc)
+            or any(not isinstance(doc.get(key, {}), dict)
+                   for key in ("solutions", "dead", "evidence_outcomes"))):
+        raise ValueError("The source must be a version 1 learned-memory snapshot.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with _file_lock(destination):
+        if destination.exists():
+            raise FileExistsError("The profile already contains learned memory.")
+        PersistentMemory._write_snapshot(destination, doc)
+
+
 if __name__ == "__main__":
-    self_check()
-    print("persistent_memory self_check: PASS")
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--import-legacy", type=Path, metavar="FILE",
+                        help="copy your previous learned memory to this user's profile")
+    args = parser.parse_args()
+    if args.import_legacy is None:
+        self_check()
+        print("persistent_memory self_check: PASS")
+    else:
+        try:
+            import_legacy_memory(args.import_legacy, DEFAULT_PATH)
+        except (ValueError, OSError) as exc:
+            parser.exit(1, str(exc) + "\n")
+        print("Imported learned memory to", DEFAULT_PATH)

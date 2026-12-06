@@ -365,7 +365,8 @@ namespace DofusFarm.UI
             Controls.Add(UiKit.Button("Install folder", 0, y, 130, Color.FromArgb(51, 65, 85), delegate { OpenPath(_baseDir); }));
             Controls.Add(UiKit.Button("Trajectories", 140, y, 130, Color.FromArgb(51, 65, 85), delegate
             {
-                OpenPath(Path.Combine(_baseDir, "dofus-network", "trajectories"));
+                string folder = Environment.GetEnvironmentVariable("DOFUS_TRAJECTORIES_DIR");
+                OpenPath(string.IsNullOrEmpty(folder) ? Path.Combine(PlatformPaths.AppDataRoot, "trajectories") : folder);
             }));
             Controls.Add(UiKit.Button("Models", 280, y, 110, Color.FromArgb(51, 65, 85), delegate
             {
@@ -373,7 +374,7 @@ namespace DofusFarm.UI
             }));
             Controls.Add(UiKit.Button("App data", 400, y, 110, Color.FromArgb(51, 65, 85), delegate
             {
-                OpenPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DofusFarm"));
+                OpenPath(PlatformPaths.AppDataRoot);
             }));
             y += 48;
 

@@ -94,8 +94,18 @@ class HistoryAlignmentTest(unittest.TestCase):
         hist = _history_rows(rows)
         self.assertTrue(all(len(h) == HISTORY_DIM for h in hist))
 
+    def test_missing_episode_does_not_share_history_with_a_numbered_episode(self):
+        rows = [{"t": 0, "tool": "a", "ok": True}, {"ep": 0, "t": 1}]
+        self.assertEqual(_history_rows(rows), [[0.0] * HISTORY_DIM] * 2)
+
 
 class MetricsFromLogitsTest(unittest.TestCase):
+    def test_rejects_incomplete_or_non_finite_predictions(self):
+        rows = [{"y": 0}, {"y": 1}]
+        for logits in ([[1, 0]], [[1, 0], [0, float("nan")]]):
+            with self.subTest(logits=logits), self.assertRaises(ValueError):
+                metrics_from_logits(logits, rows, ["a", "b"])
+
     def test_split_metric_reproduces_the_pinned_accuracy(self):
         """The metric must not depend on how the logits were produced.
 

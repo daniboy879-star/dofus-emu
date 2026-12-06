@@ -24,14 +24,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from agent.bridge import app_data_root
 from agent.jsonio import dumps_bytes as _fast_dumps
 from agent.jsonio import loads as _fast_loads
 
 logger = logging.getLogger("dofus.agent.recorder")
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_ROOT = Path(os.environ.get("DOFUS_TRAJECTORIES_DIR",
-                                   str(REPO_ROOT / "trajectories")))
+DEFAULT_ROOT = (Path(os.environ["DOFUS_TRAJECTORIES_DIR"])
+                if os.environ.get("DOFUS_TRAJECTORIES_DIR")
+                else app_data_root() / "trajectories")
 
 # Exact key names (case-insensitive) whose values must never reach disk.
 REDACT_KEYS = {

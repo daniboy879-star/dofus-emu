@@ -61,18 +61,14 @@ CORE_ROOTS = ROOTS
 # Installed by `install-python-ai.bat`, not by `setup.exe`. Sizes and the modules that need each one
 # are written into requirements-ai.txt.
 #
-# onnxruntime/tokenizers/scikit-learn/joblib joined on 2026-11-03 with the weights they load: the
-# four int8/graph artifacts and policy.joblib (47.8 MB in-zip, 45.5% of setup.exe) no longer ship,
-# so an installed copy has nothing for those wheels to read. They come back with the tier that asks
-# for them -- and the weights are copied in by whoever runs `--policy encoder`, the command shadow
-# or DOFUS_LEARNED_COMMAND_MODEL, because the graphs live in the repo, not in the installer.
+# Other optional encoders and their tokenizers remain in the training tier.
 # jax and scipy joined on 2026-11-11: combat/map_field.py, combat/grid_model.py and
 # tools/distill_beam.py import them at module scope, so the gate's suites cannot even
 # be collected without them. They are dev/test-tier only -- setup.exe still installs
 # just requirements.txt. Declaring them here is what makes `--write` keep them; a
 # hand-edited requirements-ai.txt would be silently rewritten without them.
 AI_TIER = {"torch", "transformers", "safetensors",
-           "onnxruntime", "tokenizers", "sklearn", "joblib", "jax", "scipy"}
+           "tokenizers", "sklearn", "joblib", "jax", "scipy"}
 
 # Distributions that stay in the runtime tier even though the import graph only reaches them
 # lazily or under `except ImportError`: their weights ship inside the installer, and the feature is
@@ -80,6 +76,7 @@ AI_TIER = {"torch", "transformers", "safetensors",
 # successor to the old "union, never a substitution" rule -- the judgement is the same, but each
 # case now says why instead of inheriting whatever someone typed.
 RUNTIME_TIER_EXTRA = {
+    "onnxruntime": "CPU inference for the bundled tool policy and offline model preview",
     "requests": "data/sync_full_database.py and the brain's knowledge ingest job",
     # combat/battle_solver.py is reached through planning seams the static walk
     # classifies as deferred, but line_points is the only getLine kernel and has
@@ -434,8 +431,11 @@ def _preserve_header(path: Path) -> str:
 
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--write", action="store_true",
-                    help="rewrite requirements.txt / requirements-ai.txt from the tiers")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true",
+                      help="rewrite requirements.txt / requirements-ai.txt from the tiers")
+    mode.add_argument("--check", action="store_true",
+                      help="check the declared dependency tiers (default)")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 

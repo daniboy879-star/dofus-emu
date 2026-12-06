@@ -16,6 +16,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="uninstaller.cs" />
+    <Compile Include="InstallFiles.cs" />
     <Compile Include="ProgressBar.cs" />
   </ItemGroup>
 </Project>

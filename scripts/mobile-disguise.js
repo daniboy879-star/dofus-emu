@@ -3830,8 +3830,7 @@
         // creates a guest, and the window only needs one press -- so press it the
         // way the accept button does: `_canceled = false` then `close()`, which
         // runs the same close handler (setValue('guestAgreement', ...) + onValidate).
-        // The host's localStorage hook then posts GUEST_ACCOUNT_PERSIST, so the new
-        // login reaches accounts.txt for this slot with nothing else changed.
+        // The visitor session belongs to this browser profile.
         const _agentGuestRegister = function() {
             let ls = null;
             try { ls = window.gui && window.gui.loginScreen; } catch (e) { ls = null; }
@@ -13405,31 +13404,5 @@
     // menuBar.computeMinimumSize. The guard in the bundle now checks menuBar too;
     // nothing should fake that object into existence.
 
-    // 21. Visitor Account Persistence Hook (accounts.txt bridge)
-    try {
-        if (typeof window !== 'undefined' && window.localStorage) {
-            const _origSetItem = window.localStorage.setItem;
-            // Per page, not per storage write: see the post below for why the pair decides.
-            let _lastPersistedGuest = null;
-            window.localStorage.setItem = function(k, v) {
-                try {
-                    if (k === 'dofus.1' && v && window.chrome && window.chrome.webview) {
-                        const parsed = JSON.parse(v);
-                        const g = parsed && parsed['all#guestAccount'];
-                        if (g && g.login && g.password
-                            && (g.login + '|' + g.password) !== _lastPersistedGuest) {
-                            _lastPersistedGuest = g.login + '|' + g.password;
-                            window.chrome.webview.postMessage({
-                                type: 'GUEST_ACCOUNT_PERSIST',
-                                login: g.login,
-                                password: g.password
-                            });
-                        }
-                    }
-                } catch(e) {}
-                return _origSetItem.apply(this, arguments);
-            };
-        }
-    } catch(e) {}
 
 })();

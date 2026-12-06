@@ -130,11 +130,12 @@ class WeightSpaceTests(unittest.TestCase):
         self.assertTrue(gate_decision(base, cand, min_macro_f1=0.0)["promote"])
 
     def test_pin_roundtrip_and_drift(self):
+        from agent.weight_space import score_artifact
         with tempfile.TemporaryDirectory() as tmp:
             pin_path = Path(tmp) / "pin.json"
             record = pin_provenance(out=pin_path)
             self.assertEqual(record["corpus"]["rows"], len(self.rows))
-            self.assertEqual(record["metrics"]["rows"], len(self.rows))
+            self.assertEqual(record["metrics"], score_artifact(self.manifest, self.rows))
             self.assertTrue(check_pin(pin_path=pin_path)["match"])
 
             drifted = Path(tmp) / "val.jsonl"

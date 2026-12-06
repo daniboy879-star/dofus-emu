@@ -41,9 +41,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_LOG = REPO_ROOT / "data" / "kb" / "experience.jsonl"
-DEFAULT_SNAPSHOT = REPO_ROOT / "data" / "kb" / "posteriors.json"
+from agent.bridge import app_data_root
+
+DEFAULT_LOG = app_data_root() / "planning" / "kb" / "experience.jsonl"
+DEFAULT_SNAPSHOT = DEFAULT_LOG.with_name("posteriors.json")
 
 DAY = 86_400.0
 

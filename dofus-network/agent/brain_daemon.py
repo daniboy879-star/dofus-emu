@@ -26,7 +26,7 @@ from agent.bridge import state_dir
 from agent.console_guard import status as console_status
 from agent.executor import ToolExecutor
 from agent.learning_services import LearningServices, save_learning
-from agent.recorder import TrajectoryRecorder
+from agent.recorder import DEFAULT_ROOT as DEFAULT_RECORDER_DIR, TrajectoryRecorder
 from agent.runtime import AgentRuntime
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -34,7 +34,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_LOG_DIR = state_dir()
 # Moment this module was imported: files newer than this are invisible to this process.
 PROCESS_START = time.time()
-DEFAULT_RECORDER_DIR = REPO_ROOT / "trajectories"
 INGEST_ON_STOP = True
 INGEST_MIN_INTERVAL_S = 60.0
 # Finished rows are tiny but unbounded over days; cap them (pilot is released on finish).

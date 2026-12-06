@@ -18,8 +18,8 @@ from pathlib import Path
 
 # The embedded Python distribution can omit the script directory from sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from payload_audit import (SECRET_FILE_NAMES, central_directory, entry_bytes,
-                           find_zip, scan_secrets)
+from payload_audit import (EMPTY_CONFIG, SECRET_FILE_NAMES, central_directory, entry_bytes,
+                           find_zip, private_payload_entry, scan_secrets)
 
 PROJECT_BINARIES = ("DofusFarm.exe", "uninstall.exe", "dofus-net-proxy.exe")
 STATE_FILES = frozenset((
@@ -64,6 +64,8 @@ def audit(blob: bytes) -> dict:
 
     for row in rows:
         name = row[0].lower()
+        if private_payload_entry(name, row[2]):
+            flag(row[0], "private-runtime-data")
         if name in STATE_FILES:
             flag(row[0], "machine-runtime-state")
         if any(name == folder or name.startswith(folder + "/")
@@ -72,7 +74,7 @@ def audit(blob: bytes) -> dict:
         if name.rsplit("/", 1)[-1] in SECRET_FILE_NAMES:
             flag(row[0], "operator-secret-file")
 
-    for name in (*PROJECT_BINARIES, "accounts.txt"):
+    for name in (*PROJECT_BINARIES, *sorted(EMPTY_CONFIG)):
         row = entries.get(name.lower())
         if row is None:
             flag(name, "missing-required-entry")
@@ -81,11 +83,9 @@ def audit(blob: bytes) -> dict:
         if len(data) != row[2]:
             flag(name, "unreadable-payload-entry")
             continue
-        if name == "accounts.txt":
-            lines = data.decode("utf-8-sig", errors="replace").splitlines()
-            if any(line.strip() and not line.lstrip().startswith(("#", ";"))
-                   for line in lines):
-                flag(name, "non-template-account-data")
+        if name in EMPTY_CONFIG:
+            if data:
+                flag(name, "nonempty-private-config")
         elif has_windows_user_path(data):
             flag(name, "windows-user-build-path")
 

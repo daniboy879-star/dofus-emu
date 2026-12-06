@@ -77,10 +77,16 @@ fi
 
 if command -v dotnet >/dev/null 2>&1; then
     echo "[3/4] Building Linux desktop binary (net10.0)..."
+    # Publish into a clean directory so a personal file left in an old build
+    # cannot be copied into this installation.
+    PUBLISH_DIR="$(mktemp -d)"
+    trap 'rm -rf -- "$PUBLISH_DIR"' EXIT
     dotnet publish "$ROOT_DIR/desktop/DofusFarm.Desktop.csproj" \
         -f net10.0 -c Release -r linux-x64 --self-contained true \
         -p:PublishSingleFile=true \
-        -o "$ROOT_DIR/dist/linux"
+        -o "$PUBLISH_DIR"
+    mkdir -p "$ROOT_DIR/dist/linux"
+    cp -a "$PUBLISH_DIR/." "$ROOT_DIR/dist/linux/"
 else
     echo "[ERROR] dotnet is not on PATH."
     exit 1
@@ -88,7 +94,7 @@ fi
 
 echo "[4/4] Installing binary, icon, and desktop entry..."
 mkdir -p "$INSTALL_DIR" "$HOME/.local/bin" "$ICON_DIR" "$HOME/.local/share/applications" "$HOME/.config/dofus-rig"
-cp -rf "$ROOT_DIR/dist/linux/." "$INSTALL_DIR/"
+cp -a "$PUBLISH_DIR/." "$INSTALL_DIR/"
 
 BIN_PATH="$INSTALL_DIR/DofusFarm"
 

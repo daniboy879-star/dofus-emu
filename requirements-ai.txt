@@ -14,20 +14,8 @@
 #   total         617.4 MB   what the default install used to download for services most users
 #                            never start.
 #
-# Four more joined on 2026-11-03, with the weights they load. Sizes here are `du` over this repo's
-# embedded runtime (runtimes/python/Lib/site-packages):
-#   onnxruntime    43 MB   ai/onnx_policy.py, agent/command_onnx.py, agent/planner_nn.py -- the
-#                          int8 graphs (models/encoder30_v15/, models/command_encoder30/,
-#                          models/tool_policy.onnx, models/verifier_head.onnx)
-#   scikit-learn   29 MB   ai/lexical_policy.py, the learned command policy at the parse_command
-#                          seam (needs DOFUS_LEARNED_COMMAND_MODEL)
-#   tokenizers    7.9 MB   models/*/tokenizer.json, to feed the encoder graphs
-#   joblib        1.3 MB   loads models/lexical_policy/policy.joblib
-#   -------
-# Those four graphs and the 15.4 MB policy.joblib (47.8 MB in-zip, 45.5% of setup.exe) no longer
-# ship: all three consumers are off by default (`--policy rule`, command_shadow="off", and the
-# lexical policy behind an env var). Install this tier, then copy the weight files in from the repo
-# to run them -- the code is shipped, the weights are not.
+# The small bundled tool policy uses CPU ONNX Runtime from requirements.txt.
+# The optional tokenizers and lexical policy use the heavier extras below.
 #
 # This tier is for training, export and the optional torch policy implementations.
 # The Sentinel itself imports without torch since 2026-11-07.
@@ -41,7 +29,6 @@
 # Linux runner. tools/shipped_deps.py owns both tiers -- keep it in sync.
 jax
 joblib
-onnxruntime
 safetensors
 scikit-learn
 scipy
