@@ -64,7 +64,7 @@ The import refuses to overwrite an existing private memory file. An operator who
 
 ### Run from source
 - Run: `DofusFarm.exe`, Settings → Network → Auto, Test for healthy candidate
-- Instances: slot n → relay port base_port(8880)+n, profile dir %LOCALAPPDATA%\DofusFarm\webview2_profiles\<instance>
+- Instances: slot n → relay port base_port(8880)+n, profile dir `<app-data-root>/webview2_profiles/<instance>` (default root: `%LOCALAPPDATA%\DofusFarm` on Windows)
 - Grid: 9 columns (Status, INSTANCE NAME, SLOT, HOST MEMORY, HOST CPU, DEVICE PROFILE, NETWORK, ACTION, AI); port not displayed as column but stored in InstanceModel.Port
 - Shortcuts: F5 start, F6 stop, F7 order, F12 emergency, F8 dry run (virtual keys in ai_settings.ini); editor refuses duplicates
 - AI indicator: nav-strip pill, 4 shapes: running/step N/hdv.list advanced (model), idle, stopped/last step N, waiting for first step; aggregates N running across slots
@@ -78,8 +78,8 @@ The import refuses to overwrite an existing private memory file. An operator who
 ### Runtime path
 
 1. `MainForm` initializes the WebView2 backend, starts the C# proxy supervisor, and binds the loopback agent bridge. Each client instance gets an isolated WebView2 profile and a Go relay on its instance port.
-2. The agent bridge receives Python tool directives at `/directive`, checks the shared local bearer secret, selects the requested client instance, and invokes `window.__agentDirective(...)` in that page. The bridge publishes its actual port in `%LOCALAPPDATA%\DofusFarm\bridge_port.txt`; consumers must read that file because the default port can be occupied.
-3. When AI starts, `AiPanel` launches `dofus-network/run_brain.py` as a loopback observation and preview service. `run_brain.py` adds `--brain`; `agent.serve` maps that flag to observation-only mode, where `/agent/observe` and `/agent/preview` are available but live control and `/brain/start` are rejected. Although `agent.brain_daemon.BrainDaemon` implements multi-instance control, this service entrypoint does not construct or attach one.
+2. The agent bridge receives Python tool directives at `/directive`, checks the shared local bearer secret, selects the requested client instance, and invokes `window.__agentDirective(...)` in that page. It publishes its actual port in `bridge_port.txt` under the shared app-data root (`DOFUS_APP_DATA_ROOT`, or the platform's per-user `DofusFarm` directory); consumers must read that file because the default port can be occupied.
+3. When AI starts, `AiPanel` launches `dofus-network/run_brain.py` as a loopback observation-only service for health/control probing. `run_brain.py` adds `--brain`; `agent.serve` maps that flag to observation-only mode, so `/agent/observe` and `/agent/preview` are available but live control and `/brain/start` are rejected. The AI panel's offline preview buttons run separate one-shot `run_brain.py --preview...` commands. Although `agent.brain_daemon.BrainDaemon` implements multi-instance control, this service entrypoint does not construct or attach one.
 4. Therefore, the current live autopilot path is the desktop fallback: one `run_autopilot.py` child per selected instance. Each child sends directives through the C# bridge and records its own trajectory. The observation/preview service is not the process running those live loops.
 
 ### Local service ports
@@ -89,7 +89,7 @@ The import refuses to overwrite an existing private memory file. An operator who
 | Per-instance Go relay | 8880 + slot | `network.ini` / `DOFUS_BASE_PORT` | WebView2 network traffic |
 | Sentinel | 8890 | `DOFUS_BRAIN_PORT` | Sentinel health and command endpoints |
 | C# agent bridge | 8893 | `DOFUS_BRIDGE_BASE_PORT` or `DOFUS_BRIDGE_PORTS` | Python-to-WebView2 directives; actual port is published in `bridge_port.txt` |
-| Python agent observation/preview service | 8895 | `DOFUS_NET_DAEMON_PORT` | Observation, preview, and service status |
+| Python agent observation/preview service | 8895 | `DOFUS_NET_DAEMON_PORT` | Health/control probing; HTTP observation/preview endpoints are available, while desktop preview uses a one-shot CLI |
 
 The desktop agent and bridge processes use the per-user `DofusFarm` data directory for their shared secret and runtime state. The Node service under `server/` is a separate loopback testbed; its documented gate status says it is not yet wire-compatible with the Dofus Touch 1.75 login and map flow.
 
@@ -128,7 +128,7 @@ On Linux, the launcher's Python sync step archives the build script, stylesheet 
 - Key mapping: base_port→-port, log_path→-log, fail_closed→absence of -allow-direct
 - ai_settings.ini: mode, target_slot, policy(=planner), dry, steps(0=unlimited), goals, order, shortcut.<action> as virtual-key ints
 - client-version.ini (optional): pins version without rebuild (app=3.15.0, code=3015000, build=1.75.2)
-- Environment: DOFUS_FARM_HOME(alternate install root), DOFUS_EVIDENCE(root of out-of-repo evidence, default ~/dofus-evidence), DOFUS_BOARDS(fight_board file, default %LOCALAPPDATA%\DofusFarm\fight_boards.jsonl), ANDROID_SDK_ROOT/ANDROID_HOME(legacy only), LOCALAPPDATA(profiles, logs, autopilot labels)
+- Environment: DOFUS_APP_DATA_ROOT(shared per-user data root for host, bridge and Python), DOFUS_FARM_HOME(alternate install root), DOFUS_EVIDENCE(root of out-of-repo evidence, default ~/dofus-evidence), DOFUS_BOARDS(fight_board file, default %LOCALAPPDATA%\DofusFarm\fight_boards.jsonl), ANDROID_SDK_ROOT/ANDROID_HOME (legacy only); `LOCALAPPDATA` supplies the Windows default when `DOFUS_APP_DATA_ROOT` is unset
 
 ## 9. Troubleshooting
 - No healthy egress: Settings → Network → Test; read per-candidate reasons
@@ -141,8 +141,8 @@ On Linux, the launcher's Python sync step archives the build script, stylesheet 
 - SOCKET_LOST: malformed appVersion param; version param must be emitted last
 - Relay port already in use: stale dofus-net-proxy.exe killed on launch
 - Two hosts fighting: single-instance mutex Global\DofusFarmManager_SingleInstance_Mutex_2026
-- AI loop exits immediately: check goals in %LOCALAPPDATA%\DofusFarm\ai_goals.txt AND both stop locations: %LOCALAPPDATA%\DofusFarm\AUTOPILOT_STOP[.<instance>] and REPO_ROOT\AUTOPILOT_STOP (CLI default)
-- Every directive fails though UI looks normal: read %LOCALAPPDATA%\DofusFarm\bridge_port.txt (default 8893, measured 8896 on this machine); agent/bridge.py defaults to 8893, so hardcoded 8893 anywhere is a bug
+- AI loop exits immediately: check `ai_goals.txt` and `AUTOPILOT_STOP[.<instance>]` under the shared app-data root, plus `REPO_ROOT\AUTOPILOT_STOP` (CLI default)
+- Every directive fails though UI looks normal: read `bridge_port.txt` under `DOFUS_APP_DATA_ROOT`, or the platform's per-user `DofusFarm` data directory (Windows default: `%LOCALAPPDATA%\DofusFarm`); default port is 8893, but the bridge may choose another port, so hardcoded 8893 anywhere is a bug
 - Pill says running but nothing moves: check for "AI running - waiting for the first step" and "[ai] attached to brain daemon" vs "fell back to per-instance children" in AI console
 
 ## 10. Tests and self-checks
@@ -170,5 +170,8 @@ python dofus-network/tools/gate.py --strict --skip-regression
 - Two models measured at 95.3 MB; 137 MB design budget holds only on this machine with these artifacts
 - Legacy Android path unmaintained and excluded from default build; --include-legacy-emulator puts it back; engine selector removed from UI
 
-## 12. Documentation index (redirect)
-- Consolidated into this README.md; all other .md files merged or scheduled for deletion
+## 12. Documentation index
+- Current product and runtime map: this README
+- [Brain daemon design and historical verification](dofus-network/docs/BRAIN_DAEMON.md) — the daemon implementation exists, but the current desktop does not attach it to `agent.serve`
+- [AI architecture and evidence](dofus-network/docs/AI_ARCHITECTURE.md) — model, policy and measurement details; runtime caveat at the top
+- [Historical runtime wiring snapshot](dofus-network/docs/CURRENT.md) — 2026-10-26 snapshot, not current operational guidance

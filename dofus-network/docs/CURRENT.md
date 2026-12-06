@@ -1,4 +1,11 @@
-# CURRENT — how the running system is wired, today
+# CURRENT — historical wiring snapshot (2026-10-26)
+
+> **This is not the current runtime map.** Its daemon table and host-integration
+> notes describe the 2026-10-26 design. The current desktop starts
+> `run_brain.py` in observation-only mode and runs live autopilot through
+> per-instance children. Use the [repository README runtime map](../../README.md#runtime-path)
+> for current startup and service behavior. Details here remain useful as
+> design history, but re-check all code references and measurements.
 
 This document answers *"what do I type, what listens on what port, and what model
 is actually in the loop?"* It is a map of the **running** system, not a plan.

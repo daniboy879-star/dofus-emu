@@ -951,9 +951,7 @@ namespace DofusFarm.UI
         /// </summary>
         public static string StopFilePath(string instance)
         {
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DofusFarm");
+            string dir = PlatformPaths.AppDataRoot;
             return string.IsNullOrEmpty(instance)
                 ? Path.Combine(dir, "AUTOPILOT_STOP")
                 : Path.Combine(dir, "AUTOPILOT_STOP." + instance);
@@ -1287,9 +1285,7 @@ namespace DofusFarm.UI
                 _procs.Clear();
                 _instanceByProc.Clear();
             }
-            string stopFile = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DofusFarm", "AUTOPILOT_STOP");
+            string stopFile = Path.Combine(PlatformPaths.AppDataRoot, "AUTOPILOT_STOP");
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(stopFile));
@@ -1479,9 +1475,7 @@ namespace DofusFarm.UI
             int port = int.TryParse(Environment.GetEnvironmentVariable("DOFUS_BRIDGE_BASE_PORT") ?? "", out var _bbp) && _bbp > 0 ? _bbp : (8800 + 93);
             try
             {
-                string path = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "DofusFarm", "bridge_port.txt");
+                string path = Path.Combine(PlatformPaths.AppDataRoot, "bridge_port.txt");
                 if (File.Exists(path))
                 {
                     int parsed;
@@ -2005,9 +1999,8 @@ namespace DofusFarm.UI
             // the host window every tick -- against a Python daemon that is CPU-bound
             // under the GIL while it plans. Callers read the last known state now.
             //
-            // A live SSE frame is a fresher answer than any poll: when one arrived
-            // within the last three seconds the probe is skipped entirely, and the
-            // poll is what still runs when the stream is down.
+            // The agent service has no brain-status SSE route, so its status is polled.
+            // Sentinel health does have an SSE route and is tracked separately.
             if (_brainService.Fresh) return;
             if ((DateTime.UtcNow - _brainStatusAt).TotalMilliseconds < 1500) return;
             if (Interlocked.CompareExchange(ref _brainStatusBusy, 1, 0) != 0) return;
@@ -2030,6 +2023,7 @@ namespace DofusFarm.UI
                 // Attached daemon: the status route is the only liveness signal.
                 if (!BrainAnswers())
                 {
+                    _brainService.Down("no answer");
                     lock (_brainLock) _brainRunning.Clear();
                     return;
                 }
@@ -2040,12 +2034,19 @@ namespace DofusFarm.UI
                 try { exited = process.HasExited; } catch { exited = true; }
                 if (exited)
                 {
+                    _brainService.Down("process exited");
                     lock (_brainLock) _brainRunning.Clear();
                     return;
                 }
             }
+            DateTime requestStarted = DateTime.UtcNow;
             string body = BrainRequest("GET", "/brain/status", null, 1200);
-            if (body == null) return;
+            if (body == null)
+            {
+                _brainService.Down("no status response");
+                return;
+            }
+            _brainService.OkLatency((long)(DateTime.UtcNow - requestStarted).TotalMilliseconds);
             ApplyBrainStatus(body);
         }
 
@@ -2119,11 +2120,16 @@ namespace DofusFarm.UI
                     long now = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
                     latency = Math.Max(0, now - serverMs);
                 }
+                OkLatency(latency);
+            }
+
+            public void OkLatency(long latencyMs)
+            {
                 lock (_gate)
                 {
                     _connected = true;
                     _eventAt = DateTime.UtcNow;
-                    _latencyMs = latency;
+                    _latencyMs = latencyMs;
                     _error = "";
                     _attempts = 0;
                 }
@@ -2152,12 +2158,11 @@ namespace DofusFarm.UI
             }
         }
 
-        /// <summary>Start one reader per service, once.</summary>
+        /// <summary>Start the sentinel SSE reader once. Brain status uses HTTP polling.</summary>
         private void StartStreams()
         {
             if (Interlocked.CompareExchange(ref _streamsStarted, 1, 0) != 0) return;
             _streamCts = new CancellationTokenSource();
-            StartStream("brain", BrainUrl("/brain/status/stream"), _brainService, true);
             StartStream("sentinel",
                         "http://127.0.0.1:" + SentinelPort.ToString() + "/sentinel/status/stream",
                         _sentinelService, false);

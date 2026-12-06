@@ -311,3 +311,67 @@ PENDING (background run sh_24d0c7d56001i6CKHkChR5Q6pJ at time of writing;
 do not cite as passed until it completes). Next candidates: NNPlanner
 deterministic fallback paths (planner_nn.py) duplicating QuestPlanner
 rules, consult_gate floor coverage (model-first where margin allows).
+
+Addendum 12 (same day): rules->model shrink slice 2 -- total orphan removal.
+Repo-wide single-pass AST/token scan (agent+tools+ai) found 16 zero-reference
+top-level defs; all deleted totally (no stubs left): commands.command_row,
+features.objective_features_world, latent_mind.symlog_inv,
+map_relations.feature_row_for, persistent_memory.parse_key,
+plan_stack.next_goal, ranker_loader.load_ranker (+55 lines and its now-dead
+REQUIRED dict + 6 imports), schema.add_capability, tool_dataset._example_id,
+weight_space._set/load_sidecar/onnx_tensor_shapes, regression_utils.
+_builder_host_sources. objective_utils.py (22-line shim, zero consumers;
+quest-suite count check contributed 0) deleted as a file; its two references
+removed (regression_suites/quest.py, tools/mutate_cause_gate.py OBJ_UTILS
+constant, itself orphaned). Stale comments naming dead functions fixed in
+ai/lexical_policy.py and tools/check_case.py. Fallout imports removed
+(map_relations.Sequence, regression_utils.re, tool_dataset argparse/hashlib/
+Counter/Iterable/Sequence/Tuple, weight_space argparse/shutil/time/datetime);
+schema.py latent undefined-Tuple fixed. Two re-export mistakes caught by the
+gate and restored with noqa rationale: planner_nn ToolBiasTracker/
+apply_tool_bias (test_calibration, tools/test_fit_tool_bias import from
+planner_nn) and planner.map_walk (regression patches planner.map_walk).
+Kept after verification (real ai/ callers): ensemble.fit_listwise/soft_targets,
+schema.capability_descriptions. Verification: 79 unit tests OK
+(test_weight_space/history_block/tool_registry_vs_head/layers/policy_replay/
+problem_nn/planner_steering); targeted regression sections RAN clean
+(dialog x7, quest objective x2, starts, fork, npc rotation, page_s_word);
+full gate 2469 checks / 6 failed -- all pre-existing or concurrent-session
+(build counts, encoding in their regression.py:3073 + kaggle tools, corpus
+labeller x3, combat timing 37ms under load avg 13.8). Zero references to any
+deleted name remain tree-wide. Net: ~255 deletions tree-wide vs HEAD.
+Next: planner_nn deterministic fallback + consult_gate floor (model-first
+coverage), then the two-featurizer retrain unification.
+
+Addendum 13 (same day): rules->model shrink slice 3 -- model-first proposal.
+NNPlanner.plan_objective now offers the model's top tool even when the rules
+did not candidate it, provided planner_utils.args_for_tool can build real
+args for this objective (empty dict = not applicable, so fight.join on a
+text-only objective stays impossible -- existing quest check). Rule
+candidates are never removed; the augmented candidate ranks by its own
+score. Both source-checked strings in the quest suite preserved verbatim.
+New coverage: agent/test_nn_proposal.py (4 tests: buildable proposal ranks
+first with plumbing args; unbuildable top tool never proposed; no duplicate
+when rules already offer it; no-model keeps rule order) + a quest-suite case
+(model top nav.goto proposed with {"direction": "left"} on a freeform
+objective whose only rule call is quest.advance). Bug found en route: the
+quest suite's _Head fake never actually loaded its model (_ensure_model is
+an external trigger, called by autopilot/tests, not by plan_objective) --
+its checks had been passing on rule order alone; now explicitly triggered,
+and all pass with the model genuinely active. Consult-gate widening
+evaluated and REJECTED with evidence: models/consult_gate.dedicated.json
+records the fitted floor (1.05) as not installed -- deferring low-margin
+rows to rules trades +0.40pp label agreement for a significant -0.46pp task
+optimality on val.jsonl; the dedicated head already runs ungated by design.
+Verification: 128 unit tests OK (test_nn_proposal/consult_gate/policy_replay/
+problem_nn/planner_steering/stack_mode/calibration); quest objective sections
+clean. Full gate 2470 checks / 7 failed, none from this slice: Kaggle entry
+stale (concurrent session edited tools/build_kaggle_entry.py CUDA template
+without regenerating kaggle_entry.py -- diff verified unrelated), build
+counts (pre-existing), encoding (their regression.py:3073 + kaggle tools),
+corpus labeller x3 (stale manifests), combat timing 26ms under load.
+Remaining rule mass (untouched, next slices): QuestPlanner candidate
+cascade in planner.py (~4.9k lines, generation stays rule-side; proposal
+extends it by one buildable tool), autopilot.py loop rules (~6.1k lines),
+and the two-featurizer unification (retrain tool_policy on the
+features.py layout first -- trainer-domain work).

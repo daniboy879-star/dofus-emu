@@ -210,7 +210,7 @@ def test_objective_parameter_table() -> None:
             return [np.asarray([[10.0 if name == "fight.join" else 0.0 for name in names]])]
 
     class _Head(nn_module.NNPlanner):
-        """The deployed head re-ranks; it cannot invent a call."""
+        """The deployed head re-ranks, and proposes only buildable calls."""
 
         def _ensure_model(self):
             self._model = _ScoredModel()
@@ -220,17 +220,48 @@ def test_objective_parameter_table() -> None:
     # says the target is standing right here, so only the declaration stops the call.
     crowded = copy.deepcopy(obs)
     crowded["map"]["groups"] = [{"monster_ids": [715354]}]
-    nn_planned = _Head().plan_objective({"id": 3841}, 0, freeform, crowded)
+    # _ensure_model is an external trigger (autopilot calls it after building
+    # the planner); without it the head never loads and these checks would
+    # pass on the rule order alone.
+    head = _Head()
+    head._ensure_model()
+    nn_planned = head.plan_objective({"id": 3841}, 0, freeform, crowded)
     check("the learned head sends no empty hunt for a text-only objective",
           all(c["tool"] not in ("fight.join", "farm.start") for c in nn_planned),
           nn_planned)
-    nn_hunt = _Head().plan_objective({"id": 3841}, 0, hunt, obs)
+    nn_hunt = head.plan_objective({"id": 3841}, 0, hunt, obs)
     check("and still hunts a declared monster with its real id",
           [c["tool"] for c in nn_hunt] == ["fight.join"]
           and nn_hunt[0]["args"] == {"monster": 4194}, nn_hunt)
 
+    class _NavModel:
+        """A model that would send the session along an edge nobody offered."""
+
+        def run(self, _inputs, feeds):  # noqa: ARG002 - one output, as ONNX gives
+            import numpy as np
+            names = [c["id"] for c in json.loads(
+                (REPO_ROOT / "data" / "capabilities.json").read_text(encoding="utf-8"))["capabilities"]]
+            return [np.asarray([[10.0 if name == "nav.goto" else 0.0 for name in names]])]
+
+    class _HeadNav(nn_module.NNPlanner):
+        """The deployed head proposes its top tool when the plumbing builds it."""
+
+        def _ensure_model(self):
+            self._model = _NavModel()
+            self._note = "test model"
+
+    # The rules offer only quest.advance for this text-only objective; nav.goto
+    # is buildable from the map's one unblocked exit, so the head's top tool is
+    # proposed with plumbing-built args and ranks first by its own score.
+    nav_head = _HeadNav()
+    nav_head._ensure_model()
+    nn_nav = nav_head.plan_objective({"id": 3841}, 0, freeform, obs)
+    check("and the head proposes its top tools when the arg plumbing can build them",
+          bool(nn_nav) and nn_nav[0]["tool"] == "nav.goto"
+          and nn_nav[0]["args"] == {"direction": "left"}, nn_nav)
+
     nn_src = inspect.getsource(nn_module)
-    check("the learned planner only re-ranks calls the rules already made",
+    check("the learned planner re-ranks rule calls and may propose buildable calls",
           "candidates = super().plan_objective" in nn_src
           and "return sorted(candidates, key=score, reverse=True)" in nn_src)
     # The four declaration guards live in the planner's planning route and

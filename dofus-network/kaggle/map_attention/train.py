@@ -565,9 +565,12 @@ def export(model: nn.Module, feature_dim: int, context_dim: int,
     rewritten. `h` is the trunk output the TTT head consumes.
     """
     model.eval()
-    cand = torch.zeros(1, max_candidates, feature_dim)
-    ctx = torch.zeros(1, context_dim)
-    mask = torch.ones(1, max_candidates)
+    # The model lives on CUDA in a GPU kernel; export dummies must match that
+    # device or F.linear raises "mat1 is on cpu, other tensors on cuda:0".
+    device = next(model.parameters()).device
+    cand = torch.zeros(1, max_candidates, feature_dim, device=device)
+    ctx = torch.zeros(1, context_dim, device=device)
+    mask = torch.ones(1, max_candidates, device=device)
     kwargs = dict(
         input_names=["cand", "ctx", "mask"],
         output_names=["graph_logits", "live_logits", "h"],

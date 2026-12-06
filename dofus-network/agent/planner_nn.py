@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MODEL = Path(os.environ.get("DOFUS_TOOL_POLICY_MODEL") or (REPO_ROOT / "models" / "tool_policy.onnx"))
+# Most model-proposed (not rule-offered) calls plan_objective may append per
+# step. Bounds a confident-but-wrong head to three extra candidates; the
+# plumbing guard (non-empty args_for_tool) decides which tools qualify.
+PROPOSAL_LIMIT = 3
 
 
 class NNPlanner(QuestPlanner, PolicyReplay):
@@ -86,8 +90,13 @@ class NNPlanner(QuestPlanner, PolicyReplay):
         """Plan the next action for a quest step.
 
         Gets candidates from QuestPlanner, then re-ranks them with the learned
-        tool-policy ONNX model when one is loaded. Falls back to the deterministic
-        QuestPlanner ordering when no model is available.
+        tool-policy ONNX model when one is loaded. The model's top-scoring
+        tools (up to PROPOSAL_LIMIT) are also offered when the rules did not
+        propose them, provided the shared arg plumbing can build real args for
+        them (empty args = not applicable to this objective, so e.g. a hunt on
+        a text-only objective stays impossible).
+        Falls back to the deterministic QuestPlanner ordering when no model is
+        available.
         """
         candidates = super().plan_objective(quest, step_idx, obj, obs)
         if self._model is None or not candidates:
@@ -106,6 +115,35 @@ class NNPlanner(QuestPlanner, PolicyReplay):
             tool_scores = {name: float(logits[i]) for i, name in enumerate(self._tools)}
         except Exception:  # noqa: BLE001
             return candidates
+
+        # Model-first proposal: offer the model's top tools even when the rules
+        # did not candidate them -- args still come from the shared plumbing, and
+        # only when that plumbing can build them for this objective.
+        try:
+            from agent.planner_utils import args_for_tool
+
+            offered = {
+                (c.get("tool") or c.get("name") or "") if isinstance(c, dict)
+                else (getattr(c, "tool", "") or "")
+                for c in candidates
+            }
+            # Only tools the model rates at least as highly as the best rule
+            # option are proposed: a tie at the bottom of the ranking must not
+            # invent candidates the model is indifferent about.
+            best_offered = max(
+                (tool_scores.get(name, -1e9) for name in offered), default=-1e9)
+            added = 0
+            for tool_name, _tool_score in sorted(tool_scores.items(), key=lambda kv: -kv[1]):
+                if added >= PROPOSAL_LIMIT or _tool_score < best_offered:
+                    break
+                if not tool_name or tool_name in offered:
+                    continue
+                proposed = args_for_tool(tool_name, quest, obj, obs)
+                if proposed:
+                    candidates = [*candidates, {"tool": tool_name, "args": proposed}]
+                    added += 1
+        except Exception:  # noqa: BLE001 -- proposal is best-effort; rule candidates stand
+            pass
 
         # Re-rank candidates by model score, keeping QuestPlanner's structure.
         def score(call: Any) -> float:

@@ -83,9 +83,7 @@ namespace DofusFarm.Engine
             if (File.Exists(localPath)) return localPath;
 
             // Otherwise use LocalAppData
-            string appData = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DofusFarm");
+            string appData = PlatformPaths.AppDataRoot;
             try { Directory.CreateDirectory(appData); } catch (Exception ex) { Debug.WriteLine("[WARN] DynamicVersionResolver.GetConfigFilePath: " + ex.Message); }
             return Path.Combine(appData, "app_version.json");
         }

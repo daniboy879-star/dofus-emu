@@ -524,8 +524,7 @@ namespace DofusFarm.Engine
             try
             {
                 string root = System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "DofusFarm", "oauth", _options.InstanceId ?? "default");
+                    PlatformPaths.AppDataRoot, "oauth", _options.InstanceId ?? "default");
                 if (!string.IsNullOrEmpty(root)) return root;
             }
             catch { }

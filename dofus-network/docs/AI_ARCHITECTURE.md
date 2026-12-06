@@ -1,4 +1,12 @@
-# AI_ARCHITECTURE — the map of the learned agent (live, opt-in, frozen)
+# AI_ARCHITECTURE — learned agent design and evidence (live, opt-in, frozen)
+
+> **Runtime note (checked 2026-12-06):** this document's `POST /brain/start`
+> description assumes a `BrainDaemon` is attached to the service. The current
+> `run_brain.py` entrypoint selects observation-only mode and does not attach
+> one; desktop live autopilot currently runs in per-instance child processes.
+> See the [current runtime map](../../README.md#runtime-path). The policy,
+> artifacts, and measurements below describe the AI implementation and its
+> evidence; they do not prove which process currently runs it.
 
 Updated 2026-11-07. This file answers **what exists and what a normal run loads**; the design
 rationale lives in `ARCH_REASSESSMENT.md`, `TRAINING_PLAN.md`, `PLANNING.md` and

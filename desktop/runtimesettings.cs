@@ -63,9 +63,7 @@ namespace DofusFarm.Engine
 
         public static string PathFor()
         {
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DofusFarm", "runtime.ini");
+            return Path.Combine(PlatformPaths.AppDataRoot, "runtime.ini");
         }
 
         public static RuntimeSettings Load()

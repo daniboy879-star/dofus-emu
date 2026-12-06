@@ -1,7 +1,7 @@
 [
   {
-    "slug": "dofus-map-attn-2053281",
-    "state": "HUNG_QUEUED",
-    "seconds": 15.78
+    "slug": "dofus-map-attn-2054281",
+    "state": "ERROR",
+    "detail": "tajdinenizar/dofus-map-attn-2054281 has status \"KernelWorkerStatus.ERROR\""
   }
 ]

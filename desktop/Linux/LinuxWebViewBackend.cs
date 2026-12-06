@@ -277,7 +277,7 @@ namespace DofusFarm.Engine
                 string python = ResolvePython();
                 if (string.IsNullOrEmpty(python)) { Log("[" + instanceId + "] python not found"); return; }
 
-                string logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DofusFarm");
+                string logDir = PlatformPaths.AppDataRoot;
                 Directory.CreateDirectory(logDir);
                 string logFile = Path.Combine(logDir, "autopilot." + instanceId + ".jsonl");
                 string stopFile = Path.Combine(logDir, "AUTOPILOT_STOP." + instanceId);
@@ -330,7 +330,7 @@ namespace DofusFarm.Engine
         {
             try
             {
-                string logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DofusFarm");
+                string logDir = PlatformPaths.AppDataRoot;
                 string stopFile = Path.Combine(logDir, "AUTOPILOT_STOP." + instanceId);
                 try { Directory.CreateDirectory(logDir); File.WriteAllText(stopFile, reason ?? "stop"); } catch { }
 

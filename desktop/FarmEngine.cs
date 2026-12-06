@@ -1110,7 +1110,7 @@ namespace DofusFarm.Engine
         public static bool IsIdentityOwnedByOtherProfile(string login, string selfInstanceId) {
             try {
                 if (string.IsNullOrEmpty(login)) return false;
-                string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DofusFarm", "webview2_profiles");
+                string root = Path.Combine(PlatformPaths.AppDataRoot, "webview2_profiles");
                 if (!Directory.Exists(root)) return false;
                 string norm = login.Trim();
                 foreach (string dir in Directory.GetDirectories(root)) {

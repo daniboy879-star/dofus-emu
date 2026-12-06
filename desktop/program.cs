@@ -37,7 +37,7 @@ namespace DofusFarm
 
             try
             {
-                string fallbackDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DofusFarm");
+                string fallbackDir = PlatformPaths.AppDataRoot;
                 if (!Directory.Exists(fallbackDir)) Directory.CreateDirectory(fallbackDir);
                 File.AppendAllText(Path.Combine(fallbackDir, "DofusFarm.log"), line);
             }

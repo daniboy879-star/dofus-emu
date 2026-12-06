@@ -626,7 +626,7 @@ namespace DofusFarm.Engine
             _instanceId = _options.InstanceId ?? "webview-01";
             _displayName = string.IsNullOrEmpty(_options.DisplayName) ? _instanceId : _options.DisplayName;
             _userDataDir = string.IsNullOrEmpty(_options.UserDataDirectory)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DofusFarm", "webview2_profiles", _instanceId)
+                ? Path.Combine(PlatformPaths.AppDataRoot, "webview2_profiles", _instanceId)
                 : _options.UserDataDirectory;
             _entryUrl = _options.EntryUrl;
             _logCallback = logCallback;

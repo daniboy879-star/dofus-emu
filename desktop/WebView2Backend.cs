@@ -122,8 +122,7 @@ namespace DofusFarm.Engine
             if (string.IsNullOrEmpty(options.UserDataDirectory))
             {
                 options.UserDataDirectory = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "DofusFarm", "webview2_profiles", id);
+                    PlatformPaths.AppDataRoot, "webview2_profiles", id);
             }
 
             // Assign coherent mobile blackbox device profile if not explicitly chosen

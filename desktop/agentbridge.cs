@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.IO;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -43,6 +44,9 @@ namespace DofusFarm.Engine
         private TcpListener _listener;
         private Thread _thread;
         private volatile bool _running;
+        private const int MaxConcurrentRequests = 512;
+        private readonly SemaphoreSlim _requestSlots = new SemaphoreSlim(
+            MaxConcurrentRequests, MaxConcurrentRequests);
 
         // Ports to try, in order. A single fixed port is a single point of failure:
         // if anything on the machine is holding the primary bridge port — a leaked listening socket owned
@@ -96,9 +100,7 @@ namespace DofusFarm.Engine
         {
             get
             {
-                return Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "DofusFarm", "bridge_port.txt");
+                return Path.Combine(PlatformPaths.AppDataRoot, "bridge_port.txt");
             }
         }
 
@@ -176,7 +178,17 @@ namespace DofusFarm.Engine
             {
                 string path = PortFile;
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllText(path, _port.ToString());
+                string temp = path + ".tmp";
+                try
+                {
+                    File.WriteAllText(temp, _port.ToString(CultureInfo.InvariantCulture), Encoding.ASCII);
+                    File.Move(temp, path, true);
+                }
+                finally
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); }
+                    catch (Exception ex) { Debug.WriteLine("[WARN] AgentBridge.PublishPort cleanup: " + ex.Message); }
+                }
             }
             catch (Exception ex)
             {
@@ -198,15 +210,32 @@ namespace DofusFarm.Engine
                     if (!_running) return;
                     continue;
                 }
-                ThreadPool.QueueUserWorkItem(delegate(object state)
+                // Bound accepted work as well as handler execution. Without this,
+                // a burst of stalled loopback requests can queue an unbounded number
+                // of sockets while the UI bridge appears alive but stops serving.
+                if (!_requestSlots.Wait(0))
                 {
-                    // No blocking wait at the root of the chain: HandleAsync is fully
-                    // ConfigureAwait(false), and Guard owns its exception, so a slow
-                    // client window parks a task instead of a thread.
+                    client.Dispose();
+                    continue;
+                }
+                bool queued = ThreadPool.QueueUserWorkItem(delegate(object state)
+                {
+                    TcpClient accepted = (TcpClient)state;
                     UiDispatcher.Instance.Guard("AgentDirectiveBridge.Handle",
-                        delegate { return HandleAsync((TcpClient)state); });
+                        delegate { return HandleAndReleaseAsync(accepted); });
                 }, client);
+                if (!queued)
+                {
+                    client.Dispose();
+                    _requestSlots.Release();
+                }
             }
+        }
+
+        private async Task HandleAndReleaseAsync(TcpClient client)
+        {
+            try { await HandleAsync(client).ConfigureAwait(false); }
+            finally { _requestSlots.Release(); }
         }
 
         private async Task HandleAsync(TcpClient client)
@@ -247,13 +276,15 @@ namespace DofusFarm.Engine
                 string[] parts = requestLine.Split(' ');
                 string method = parts.Length > 0 ? parts[0].ToUpperInvariant() : "";
                 string path = parts.Length > 1 ? parts[1] : "/";
+                int queryAt = path.IndexOf('?');
+                string route = queryAt >= 0 ? path.Substring(0, queryAt) : path;
 
-                if (method == "GET" && path.StartsWith("/agent/health", StringComparison.OrdinalIgnoreCase))
+                if (method == "GET" && route.Equals("/agent/health", StringComparison.OrdinalIgnoreCase))
                 {
                     WriteResponse(stream, 200, HealthJson());
                     return;
                 }
-                if (!(method == "POST" && path.StartsWith("/directive", StringComparison.OrdinalIgnoreCase)))
+                if (!(method == "POST" && route.Equals("/directive", StringComparison.OrdinalIgnoreCase)))
                 {
                     WriteResponse(stream, 404, "{\"ok\":false,\"error\":\"unknown route\"}");
                     return;
@@ -300,7 +331,8 @@ namespace DofusFarm.Engine
                 if (targets.Count == 1)
                 {
                     WriteResponse(stream, 200,
-                        await RunOneAsync(id, body, label, targets[0], true).ConfigureAwait(false));
+                        await RunOneAsync(id, body, label, targets[0],
+                            string.IsNullOrEmpty(target) && slot < 1).ConfigureAwait(false));
                     return;
                 }
 
@@ -339,6 +371,7 @@ namespace DofusFarm.Engine
         private List<string> ResolveTargets(string target, int slot)
         {
             var list = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrEmpty(target))
             {
                 if (target.Trim() == "all")
@@ -346,22 +379,24 @@ namespace DofusFarm.Engine
                     if (_backend != null)
                     {
                         foreach (string active in _backend.GetActiveInstanceIds())
-                            if (!string.IsNullOrEmpty(active) && !list.Contains(active)) list.Add(active);
+                            if (!string.IsNullOrEmpty(active) && seen.Add(active)) list.Add(active);
                     }
                     return list;
                 }
                 foreach (string part in target.Split(','))
                 {
                     string one = part.Trim();
-                    if (one.Length > 0 && !list.Contains(one)) list.Add(one);
+                    if (one.Length > 0 && seen.Add(one)) list.Add(one);
                 }
                 return list;
             }
-            if (slot >= 1 && _instanceBySlot != null)
+            if (slot >= 1)
             {
                 string bySlot = null;
-                try { bySlot = _instanceBySlot(slot); } catch { bySlot = null; }
-                if (!string.IsNullOrEmpty(bySlot)) { list.Add(bySlot); return list; }
+                try { bySlot = _instanceBySlot != null ? _instanceBySlot(slot) : null; }
+                catch { bySlot = null; }
+                if (!string.IsNullOrEmpty(bySlot)) list.Add(bySlot);
+                return list;
             }
             string first = FirstActiveInstance();
             if (!string.IsNullOrEmpty(first)) list.Add(first);
@@ -370,9 +405,8 @@ namespace DofusFarm.Engine
 
         /// <summary>
         /// Run one directive on one instance and return the JSON envelope for it.
-        /// `allowFallback` is only true when a single instance was addressed: with
-        /// several named targets, quietly answering for a different window would put
-        /// one character's result under another instance's name.
+        /// Only an unaddressed call may fall back to another active window. A named
+        /// instance or slot must never be silently redirected when that window closes.
         /// </summary>
         private async Task<string> RunOneAsync(string id, string body, string label, string target, bool allowFallback)
         {
@@ -477,7 +511,9 @@ namespace DofusFarm.Engine
         private static bool LooksLikeJson(string text)
         {
             if (string.IsNullOrEmpty(text)) return false;
-            char first = text.TrimStart()[0];
+            string trimmed = text.TrimStart();
+            if (trimmed.Length == 0) return false;
+            char first = trimmed[0];
             return first == '{' || first == '[';
         }
 
@@ -500,11 +536,11 @@ namespace DofusFarm.Engine
             int headerEnd = -1;
             while (received.Length < maxHeader)
             {
+                int before = (int)received.Length;
                 int n;
-                try { n = stream.Read(chunk, 0, chunk.Length); }
+                try { n = stream.Read(chunk, 0, Math.Min(chunk.Length, maxHeader - before)); }
                 catch { return false; }
                 if (n <= 0) return false;
-                int before = (int)received.Length;
                 received.Write(chunk, 0, n);
                 byte[] arr = received.GetBuffer();
                 int len = before + n;
@@ -528,22 +564,35 @@ namespace DofusFarm.Engine
             requestLine = lines[0];
 
             int contentLength = 0;
+            bool contentLengthSeen = false;
             for (int i = 1; i < lines.Length; i++)
             {
                 int colon = lines[i].IndexOf(':');
-                if (colon <= 0) continue;
+                if (colon <= 0) return false;
                 string name = lines[i].Substring(0, colon).Trim();
                 string value = lines[i].Substring(colon + 1).Trim();
+                if (name.Length == 0) return false;
                 if (!headers.ContainsKey(name)) headers[name] = value;
+                if (string.Equals(name, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
+                {
+                    // This parser intentionally supports only a single, bounded
+                    // Content-Length body; accepting chunked framing would read
+                    // a different body than the HTTP sender intended.
+                    return false;
+                }
                 if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase))
                 {
-                    int.TryParse(value, out contentLength);
+                    if (contentLengthSeen) return false;
+                    long parsedLength;
+                    if (!long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out parsedLength)
+                        || parsedLength > 1048576) return false;
+                    contentLength = (int)parsedLength;
+                    contentLengthSeen = true;
                 }
             }
 
             if (contentLength > 0)
             {
-                if (contentLength > 1048576) return false;
                 byte[] bodyBuffer = new byte[contentLength];
                 int read = Math.Min((int)received.Length - headerEnd, contentLength);
                 if (read > 0) Buffer.BlockCopy(buffer, headerEnd, bodyBuffer, 0, read);

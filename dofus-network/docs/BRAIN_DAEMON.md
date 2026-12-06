@@ -1,6 +1,15 @@
 # Brain daemon — one Python process for all instances
 
-**Status:** implemented 2026-10-27, offline-verified. The C# host compiles against
+> **Current status (checked 2026-12-06):** this is the daemon design and its
+> historical offline verification, not the service started by the current
+> desktop. `run_brain.py` calls `agent.serve --brain`; that flag selects
+> observation-only mode, and `agent.serve` does not attach a `BrainDaemon`.
+> Thus the desktop's `/brain/start` request is rejected and `AiPanel` falls back
+> to per-instance `run_autopilot.py` children. See the runtime map in the
+> repository [README](../../README.md#runtime-path). Direct daemon tests do not
+> establish that the current desktop uses one live-control process.
+
+**Historical status:** implemented 2026-10-27, offline-verified. The C# host compiles against
 it, the control API answers, and the agent gate is green. The shared WebView2
 environment is still a separate change. Per-instance **live** RSS still needs an
 actual 1–8 client session; the offline control-plane and memory measurements are
@@ -131,7 +140,7 @@ Returns `status: ok`, service name, pid, active names and instance count.
   the import/model cost again. `Dispose` on the AI panel kills it when the window
   closes.
 
-## 6. Host integration
+## 6. Historical host integration design
 
 `desktop/aipanel.cs`:
 
@@ -148,13 +157,13 @@ Returns `status: ok`, service name, pid, active names and instance count.
   unchanged.
 - One brain exit path calls the same idle-training hook the child path used.
 
-## 7. Verified
+## 7. Historical verification scope
 
-- `python -m agent.serve --brain --port 8895` starts and answers
-  `/brain/health` and `/brain/status`.
-- `POST /brain/start` with a dry-run one-step instance returned a running row;
-  the instance exited on its own and `/brain/status` reported it.
-- `POST /brain/stop` accepted and wrote the stop file.
+- The 2026-10-28 verification exercised a service constructed with a
+  `BrainDaemon` attached and `observation_only=False` (see
+  `agent/test_brain_daemon.py`). It does not verify today's
+  `run_brain.py` → `agent.serve` startup, which attaches no daemon and rejects
+  live control in observation-only mode.
 - The C# host compiles with Roslyn against the new daemon calls.
 - `python -m agent.regression` → **937 checks, 0 failed, exit 0** (2026-10-28),
   including eight daemon lifecycle tests, 49 collector tests and 13 pointer

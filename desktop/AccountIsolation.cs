@@ -64,9 +64,7 @@ namespace DofusFarm.Engine
         {
             get
             {
-                return Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "DofusFarm", "webview2_profiles");
+                return Path.Combine(PlatformPaths.AppDataRoot, "webview2_profiles");
             }
         }
 
