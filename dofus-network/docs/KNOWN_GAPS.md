@@ -8581,3 +8581,80 @@ failure. **What is still owed:** the 64 MiB figure must be re-earned if the payl
 again — `DEV_TIER` stays in force, and `test_dev_tier_staging_parity` still proves the
 builder and the gate agree. This gap is **closed on the measurement, open on the policy**:
 the cap is now a measured floor plus headroom, not a fixed 105 -> 60 MiB decision.
+
+## G130. A missing knowledge store made the agent blind rather than degraded — the fallback is a 4.3 MB static index, not a rebuild *(measured 2026-12-06)*
+
+**What failed.** `data/knowledge/dofus_knowledge.sqlite` is a gitignored build artifact.
+When it is absent, `agent/knowledge_context.py:enrich_observation` returned at the
+`store is None` check, before resolving anything at all. The observation then carried no
+`knowledge` key — not `objective_not_in_store`, not a degraded row, nothing. Replayed
+against the 51-row corpus in `data/kb_coverage.json`:
+
+```
+store = None  ->  knowledge key present: 0 / 51
+```
+
+That is the whole planner-side breakage: the client sends objective ids, the policy reads
+French text, and the bridge between them did not exist on an install that had never run
+`python -m knowledge.build`. It also explains why `data/knowledge/client_index.json` — 95
+observed rows, 64 with text — had no effect: it is only consulted after the store check.
+
+**Why it stayed invisible.** Every test either passes a `FakeStore` or a built store, so
+the `store is None` branch had exactly one assertion in the whole suite: "returns the
+observation unchanged". A missing build artifact looks like that test passing.
+
+**Fixed, two layers.**
+
+1. `tools/build_static_alias_index.py` builds `data/knowledge/static_alias_index.json`
+   (4.28 MB, budget 5 MB) from sources the repo already has: `data/cache/quests_full.json`
+   (catalogue prose, 1,976 quests), `recon/static/quest.db` (the client's own tables, 3,552
+   quests / 11,068 objectives, 1,997 of them absent from the catalogue), the entity caches,
+   and `text.db` for `nameId` indirection. Objective rows are packed into a documented
+   nine-column array; the builder prints the column order and `SCHEMA` guards it.
+
+2. `knowledge/alias_index.py` exposes `resolve_objective` / `quest` / `name` /
+   `resolve_text` in the **same shapes as `CanonicalStore`**, so `_knowledge_block` is used
+   unchanged — including its `objective_id_collision` guard. That guard is load-bearing
+   here: objective 13491 is quest 3841 in the running client and quest 1939 in the
+   catalogue, and the static index must refuse to publish the catalogue's text for it.
+
+**Measured after.**
+
+```
+store = None, index present  ->  knowledge key present: 51 / 51  (47 with text)
+static-only objectives       ->  500/500 resolved on a random sample
+                                 475 with text, 271 with named {kind,id} placeholders
+placeholders by kind         ->  npc 2361/2383, item 2076/2078, monster 722/1057,
+                                 map 8/36, subarea 0/5, alteration 0/11
+```
+
+**What it does not fix, and must not pretend to.**
+
+- **The 29 unresolved pointers in `kb_coverage.json` stay unresolved.** They are text ids
+  (`697965`, `713562`, `698025`, ...) that `text.db` never captured: 0 of 29 exist in the
+  table in any language. `tools/build_i18n_text.py` can fetch them, but only from the
+  authenticated `/data/text` endpoint and only for ids referenced by
+  `recon/static/raw/class_*.json`; until that runs, no local source can name them. The
+  builder reports `named 0, absent from local text 29` rather than folding the two numbers
+  together.
+- **Monster placeholders resolve at 68%** because `data/cache/monsters_full.json` holds
+  exactly 2,000 monsters, ids 31..4,064 — the same cap recorded for the fight estimator.
+  Refetching the catalogue would raise this, but it changes the cache the combat sim was
+  built on, so it is a separate decision, not a side effect of this one.
+- **No fallback when a store exists.** A store row and a static row can disagree about
+  which quest owns an objective id; letting the index answer a store miss would bypass the
+  collision guard for every store-present caller. The index is consulted only when
+  `store is None`.
+
+**Also repaired.** `tools/knowledge_index.py` was deleted by the dead-weight sweep as
+"never imported by any Python module". That criterion is wrong for a build step: the file
+is loaded through `importlib.util.spec_from_file_location` by
+`agent/regression_suites/memory.py:test_knowledge_index`, and it produces
+`data/knowledge/client_index.json`, which `knowledge_context` reads at runtime. Restored
+from `d7d1d87^`; the gate passes again and the artifact is reproducible.
+
+**Owed.** The index is static: it knows nothing the client changed after the build. A live
+session that reports an objective id absent from both the index and `client_index.json`
+still yields `objective_not_in_store`, and the honest answer there is to rebuild, not to
+guess.
+

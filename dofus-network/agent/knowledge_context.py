@@ -5,9 +5,9 @@ text. This module is the one bridge between the two: it resolves the current
 objective against `knowledge.CanonicalStore` and adds the result under
 `observation["knowledge"]`.
 
-It does not plan and it does not invent. If the store is missing, or the
-objective is not in it, the observation says why and the loop continues with
-what the client provided.
+It does not plan and it does not invent. If neither the store nor the static
+index can resolve the objective, the observation says why and the loop continues
+with what the client provided.
 """
 
 from __future__ import annotations
@@ -18,10 +18,19 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from knowledge.alias_index import StaticAliasIndex
 from knowledge.store import CanonicalStore
 
 DEFAULT_STORE = (
     Path(__file__).resolve().parents[1] / "data" / "knowledge" / "dofus_knowledge.sqlite"
+)
+# The fallback when the store was never built: a 4.3 MB index of the client's own
+# static tables, built by `tools/build_static_alias_index.py`. It is consulted
+# only when `store is None` -- a store that exists stays authoritative, including
+# its collision guard, because a static row and a store row can disagree about
+# which quest owns an objective id.
+STATIC_INDEX_FILE = (
+    Path(__file__).resolve().parents[1] / "data" / "knowledge" / "static_alias_index.json"
 )
 # Rows the client itself reported, persisted by `tools/ingest_observed_quests.py` (G29).
 # This file is licence-clean (it comes from the running software) and is never mixed into
@@ -55,6 +64,26 @@ def load_default_store(path: Optional[Path] = None) -> Optional[CanonicalStore]:
         return None
     with _STORE_LOCK:
         return _STORE_CACHE.setdefault(key, store)
+
+
+@lru_cache(maxsize=2)
+def _alias_index(path: str, mtime_ns: int, size: int) -> Optional[StaticAliasIndex]:
+    """Cached by stat, so a rebuild is visible without restarting the loop."""
+    try:
+        return StaticAliasIndex(Path(path))
+    except (OSError, ValueError):
+        # A corrupt or stale-schema index is not a reason to crash the loop: the
+        # caller treats it exactly like a missing one and keeps going.
+        return None
+
+
+def load_default_alias_index(path: Optional[Path] = None) -> Optional[StaticAliasIndex]:
+    target = Path(path) if path is not None else STATIC_INDEX_FILE
+    try:
+        stat = target.stat()
+    except OSError:
+        return None
+    return _alias_index(str(target), stat.st_mtime_ns, stat.st_size)
 
 
 def _current_objective(obs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -249,17 +278,23 @@ def _observed_objective(obs: Dict[str, Any], objective_id: int,
 
 
 @lru_cache(maxsize=2048)
-def _knowledge_block(store: CanonicalStore, objective_id: int, language: str,
+def _knowledge_block(source: Any, objective_id: int, language: str,
                      tracker_quest_id: Any
                      ) -> Dict[str, Any]:
     """Resolve one objective for the observation contract.
+
+    `source` is a `CanonicalStore` or a `StaticAliasIndex`; both expose
+    `resolve_objective` and `quest` with the same shapes, so the collision guard
+    below applies to either. That matters: the client's objective 13491 is quest
+    3841 in the running game and quest 1939 in the catalogue, and publishing the
+    catalogue's text for it would describe content the character is not doing.
 
     The SQLite store is opened read-only and the objective text cannot change
     while it is open, so the five queries behind `resolve_objective` were being
     repeated on every snapshot for the same objective. The cache key includes
     the tracker's quest id only because the miss path echoed it back.
     """
-    resolved = store.resolve_objective(objective_id, language)
+    resolved = source.resolve_objective(objective_id, language)
     if resolved is None:
         return {
             "status": "objective_not_in_store",
@@ -290,7 +325,7 @@ def _knowledge_block(store: CanonicalStore, objective_id: int, language: str,
                 "store_type_id": resolved.get("type_id"),
             }
     quest_id = resolved.get("quest_id") or tracker_quest_id
-    quest = store.quest(int(quest_id)) if quest_id is not None else None
+    quest = source.quest(int(quest_id)) if quest_id is not None else None
     step = None
     if quest:
         for candidate in quest.get("steps") or []:
@@ -345,6 +380,7 @@ def enrich_observation(
     obs: Optional[Dict[str, Any]], store: Optional[CanonicalStore],
     language: str = "fr",
     observed_path: Optional[Path] = None,
+    index_path: Optional[Path] = None,
 ) -> Optional[Dict[str, Any]]:
     """Return a shallow copy of `obs` with `knowledge` added.
 
@@ -368,7 +404,11 @@ def enrich_observation(
     # caller with no knowledge store still gets a readable position.
     out0 = dict(obs)
     _lift_position(out0)
-    if store is None:
+    # The store when it was built, otherwise the static index. Never both: a
+    # store that exists is authoritative, and its `objective_id_collision` guard
+    # must not be bypassed by a static row that disagrees about the owning quest.
+    source: Any = store if store is not None else load_default_alias_index(index_path)
+    if source is None:
         return out0
 
     out = out0
@@ -396,7 +436,12 @@ def enrich_observation(
     if observed is not None:
         out["knowledge"] = observed
         return out
-    block = _knowledge_block(store, objective_id, language, tracker_quest_id)
+    block = _knowledge_block(source, objective_id, language, tracker_quest_id)
     # Shallow copy: the cached block must not be mutated by a caller.
-    out["knowledge"] = dict(block)
+    block = dict(block)
+    if isinstance(source, StaticAliasIndex):
+        # Diagnosis only: a row resolved from the client's static tables carries
+        # no observed text and may be older than the running client.
+        block["knowledge_source"] = "static"
+    out["knowledge"] = block
     return out
