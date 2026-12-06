@@ -37,6 +37,7 @@ GITIGNORE = ROOT / ".gitignore"
 UA = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36"
 BUILD_FILES = ("script.js", "styles-native.css")
 RECEIPT = "client_version.json"
+SCRIPT_BACKUP = "build/script.js.bak"
 MANAGED = tuple("build/" + name for name in BUILD_FILES) + ("manifest.json", "assetsVersions.json", "build_stamp.json", RECEIPT)
 WORK = ".client-update-python"
 WORK_OWNER = "Python build updater v1"
@@ -503,9 +504,16 @@ def release_plan(roots, manifest, assets, binaries, stamp):
         installed = js.read_bytes() if js.is_file() else b""
         # The receipt identifies the upstream JS on prepared installations.
         # An old Python install can prove its upstream source via its build stamp.
+        current_source = same_hash or receipt.get("build/script.js") == versions["build/script.js"]
         current = (installed == binaries["script.js"] or
-                   ((same_hash or receipt.get("build/script.js") == versions["build/script.js"])
-                    and detect_build_version(installed.decode("utf-8", "replace")) == stamp["buildVersion"]))
+                   (current_source and detect_build_version(installed.decode("utf-8", "replace")) == stamp["buildVersion"]))
+        if not current or (installed == binaries["script.js"] and not current_source):
+            backup = safe_path(root / SCRIPT_BACKUP)
+            if backup.exists():
+                if not backup.is_file():
+                    raise SyncError(f"Expected a regular script recovery file at {backup}")
+                if backup.read_bytes() != binaries["script.js"]:
+                    changes[backup] = binaries["script.js"]
         scripts.append(installed if current else None)
     source = next((script for script in scripts if script is not None), binaries["script.js"])
     for root, script in zip(roots, scripts):
@@ -526,6 +534,7 @@ class ReleaseTransaction:
         self.areas = [root / WORK for root in roots]
         self.targets = [(root / name, root / WORK) for root in roots for name in MANAGED]
         self.targets += [(BEAUTIFIED, self.areas[0]), (RECON_CELL_BITS, self.areas[0])]
+        self.targets += [(root / SCRIPT_BACKUP, root / WORK) for root in roots]
         self.journal = self.areas[0] / "pending.json"
 
     def check_other_writers(self):

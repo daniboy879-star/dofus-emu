@@ -254,6 +254,32 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(list(sync.ARCHIVES_DIR.iterdir())), 2)
         self.assertEqual((previous[0] / "styles-native.css").read_bytes(), b'body{color:green}')
 
+    def test_existing_raw_recovery_backup_advances_only_with_its_script(self):
+        old_backup = self.script + b'// previous recovery source\n'
+        backup = self.www / sync.SCRIPT_BACKUP
+        backup.write_bytes(old_backup)
+        self.update_css()
+        self.assertEqual(self.run_updater(), 0)
+        self.assertEqual(backup.read_bytes(), old_backup)
+
+        self.script = b'window.buildVersion="2.0.0";\n'
+        self.manifest["files"]["build/script.js"]["version"] = "js2"
+        original = os.replace
+        def fail_receipt(src, dst):
+            if Path(dst) == self.mirror / sync.RECEIPT and Path(src).name.startswith("new-"):
+                raise OSError("synthetic failure after the backup was replaced")
+            return original(src, dst)
+
+        with patch.object(sync.shutil, "which", return_value=None):
+            with patch.object(sync.os, "replace", side_effect=fail_receipt):
+                self.assertEqual(self.run_updater(), 1)
+            self.assertEqual(backup.read_bytes(), old_backup)
+            self.assertEqual((self.www / "build/script.js").read_bytes(), self.prepared)
+            self.assertEqual(self.run_updater(), 0)
+        self.assertEqual(backup.read_bytes(), self.script)
+        self.assertEqual((self.www / "build/script.js").read_bytes(), self.script)
+        self.assertFalse((self.mirror / sync.SCRIPT_BACKUP).exists())
+
 
 if __name__ == "__main__":
     unittest.main()
