@@ -44,6 +44,7 @@ namespace DofusFarm.Engine
         private TcpListener _listener;
         private Thread _thread;
         private volatile bool _running;
+        private bool _portPublished;
         private const int MaxConcurrentRequests = 512;
         private readonly SemaphoreSlim _requestSlots = new SemaphoreSlim(
             MaxConcurrentRequests, MaxConcurrentRequests);
@@ -115,18 +116,29 @@ namespace DofusFarm.Engine
 
             foreach (int port in candidates)
             {
+                TcpListener listener = null;
+                bool published = false;
                 try
                 {
-                    var listener = new TcpListener(IPAddress.Loopback, port);
+                    listener = new TcpListener(IPAddress.Loopback, port);
                     listener.Start();
                     _listener = listener;
                     _port = port;
+                    if (!PublishPort())
+                    {
+                        listener.Stop();
+                        _listener = null;
+                        _thread = null;
+                        _running = false;
+                        Log("[AGENT] directive bridge stopped because its actual port could not be published");
+                        return;
+                    }
+                    published = true;
                     _running = true;
                     _thread = new Thread(Loop);
                     _thread.IsBackground = true;
                     _thread.Name = "AgentDirectiveBridge";
                     _thread.Start();
-                    PublishPort();
                     if (firstError == null)
                         Log("[AGENT] directive bridge listening on http://127.0.0.1:" + _port + "/directive");
                     else
@@ -136,6 +148,11 @@ namespace DofusFarm.Engine
                 }
                 catch (Exception ex)
                 {
+                    _running = false;
+                    try { if (listener != null) listener.Stop(); } catch { }
+                    if (ReferenceEquals(_listener, listener)) _listener = null;
+                    _thread = null;
+                    if (published) UnpublishPort();
                     if (firstError == null) firstError = ex.Message;
                 }
             }
@@ -144,18 +161,29 @@ namespace DofusFarm.Engine
             // single point of failure, and the failure is invisible — the app keeps
             // running and every directive dies. Port 0 always binds, and the chosen
             // port is published, so the agent follows it instead of assuming.
+            TcpListener osListener = null;
+            bool osPortPublished = false;
             try
             {
-                var listener = new TcpListener(IPAddress.Loopback, 0);
-                listener.Start();
-                _listener = listener;
-                _port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                osListener = new TcpListener(IPAddress.Loopback, 0);
+                osListener.Start();
+                _listener = osListener;
+                _port = ((IPEndPoint)osListener.LocalEndpoint).Port;
+                if (!PublishPort())
+                {
+                    osListener.Stop();
+                    _listener = null;
+                    _thread = null;
+                    _running = false;
+                    Log("[AGENT] directive bridge failed: could not publish its OS-assigned port");
+                    return;
+                }
+                osPortPublished = true;
                 _running = true;
                 _thread = new Thread(Loop);
                 _thread.IsBackground = true;
                 _thread.Name = "AgentDirectiveBridge";
                 _thread.Start();
-                PublishPort();
                 Log("[AGENT] directive bridge listening on http://127.0.0.1:" + _port
                     + "/directive (OS-assigned; " + string.Join(", ", candidates)
                     + " were unavailable: " + firstError + ")");
@@ -163,6 +191,11 @@ namespace DofusFarm.Engine
             }
             catch (Exception ex)
             {
+                _running = false;
+                try { if (osListener != null) osListener.Stop(); } catch { }
+                if (ReferenceEquals(_listener, osListener)) _listener = null;
+                _thread = null;
+                if (osPortPublished) UnpublishPort();
                 firstError = firstError + "; OS-assigned also failed: " + ex.Message;
             }
 
@@ -172,7 +205,7 @@ namespace DofusFarm.Engine
                 + " — the agent cannot send directives until this is resolved");
         }
 
-        private void PublishPort()
+        private bool PublishPort()
         {
             try
             {
@@ -189,11 +222,29 @@ namespace DofusFarm.Engine
                     try { if (File.Exists(temp)) File.Delete(temp); }
                     catch (Exception ex) { Debug.WriteLine("[WARN] AgentBridge.PublishPort cleanup: " + ex.Message); }
                 }
+                _portPublished = true;
+                return true;
             }
             catch (Exception ex)
             {
                 Log("[AGENT] could not publish the bridge port: " + ex.Message);
+                return false;
             }
+        }
+
+        private void UnpublishPort()
+        {
+            if (!_portPublished) return;
+            try
+            {
+                string path = PortFile;
+                if (File.Exists(path)
+                    && string.Equals(File.ReadAllText(path).Trim(),
+                        _port.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal))
+                    File.Delete(path);
+                _portPublished = false;
+            }
+            catch (Exception ex) { Debug.WriteLine("[WARN] AgentBridge.UnpublishPort: " + ex.Message); }
         }
 
         private void Loop()
@@ -572,7 +623,9 @@ namespace DofusFarm.Engine
                 string name = lines[i].Substring(0, colon).Trim();
                 string value = lines[i].Substring(colon + 1).Trim();
                 if (name.Length == 0) return false;
-                if (!headers.ContainsKey(name)) headers[name] = value;
+                bool duplicate = headers.ContainsKey(name);
+                if (duplicate && IsUniqueSecurityHeader(name)) return false;
+                if (!duplicate) headers[name] = value;
                 if (string.Equals(name, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
                 {
                     // This parser intentionally supports only a single, bounded
@@ -605,6 +658,15 @@ namespace DofusFarm.Engine
                 body = Encoding.UTF8.GetString(bodyBuffer);
             }
             return true;
+        }
+
+        private static bool IsUniqueSecurityHeader(string name)
+        {
+            return string.Equals(name, "Host", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "Origin", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "Authorization", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "Content-Type", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase);
         }
 
         private static string Header(Dictionary<string, string> headers, string name)
@@ -769,6 +831,7 @@ namespace DofusFarm.Engine
             try { if (_listener != null) _listener.Stop(); }
             catch (Exception ex) { _log?.Invoke("[WARN] AgentBridge.Dispose: " + ex.Message); }
             _listener = null;
+            UnpublishPort();
         }
     }
 }

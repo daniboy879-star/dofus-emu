@@ -50,10 +50,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PROJECT_ROOT = REPO_ROOT.parent
 
 # The embedded runtime ships a `python311._pth`, which ignores PYTHONPATH, so a script
-# that imports a repo-root package has to say where the root is. `state_dir()` imported
-# `agent.bridge` behind a bare `except Exception` that silently returned the default, so
-# on the shipped interpreter the supervisor read a *different* state directory than the
-# bridge wrote to -- and the stop file it polls would never have been the operator's.
+# that imports a repo-root package has to say where the root is. The shared path resolver
+# is stdlib-only; importing it avoids coupling this supervisor's stop-file path to the
+# HTTP bridge implementation.
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -72,9 +71,9 @@ TUNNEL_PORT = 40000
 def state_dir() -> Path:
     """The host's per-user state directory, shared with the bridge and the stop file."""
     try:
-        from agent.bridge import state_dir as _state_dir
-        return Path(_state_dir())
-    except Exception:  # noqa: BLE001 - the supervisor must run before the agent imports
+        from agent.paths import app_data_root
+        return app_data_root()
+    except Exception:  # noqa: BLE001 - retain a last-resort path if package loading fails
         return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DofusFarm"
 
 

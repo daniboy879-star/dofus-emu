@@ -22,7 +22,7 @@ class GateProfileTests(unittest.TestCase):
             probe = """
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
-from agent.bridge import app_data_root
+from agent.paths import app_data_root
 root = app_data_root()
 root.mkdir(parents=True, exist_ok=True)
 (root / "learning.txt").write_text("test learning", encoding="utf-8")

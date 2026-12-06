@@ -375,3 +375,29 @@ cascade in planner.py (~4.9k lines, generation stays rule-side; proposal
 extends it by one buildable tool), autopilot.py loop rules (~6.1k lines),
 and the two-featurizer unification (retrain tool_policy on the
 features.py layout first -- trainer-domain work).
+
+Addendum 14 (same day): rules->model shrink slice 4 -- top-k model proposal.
+The slice-3 top-1 proposal extended to top-k: NNPlanner.plan_objective now
+appends up to PROPOSAL_LIMIT=3 unoffered tools, in descending model score,
+that (a) the shared plumbing can build non-empty args for and (b) score at
+least the best rule-offered candidate. Condition (b) was added after the
+first top-k gate run failed the quest hunt check: zero-score tie-order tools
+(nav.goto/quest.advance/farm.start at logit 0 under the fake head) were
+being proposed merely for sitting early in _tools order; the hunt must plan
+exactly [fight.join]. With (b): below-best never proposes, tie proposes and
+the stable sort keeps the rule call first. 7 unit tests now pin: buildable
+proposal, score-ordered multi-proposal (nav.goto + inv.equip on a hunt with
+object_uid), unbuildable never proposed, no duplicates, below-best
+suppressed, tie behavior, cap of 3 (patched plumbing). Noted en route:
+quest.join is buildable in args_for_tool but absent from the model vocab
+(only quest.list/quest.advance), so it can never be model-proposed.
+Verification: 131 unit tests OK; quest sections clean; full gate 2470
+checks / 7 failed -- none from this slice (build counts pre-existing,
+encoding + single-instance addressee shape = concurrent session's files,
+corpus labeller x3 stale manifests, combat timing 21.5ms vs 20ms gate
+under load). LOC: planner_nn.py 174 -> 212 across slices 2-4 (proposal
+machinery ~35 lines, dead-import removal offsets), planner.py 4859 -> 4852,
+test_nn_proposal.py new (~110 lines). Remaining rule mass unchanged:
+QuestPlanner candidate cascade (planner.py 4852 lines; generation rule-side,
+model now extends + re-ranks), autopilot.py loop rules (6087 lines),
+two-featurizer unification pending retrain on the features.py layout.

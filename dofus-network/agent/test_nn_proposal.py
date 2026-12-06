@@ -25,6 +25,16 @@ OBS = {"map_id": 147064834, "cell": 300, "inventory": {},
                "groups": [{"monster_ids": [4194]}]}}
 QUEST = {"id": 3841}
 
+DELIVER = {"id": 14072, "type_id": 3, "type": "QuestObjectiveBringItemToNpc",
+           "params": {"parameter0": 3888, "parameter1": 1001},
+           "text": "Take 1 item to an NPC"}
+DELIVER_OBS = {"map_id": 147064834, "cell": 300, "inventory": {},
+               "inventory_capacity": 40,
+               "npcs": [{"npc_id": 3976, "cell": 10}],
+               "map": {"exits": [{"direction": "left", "map_id": 145489923,
+                                  "blocked": False, "cells": [1]}],
+                       "groups": [{"monster_ids": [4194]}]}}
+
 
 class _TopModel:
     """A model scoring the given tools by logit, everything else 0."""
@@ -111,6 +121,39 @@ class TestNNProposal(unittest.TestCase):
         # Rules offered quest.advance; exactly PROPOSAL_LIMIT more were added.
         self.assertEqual(len(planned), 4)
         self.assertEqual(tools[0], unoffered[0])
+
+    def test_deliver_farm_start_is_redecided_by_the_model(self):
+        # QuestPlanner (the simulator's teacher + rule-only fallback) still
+        # plans the farm fallback; the learned path drops that rule call and
+        # re-offers farm.start only when the head itself rates it.
+        from agent.planner import QuestPlanner
+
+        rule_calls = QuestPlanner().plan_objective(QUEST, 0, DELIVER, DELIVER_OBS)
+        self.assertIn("farm.start", [c["tool"] for c in rule_calls])
+
+        planned = _head({"farm.start": 10.0}).plan_objective(QUEST, 0, DELIVER, DELIVER_OBS)
+        self.assertEqual(planned[0]["tool"], "farm.start")
+        self.assertEqual(planned[0]["args"], {"resource": 1001})
+        # The held-item anchor (rule quest.advance) is still present.
+        self.assertIn("quest.advance", [c["tool"] for c in planned])
+
+        # A head that prefers delivering over farming: farm.start is absent --
+        # neither the rule call (filtered) nor a proposal (below best offered).
+        planned = _head({"quest.advance": 10.0, "farm.start": 1.0}).plan_objective(
+            QUEST, 0, DELIVER, DELIVER_OBS)
+        self.assertNotIn("farm.start", [c["tool"] for c in planned])
+        self.assertEqual(planned[0]["tool"], "quest.advance")
+
+    def test_deliver_advance_stays_rule_provided_when_item_held(self):
+        from copy import deepcopy
+
+        from agent.planner import QuestPlanner
+
+        held = deepcopy(DELIVER_OBS)
+        held["inventory"] = {1001: 1}
+        planned = QuestPlanner().plan_objective(QUEST, 0, DELIVER, held)
+        self.assertEqual(planned[0]["tool"], "quest.advance")
+        self.assertEqual(planned[0]["args"], {"quest_id": 3841, "npc_id": 3888})
 
     def test_no_model_keeps_rule_order(self):
         class _Headless(NNPlanner):

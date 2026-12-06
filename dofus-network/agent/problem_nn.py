@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from agent.bridge import app_data_root
+from agent.paths import app_data_root
 
 DEFAULT_MODEL = Path(os.environ.get("DOFUS_PROBLEM_MODEL") or (app_data_root() / "diagnostics" / "problem_net.json"))
 

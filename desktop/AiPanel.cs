@@ -86,11 +86,10 @@ namespace DofusFarm.UI
         private readonly object _procLock = new object();
         private int _brainStatusBusy;
 
-        // One brain daemon for every instance. The old path spawned one Python
-        // child per selected instance, each with its own interpreter, numpy,
-        // ONNX Runtime and knowledge cache. This is the single-process control
-        // plane on the daemon port; the per-instance child path remains below as
-        // a fallback if the daemon cannot start.
+        // The service process owns observation/status endpoints. This desktop
+        // entrypoint starts it with --brain, which selects observation-only mode;
+        // live autopilot therefore runs as one child per selected instance. A
+        // control-capable daemon can still be attached if another build provides one.
         private Process _brain;
         private readonly object _brainLock = new object();
         private readonly HashSet<string> _brainRunning = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -866,9 +865,9 @@ namespace DofusFarm.UI
             }
             bool shared = targets.Count == 1 && targets[0] == null;
 
-            // Default path: one daemon, one model copy, one control plane. If it
-            // cannot start (missing script, port held, import failure), the old
-            // per-instance child loop below still runs.
+            // Use a control-capable daemon when one is available. The bundled
+            // run_brain.py service advertises observation-only mode, so BrainStart
+            // returns false and the live per-instance loop below is the normal path.
             if (BrainStart(targets, goalsText, steps, interval, minutes, mode,
                            policyOverride, verifier))
             {
@@ -1525,10 +1524,10 @@ namespace DofusFarm.UI
             }
         }
 
-        // -- brain daemon -----------------------------------------------------
+        // -- brain observation service and optional daemon control ------------
         //
-        // One process, one copy of the models and knowledge, one control plane.
-        // The per-instance child path below is the fallback, not the default.
+        // The bundled service reports observation-only capability. The daemon
+        // start path remains available for a control-enabled service build.
 
         private static string BrainUrl(string path)
         {
@@ -1654,6 +1653,13 @@ namespace DofusFarm.UI
                        + ") could not be stopped: " + ex.Message);
                 return false;
             }
+        }
+
+        private static bool IsObservationOnlyService(string health)
+        {
+            if (string.IsNullOrEmpty(health)) return false;
+            return Regex.IsMatch(health, @"""live_control""\s*:\s*false")
+                || Regex.IsMatch(health, @"""mode""\s*:\s*""observation""");
         }
 
         private static bool JsonOk(string body)
@@ -1831,6 +1837,12 @@ namespace DofusFarm.UI
                 if (!string.IsNullOrEmpty(target)) ids.Add(target);
             if (ids.Count == 0) return false;
             if (!EnsureBrain()) return false;
+            string health = BrainHealth();
+            if (IsObservationOnlyService(health))
+            {
+                Append("[ai] observation service has no live control; starting per-instance autopilot children");
+                return false;
+            }
 
             var goals = new List<string>();
             foreach (string line in (goalsText ?? "").Replace("\r", "").Split('\n'))

@@ -2392,7 +2392,12 @@ func readLocalSecret() string {
 	if dir == "" {
 		return ""
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "local_secret"))
+	secretFile := strings.TrimSpace(os.Getenv("DOFUS_LOCAL_SECRET_FILENAME"))
+	if secretFile == "" || secretFile == "." || secretFile == ".." ||
+		strings.ContainsAny(secretFile, `/\`) {
+		secretFile = "local_secret"
+	}
+	data, err := os.ReadFile(filepath.Join(dir, secretFile))
 	if err != nil {
 		return ""
 	}
@@ -4002,7 +4007,7 @@ func main() {
 	allowDirect := flag.Bool("allow-direct", defBool("allow_direct", false), "Fall back to a DIRECT connection when the upstream dies (EXPOSES THE REAL IP; off by default)")
 	configFlag := flag.String("config", cfgPath, "INI file with defaults for every flag (key=value, sections ignored)")
 	token := flag.String("token", "", "Deprecated alias for -admin-token")
-	adminTokenFlag := flag.String("admin-token", "", "Bearer token for local admin routes (default: DOFUS_RUN_TOKEN or %LOCALAPPDATA%\\DofusFarm\\local_secret)")
+	adminTokenFlag := flag.String("admin-token", "", "Bearer token for local admin routes (default: DOFUS_RUN_TOKEN or the shared secret file; DOFUS_LOCAL_SECRET_FILENAME defaults to local_secret)")
 	allowHosts := flag.String("allow-hosts", defStr("allow_hosts", ""), "Extra comma-separated destination hosts the proxy may reach (OAuth/CDN)")
 	serial := flag.String("serial", "", "Hardware serial number to interpolate into disguise scripts")
 	uuid := flag.String("uuid", "", "Device UUID to interpolate into disguise scripts")

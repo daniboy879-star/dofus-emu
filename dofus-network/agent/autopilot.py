@@ -74,7 +74,7 @@ from agent.planner import _goal_mode
 from agent.thinking import ThinkingLayer
 from agent.knowledge_context import enrich_observation, load_default_store
 from agent.controller import Controller, Decision
-from agent.bridge import app_data_root
+from agent.paths import app_data_root
 from agent.verifier import (LISTING_TOOLS, READ_ONLY_TOOLS, Verdict, Verifier, changed_keys,
                             promise_state, split_attribution)
 from agent.gate import RuleGate

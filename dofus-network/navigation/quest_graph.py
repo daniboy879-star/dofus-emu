@@ -30,7 +30,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from agent.bridge import app_data_root
+from agent.paths import app_data_root
 
 logger = logging.getLogger("dofus.quest_graph")
 

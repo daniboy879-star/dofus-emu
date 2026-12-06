@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using DofusFarm.UI;
+using DofusFarm.Json;
 using Microsoft.Web.WebView2.Core;
 
 namespace DofusFarm.Engine
@@ -21,6 +22,7 @@ namespace DofusFarm.Engine
         private readonly ConcurrentDictionary<string, ClientInstanceState> _states = new ConcurrentDictionary<string, ClientInstanceState>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, string> _latestDiagnostics = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private string _installedVersion = null;
+        private volatile bool _disposed;
         // The disguise script is 364 KB and identical for every window; the
         // file mtime invalidates the cache if it is replaced while running.
         private static readonly object _scriptLock = new object();
@@ -697,25 +699,52 @@ namespace DofusFarm.Engine
         public async Task<string> ExecuteAgentScriptAsync(string instanceId, string script, int timeoutMs)
         {
             WebView2ClientForm form;
-            if (string.IsNullOrEmpty(instanceId) || !_activeForms.TryGetValue(instanceId, out form) || form == null || form.IsDisposed)
+            if (_disposed || string.IsNullOrEmpty(instanceId)
+                || !_activeForms.TryGetValue(instanceId, out form) || form == null || form.IsDisposed)
                 return null;
 
             TaskCompletionSource<string> tcs = new TaskCompletionSource<string>();
+            // 0 = queued, 1 = execution started, 2 = expired before execution.
+            // A timeout must cancel work still sitting in the UI queue, or it can
+            // act later after the caller has already retried the directive.
+            int dispatchState = 0;
             try
             {
                 if (!form.IsHandleCreated) return null;
                 UiDispatcher.Instance.Post("agentbridge.script", delegate
                 {
-                    form.ExecuteScriptAsync(script).ContinueWith(delegate(Task<string> task)
+                    if (Interlocked.CompareExchange(ref dispatchState, 1, 0) != 0)
                     {
-                        if (task.Status == TaskStatus.RanToCompletion)
-                            tcs.TrySetResult(task.Result);
-                        else
+                        tcs.TrySetResult(null);
+                        return;
+                    }
+                    // Shutdown can begin after the handler accepted the request but
+                    // before this callback reaches the UI thread. Do not execute a
+                    // queued game action against a backend that is already closing.
+                    if (_disposed || form.IsDisposed || !form.IsHandleCreated)
+                    {
+                        tcs.TrySetResult(null);
+                        return;
+                    }
+                    try
+                    {
+                        form.ExecuteScriptAsync(script).ContinueWith(delegate(Task<string> task)
                         {
-                            Exception error = task.Exception != null ? task.Exception.GetBaseException() : null;
-                            tcs.TrySetResult("{\"ok\":false,\"error\":\"" + (error != null ? error.Message.Replace("\"", "'") : "script failed") + "\"}");
-                        }
-                    }, TaskScheduler.Default);
+                            if (task.Status == TaskStatus.RanToCompletion)
+                                tcs.TrySetResult(task.Result);
+                            else
+                            {
+                                Exception error = task.Exception != null ? task.Exception.GetBaseException() : null;
+                                tcs.TrySetResult("{\"ok\":false,\"error\":"
+                                    + JsonText.Quote(error != null ? error.Message : "script failed") + "}");
+                            }
+                        }, TaskScheduler.Default);
+                    }
+                    catch (Exception ex)
+                    {
+                        tcs.TrySetResult("{\"ok\":false,\"error\":"
+                            + JsonText.Quote(ex.Message) + "}");
+                    }
                 });
             }
             catch (Exception ex)
@@ -725,7 +754,11 @@ namespace DofusFarm.Engine
             }
 
             Task finished = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs)).ConfigureAwait(false);
-            if (finished != tcs.Task) return null;
+            if (finished != tcs.Task)
+            {
+                Interlocked.CompareExchange(ref dispatchState, 2, 0);
+                return null;
+            }
             return await tcs.Task.ConfigureAwait(false);
         }
 
@@ -747,6 +780,7 @@ namespace DofusFarm.Engine
 
         public void Dispose()
         {
+            _disposed = true;
             lock (_autoTileLock)
             {
                 if (_autoTileDebounceTimer != null) { try { _autoTileDebounceTimer.Dispose(); } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2Backend: " + ex.Message); } _autoTileDebounceTimer = null; }

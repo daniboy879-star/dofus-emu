@@ -3525,6 +3525,11 @@ class QuestPlanner:
                 # declares. This was `item`, which the validator rejected outright
                 # ("unknown argument(s) for farm.start: item"), so a deliver objective
                 # whose item was missing could never even be planned.
+                # NOTE: on the learned path NNPlanner filters this exact call out
+                # and lets the head re-propose it (measured top-3 coverage on
+                # val.jsonl: 91.6%); it stays here because this planner is also
+                # the simulator's teacher -- deleting it stalls the teacher at
+                # the first deliver quest (sim completes 0 quests, gate-checked).
                 calls.append({"tool": "farm.start", "args": {"resource": item},
                               "why": "objective %d: need item %s first" % (t, item)})
             if npc is not None:
