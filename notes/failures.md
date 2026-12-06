@@ -211,6 +211,7 @@ hall (free to move between its three floors). Zeppelin dock 146014465 is
 146014208's top neighbour in JSON; boarding candidate 513205 (cell 142 on
 146014208) still untested pending an exit.
 
+<<<<<<< Updated upstream
 Addendum 8 (same day): input-data fixes. (1) Snapshot NPC names were
 always null: _listNpcActors read si.name/d.name/a.name, but the resolved
 name lives at actor.data.npcData.nameId (already a UI string on this
@@ -251,3 +252,38 @@ world_state.py: "controls" typed like "windows" (ENCODED_TOP, parsed
 into WorldState.controls, carried in to_dict context). Verified live:
 grimoire focused resolves, fight controls captured mid-fight, surrender
 via leaveButton + ConfirmPopup yesButton still works.
+=======
+Addendum 6 (same day): canvas-tap avenue tested. ui.tap gained a
+client_target 'cell:<id>' branch (isoEngine._tapInteractive at the cell's
+screen position, mirroring close:<window>); test_ui_tap_client_target
+still passes. On ground floor 146800640 the arch graphics at cells
+284/323 (401550) refuse the tap (return false): scenery only, not in
+_getAllInteractives. identifiedElements/interactiveElements re-probed
+settled near the arch: still only 513197. No door object exists
+ground-side in this build's client data; entry from 146014208 was
+tap-use on 513201, whose counterpart is absent here. Walk-onto, dialog,
+DOM and renderer avenues all exhausted.
+
+Ingball fight (Jedo reply 1, 0% resistance): soft-locked — Bellaphone
+spellbook (melee hammer only) cannot damage the ~49,987 HP dummy beyond
+glyph self-ticks; bot plan reports no_mp/no reachable cast. Escaped via
+fight UI .leaveButton -> ConfirmPopup .yesButton (ui.accept_window does
+not cover this popup: no getValidateBtn/getConfirmBtn/getOkBtn/
+getApplyBtn). Fight persisted across relogin until surrendered.
+
+Addendum 7 (same day): remaining training-hall exit avenues exhausted.
+All 13 ground-floor class masters are Bellaphone transformers (level
+50/100/200 + remove; no leave reply). First-floor Jedo replies 1-4 start
+Poutch Ingball fights (resistance choice); with the real spellbook the
+auto-fighter still deals ~26 dmg/round to the ~49,987 HP dummy (bot
+spell choice ineffective here; surrender via .leaveButton ->
+ConfirmPopup .yesButton verified twice). Class-Changing Sorcerer 3920
+peeked only (no class change chosen). Canvas tap on arch graphics
+(401550 at cells 284/323) via new ui.tap client_target cell:<id>
+(isoEngine._tapInteractive) correctly refused: scenery, not clickable.
+Renderer lists on 146800640 contain only stairs object 513197 in every
+probe. No exit from the hall exists in this build's client data; the
+entry door counterpart object is absent ground-side. Zeppelin route
+(513205 on 146014208 -> dock 146014465 -> Astrub) remains untested
+pending an exit.
+>>>>>>> Stashed changes
