@@ -172,7 +172,7 @@ namespace DofusUninstall
             {
                 if (!operation.WaitOne(0)) throw new IOException("Another Dofus Farm install or removal is in progress.");
             }
-            catch (AbandonedMutexException) { }
+            catch (AbandonedMutexException ex) { Debug.WriteLine("[WARN] Recovered the setup lock: " + ex.Message); }
             try
             {
                 const string product = @"HKEY_CURRENT_USER\Software\DofusFarm";
@@ -204,7 +204,7 @@ namespace DofusUninstall
 
                 const string protocol = @"Software\Classes\dofustouch";
                 string command = Registry.GetValue(@"HKEY_CURRENT_USER\" + protocol + @"\shell\open\command", "", null) as string;
-                if (command != null && command.StartsWith("\"" + app + "\"", StringComparison.OrdinalIgnoreCase))
+                if (InstallFiles.IsProtocolCommandFor(command, app))
                     Registry.CurrentUser.DeleteSubKeyTree(protocol, false);
 
                 foreach (string key in new[] { "DOFUS_FARM_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT" })
