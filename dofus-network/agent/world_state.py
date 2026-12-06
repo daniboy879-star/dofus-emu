@@ -356,6 +356,13 @@ class WorldState:
     top_window: Optional[str] = None
     dialog_question: Optional[str] = None
     dialog_options: List[Any] = field(default_factory=list)
+    # Dialog staleness stamp from the client: seq increments on every dialog
+    # content change, age_ms is how long the current page has stood. The
+    # handler/view update asynchronously after a talk, so a capture taken
+    # before dispatch can carry the previous page; consumers use age_ms to
+    # distinguish a settled dialog from a just-changed (possibly stale) one.
+    dialog_seq: Optional[int] = None
+    dialog_age_ms: Optional[float] = None
     overlay: Optional[str] = None
     extra: Dict[str, Any] = field(default_factory=dict)
 
@@ -391,6 +398,8 @@ class WorldState:
                         "top_window": self.top_window,
                         "dialog_question": self.dialog_question,
                         "dialog_options": self.dialog_options,
+                        "dialog_seq": self.dialog_seq,
+                        "dialog_age_ms": self.dialog_age_ms,
                         "overlay": self.overlay},
             "extra": self.extra,
         }
@@ -505,6 +514,20 @@ def from_observation(obs: Any) -> WorldState:
         setattr(state, key, value if isinstance(value, str) and value else None)
     options = obs.get("dialog_options")
     state.dialog_options = list(options) if isinstance(options, list) else []
+    dialog_obj = obs.get("dialog")
+    if isinstance(dialog_obj, dict):
+        seq = dialog_obj.get("seq")
+        state.dialog_seq = (
+            int(seq)
+            if isinstance(seq, (int, float)) and not isinstance(seq, bool)
+            else None
+        )
+        age = dialog_obj.get("age_ms")
+        state.dialog_age_ms = (
+            float(age)
+            if isinstance(age, (int, float)) and not isinstance(age, bool)
+            else None
+        )
     state.challenges = _dicts(obs.get("challenges"))
     state.battle_log_tail = _size(obs.get("battle_log_tail"))
     state.fight_id = _num(obs.get("fight_id")) if obs.get("fight_id") is not None else None

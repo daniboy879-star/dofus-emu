@@ -5996,7 +5996,13 @@
                     : (d.contextualId != null ? d.contextualId
                     : (a.contextualId != null ? a.contextualId
                     : (a.id != null ? a.id : k)));
-                let npcName = si.name || d.name || a.name || null;
+                const npcData = d.npcData || null;
+                // The resolved name lives on npcData.nameId (already a UI string
+                // on this build, measured live: "Master Jedo"); si.name/d.name
+                // are absent, which left every snapshot NPC nameless.
+                let npcName = (npcData && typeof npcData.nameId === 'string')
+                    ? npcData.nameId
+                    : (si.name || d.name || a.name || null);
                 // The client paints quest icons in a.icons[1] (ICON_CATEGORY_ENUM.QUEST).
                 // Symbols include 'questClip' (exclamation point / available quest)
                 // and 'questObjectiveClip' (question mark / quest objective turn-in).
@@ -6139,6 +6145,16 @@
             } catch (e) {}
             return t.toLowerCase();
         };
+        // Dialog-state versioning for capture consumers: the handler's dialog
+        // objects update asynchronously (server packet -> handler -> view), so
+        // a snapshot taken in the same turn as a talk/reply routinely shows
+        // the PREVIOUS page. seq increments on every content change and
+        // age_ms says how long the current page has stood, so a capture taken
+        // before dispatch can tell fresh dialog from stale dialog instead of
+        // training on the lag.
+        let _agentDialogSeq = 0;
+        let _agentDialogKey = null;
+        let _agentDialogAt = 0;
         const _agentDialogInfo = function () {
             const pd = (window.gui && window.gui.playerData) || null;
             const ui = (window.gui && window.gui.npcDialogUi) || null;
@@ -6332,7 +6348,19 @@
         };
         const _agentDialogState = function () {
             const info = _agentDialogInfo();
-            if (!info.in_dialog) return { open: false };
+            const dialogKey = info.in_dialog
+                ? String(info.npc_id) + '|' + String(info.message)
+                    + '|' + ((info.ids && info.ids.length) ? info.ids.join(',') : '')
+                : 'closed';
+            if (dialogKey !== _agentDialogKey) {
+                _agentDialogKey = dialogKey;
+                _agentDialogSeq += 1;
+                _agentDialogAt = Date.now();
+            }
+            if (!info.in_dialog) {
+                return { open: false, seq: _agentDialogSeq,
+                         age_ms: _agentDialogAt ? Date.now() - _agentDialogAt : null };
+            }
             const texts = info.texts || [];
             const ids = info.ids || [];
             const count = Math.max(texts.length, ids.length);
@@ -6348,6 +6376,8 @@
             const links = _agentDialogLinks(info);
             return {
                 open: true,
+                seq: _agentDialogSeq,
+                age_ms: _agentDialogAt ? Date.now() - _agentDialogAt : null,
                 npc_id: info.npc_id,
                 name_id: info.name_id,
                 message: info.message,
