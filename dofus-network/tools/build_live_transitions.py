@@ -43,7 +43,9 @@ if str(REPO_ROOT) not in sys.path:
 from agent.features import (FEATURE_COUNT, objective_features,  # noqa: E402
                             objective_type)
 from agent.gate import VOLATILE_ARGS  # noqa: E402
-from agent.observe import flatten, recorded_objective  # noqa: E402
+from agent.observe import flatten  # noqa: E402
+# labeler_sha() fingerprints the historical helper name used inside label_steps.
+from agent.observe import recorded_objective as _objective_of  # noqa: E402
 from agent.verifier import (READ_ONLY_TOOLS, changed_keys)  # noqa: E402
 
 # The state keys that mean "the quest moved", as opposed to "something on screen ticked".
@@ -468,7 +470,7 @@ def label_steps(segment: Dict[str, Any]) -> List[Dict[str, Any]]:
             error = refused
         ctx = {"streak": streak, "last_ok": last_ok, "last_tool": last_tool,
                "last_note": error or last_note, "obs_kind": _obs_kind(row)}
-        obj, quest_level = recorded_objective(before or {})
+        obj, quest_level = _objective_of(before or {})
         x = None
         x_source = None
         if isinstance(before, dict) and obj is not None:

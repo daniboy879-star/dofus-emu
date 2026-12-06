@@ -166,6 +166,54 @@ class TestLiveOutcomeRows(unittest.TestCase):
         ]
         self.assertEqual(Tally.from_outcome_rows(rows), Tally(wins=2, losses=1, unresolved=2))
 
+    def test_ledger_autopilot_and_snapshot_copies_count_once(self):
+        end = {"fight_id": 124, "my_id": 4434090, "at": 1793211564086, "won": True}
+        ledger = {"kind": "fight_outcome", "session": "9ebc42c5",
+                  "started_at": 1793211540.0, "at": 1793211568.19,
+                  "fight_id": 124, "won": True, "end": end}
+        rows = [ledger, {"kind": "fight_outcome", "run": "9ebc42c5", "outcome": ledger},
+                {"kind": "fight_outcome", "run": "capture:dofus-03",
+                 "outcome": {**end, "end": {"fight_id": 124, "my_id": 4434090}}}]
+        for records in (rows, reversed(rows)):
+            self.assertEqual(Tally.from_outcome_rows(records), Tally(wins=1))
+
+    def test_the_same_fight_number_can_have_another_player_or_end_time(self):
+        event = {"fight_id": 124, "my_id": 7, "at": 1700000000000, "won": True}
+        outcomes = [event, dict(event, my_id=8, won=False), dict(event, at=event["at"] + 1000)]
+        rows = [{"kind": "fight_outcome", "run": "capture:dofus-03", "outcome": outcome}
+                for outcome in outcomes]
+        self.assertEqual(Tally.from_outcome_rows(rows), Tally(wins=2, losses=1))
+
+    def test_autopilot_repeats_an_unidentified_fight_with_its_session_and_start(self):
+        ledger = {"kind": "fight_outcome", "session": "run-a", "started_at": 1710000000.0,
+                  "fight_id": None, "won": None}
+        rows = [ledger, {"kind": "fight_outcome", "run": "run-a", "outcome": ledger},
+                dict(ledger, session="run-b"), dict(ledger, started_at=1710000050.0)]
+        self.assertEqual(Tally.from_outcome_rows(rows), Tally(unresolved=3))
+
+    def test_fight_number_without_times_needs_a_matching_run(self):
+        ledger = {"kind": "fight_outcome", "session": "run-a", "fight_id": 42, "won": True}
+        wrapped = {"kind": "fight_outcome", "run": "run-a", "outcome": {"fight_id": 42, "won": True}}
+        rows = [ledger, wrapped, dict(wrapped, run="run-b"),
+                dict(wrapped, run="capture:dofus-03"), dict(wrapped, run="capture:dofus-03")]
+        self.assertEqual(Tally.from_outcome_rows(rows), Tally(wins=4))
+
+    def test_stale_end_in_a_later_ledger_does_not_identify_that_fight(self):
+        end = {"fight_id": 42, "my_id": 7, "at": 1700000000000, "won": True}
+        ledger = {"kind": "fight_outcome", "session": "run-a", "fight_id": 42,
+                  "end": end, "started_at": 1700000050.0, "won": None}
+        rows = [ledger, {"kind": "fight_outcome", "outcome": end}]
+        self.assertEqual(Tally.from_outcome_rows(rows), Tally(wins=1, unresolved=1))
+
+    def test_conflicting_or_missing_verdicts_are_independent_of_row_order(self):
+        event = {"fight_id": 124, "my_id": 7, "at": 1700000000000}
+        for verdicts, expected in [([True, None], Tally(wins=1)),
+                                   ([True, False, True], Tally(unresolved=1))]:
+            rows = [{"kind": "fight_outcome", "outcome": dict(event, won=won)}
+                    for won in verdicts]
+            self.assertEqual(Tally.from_outcome_rows(rows), expected)
+            self.assertEqual(Tally.from_outcome_rows(reversed(rows)), expected)
+
     def test_a_bare_ratio_is_not_reported(self):
         """13 of 13 must carry its interval, because 13/13 is not 100%."""
         tally = Tally.from_outcome_rows(self.rows(*[(True, None)] * 13))

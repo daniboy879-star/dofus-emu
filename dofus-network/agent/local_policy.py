@@ -31,19 +31,17 @@ class PolicyUnavailable(RuntimeError):
 def encode_snapshot(snapshot: dict) -> list[float]:
     if not isinstance(snapshot, dict):
         raise ValueError("The snapshot must be a JSON object.")
-    if "state" not in snapshot and "objective" not in snapshot:
-        observation = snapshot.get("obs", snapshot)
-        if not isinstance(observation, dict):
-            raise ValueError("The recorded observation must be a JSON object.")
-        objective, level = recorded_objective(observation)
-        if objective is None:
-            raise ValueError("The snapshot needs an objective and state, or a recording with a current or ready objective.")
-        snapshot = {"objective": objective, "state": observation,
-                    "quest_level": level, "step_index": objective.get("step") or 0}
     objective = snapshot.get("objective")
     state = snapshot.get("state")
+    default_level, default_step = 1, 0
     if not isinstance(objective, dict) or not isinstance(state, dict):
-        raise ValueError("The snapshot needs an objective object and a state object.")
+        state = snapshot.get("obs", snapshot)
+        if not isinstance(state, dict):
+            raise ValueError("The recorded observation must be a JSON object.")
+        objective, default_level = recorded_objective(state)
+        if objective is None:
+            raise ValueError("The snapshot needs an objective and state, or a recording with a current or ready objective.")
+        default_step = objective.get("step") or 0
     context = snapshot.get("context", {})
     history = snapshot.get("history", [])
     if not isinstance(context, dict) or not isinstance(history, list):
@@ -59,7 +57,8 @@ def encode_snapshot(snapshot: dict) -> list[float]:
         state = flatten(state)
     except TypeError as exc:
         raise ValueError("The recorded inventory contains an invalid item ID.") from exc
-    quest_level, step_index = snapshot.get("quest_level", 1), snapshot.get("step_index", 0)
+    quest_level = snapshot.get("quest_level", default_level)
+    step_index = snapshot.get("step_index", default_step)
     for number in (quest_level, step_index, context.get("streak", 0), *(
             state.get(key, 0) for key in ("level", "objectives_completed", "quests_completed",
                                           "inventory_capacity", "kamas"))):

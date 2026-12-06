@@ -34,6 +34,30 @@ class LocalPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "current or ready objective"):
             encode_snapshot({"obs": {"position": {"map_id": 120}}})
 
+    def test_replay_row_uses_a_complete_objective_state_pair_or_the_recorded_observation(self):
+        objective = {"type_id": 3, "step": 4}
+        obs = {"ready_objectives": [objective], "position": {"map_id": 42}}
+        expected = features.objective_features_history(objective, 0, 4, flatten(obs), {}, [])
+        for metadata in ({"objective": {"type_id": 1}}, {"state": {"level": 20}},
+                         {"objective": 7, "state": {}}, {"objective": {}, "state": "waiting"}):
+            with self.subTest(metadata=metadata):
+                self.assertEqual(encode_snapshot({"obs": obs, **metadata}), expected)
+        self.assertEqual(encode_snapshot(dict(EXAMPLE, obs=obs)), encode_snapshot(EXAMPLE))
+
+    def test_recordings_preserve_and_validate_explicit_model_inputs(self):
+        objective = {"type_id": 3, "step": 4}
+        obs = {"current_objective": objective, "quests_active": [{"level": 18}]}
+        inputs = {"quest_level": 0, "step_index": 0, "context": {"streak": 2, "last_ok": False},
+                  "history": [{"tool": "nav.goto", "ok": False}]}
+        for row in ({"obs": obs}, obs):
+            with self.subTest(wrapped="obs" in row):
+                expected = features.objective_features_history(
+                    objective, 0, 0, flatten(obs), inputs["context"], inputs["history"])
+                self.assertEqual(encode_snapshot({**row, **inputs}), expected)
+                for invalid in ({"context": []}, {"history": [{}]}, {"quest_level": None}, {"step_index": -1}):
+                    with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                        encode_snapshot({**row, **invalid})
+
     def test_snapshot_uses_the_training_encoder_including_history(self):
         history = [{"tool": "state.snapshot", "ok": True}]
         snapshot = dict(EXAMPLE, history=history)
@@ -73,9 +97,12 @@ class LocalPolicyTests(unittest.TestCase):
             recorded = {"current_objective": dict(EXAMPLE["objective"], step=0),
                         "position": {"map_id": 120}, "character": {"level": 20},
                         "quests_active": [], "inventory": {}}
-            source.write_text(json.dumps({"obs": recorded}), encoding="utf-8")
+            inputs = {"history": [{"tool": "nav.goto", "ok": False}], "context": {"streak": 2},
+                      "quest_level": 5, "step_index": 3}
+            source.write_text(json.dumps({"obs": recorded, "objective": "quest objective", **inputs}),
+                              encoding="utf-8")
             from_recording = run("--preview", str(source))
-            source.write_text(json.dumps(dict(EXAMPLE, quest_level=0)), encoding="utf-8")
+            source.write_text(json.dumps({**EXAMPLE, **inputs}), encoding="utf-8")
             self.assertEqual(from_recording, run("--preview", str(source)))
             self.assertEqual(first["model_sha256"], hashlib.sha256(BUNDLED_MODEL.read_bytes()).hexdigest())
             self.assertEqual(first["provider"], "CPUExecutionProvider")

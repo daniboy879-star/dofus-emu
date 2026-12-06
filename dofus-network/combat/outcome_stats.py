@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -59,6 +60,38 @@ def wilson_interval(successes: int, total: int, z: float = 1.96) -> Tuple[float,
     return (max(0.0, centre - margin), min(1.0, centre + margin))
 
 
+def _fight_identity(verdict: Dict[str, Any], run: Any) -> Optional[tuple]:
+    # The standalone capture copies the server timestamp into outcome.at.
+    # A ledger (also embedded verbatim by autopilot) timestamps its own write
+    # in seconds and retains the server's millisecond timestamp in end.at.
+    end = verdict if "my_id" in verdict else verdict.get("end")
+    if not isinstance(end, dict):
+        end = {}
+    fight_id, actor = verdict.get("fight_id"), end.get("my_id")
+    has_id = type(fight_id) in (int, str) and fight_id != ""
+    started = verdict.get("started_at")
+    ended = end.get("at")
+    if (has_id and str(end.get("fight_id")) == str(fight_id) and
+            type(actor) in (int, str) and actor != "" and type(ended) in (int, float)
+            and ended > 0):
+        # The ledger retains the last visible server end even when it was stale.
+        if type(started) not in (int, float) or ended / 1000 >= started - 1:
+            return ("end", str(fight_id), str(actor), ended)
+
+    # A ledger can close before it ever observes a fight ID or server end.
+    # Its copy still has the same autopilot session and original start time.
+    session = verdict.get("session") or run
+    if not isinstance(session, str) or not session:
+        return None
+    if type(started) in (int, float):
+        return ("start", session, started)
+    # A capture:<instance> spans sessions. Only an actual run can scope a
+    # fight number when a trimmed record omits its start and end times.
+    if has_id and not session.startswith("capture:") and (actor is None or type(actor) in (int, str)):
+        return ("run", session, str(fight_id), str(actor))
+    return None
+
+
 @dataclass
 class Tally:
     """Wins, losses and draws, kept apart on purpose.
@@ -77,30 +110,38 @@ class Tally:
 
     @classmethod
     def from_outcome_rows(cls, rows: Iterable[Dict[str, Any]]) -> "Tally":
-        """From `trajectories/fight_outcomes.jsonl`, one row per resolved fight.
-
-        Only ``kind == "fight_outcome"`` rows carry a verdict; the ``fight_start``
-        rows are the estimate written before the fight and would double-count.
-        """
-        tally = cls()
+        """Count each identifiable fight once across ledger and capture rows."""
+        counts = Counter()
+        by_fight = defaultdict(set)
         for row in rows:
             if not isinstance(row, dict) or row.get("kind") != "fight_outcome":
                 continue
             # Ledger rows carry the verdict directly. Board captures wrap it in
             # an outcome object; an explicit undecided ledger verdict stays undecided.
             outcome = row.get("outcome")
-            won = row.get("won")
-            if "won" not in row and isinstance(outcome, dict):
-                won = outcome.get("won")
+            verdict = outcome if "won" not in row and isinstance(outcome, dict) else row
+            won = verdict.get("won")
             if won is True:
-                tally.wins += 1
+                bucket = "wins"
             elif won is False:
-                tally.losses += 1
+                bucket = "losses"
             elif won is None:
-                tally.unresolved += 1
+                bucket = "unresolved"
             else:
-                tally.draws += 1
-        return tally
+                bucket = "draws"
+            key = _fight_identity(verdict, row.get("run"))
+            if key is None:
+                counts[bucket] += 1
+            else:
+                by_fight[key].add(bucket)
+
+        for verdicts in by_fight.values():
+            # A later verdict can settle an open fight. Conflicting results
+            # leave it unresolved regardless of which file was read first.
+            verdicts.discard("unresolved")
+            bucket = verdicts.pop() if len(verdicts) == 1 else "unresolved"
+            counts[bucket] += 1
+        return cls(**counts)
 
     @classmethod
     def from_scores(cls, scores: Iterable[float], win_at: float = 0.75,
