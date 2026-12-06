@@ -212,6 +212,7 @@ hall (free to move between its three floors). Zeppelin dock 146014465 is
 146014208) still untested pending an exit.
 
 <<<<<<< Updated upstream
+<<<<<<< Updated upstream
 Addendum 8 (same day): input-data fixes. (1) Snapshot NPC names were
 always null: _listNpcActors read si.name/d.name/a.name, but the resolved
 name lives at actor.data.npcData.nameId (already a UI string on this
@@ -253,6 +254,8 @@ into WorldState.controls, carried in to_dict context). Verified live:
 grimoire focused resolves, fight controls captured mid-fight, surrender
 via leaveButton + ConfirmPopup yesButton still works.
 =======
+=======
+>>>>>>> Stashed changes
 Addendum 6 (same day): canvas-tap avenue tested. ui.tap gained a
 client_target 'cell:<id>' branch (isoEngine._tapInteractive at the cell's
 screen position, mirroring close:<window>); test_ui_tap_client_target
@@ -286,4 +289,7 @@ probe. No exit from the hall exists in this build's client data; the
 entry door counterpart object is absent ground-side. Zeppelin route
 (513205 on 146014208 -> dock 146014465 -> Astrub) remains untested
 pending an exit.
+<<<<<<< Updated upstream
+>>>>>>> Stashed changes
+=======
 >>>>>>> Stashed changes
