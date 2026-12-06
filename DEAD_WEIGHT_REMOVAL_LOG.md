@@ -156,3 +156,41 @@ tools/sync_kaggle_toolkit.py (191 lines) — never imported by any Python module
 - **All builds, vet, and tests pass**
 - **All trigger-to-sink paths preserved** with identical public behavior
 - Only internal structure, dead aliases, unused types, write-only state, and truly unimported modules were removed
+
+## Reversal — 2026-12-06: "never imported by any Python module" was the wrong test for seven files
+
+The sweep's criterion was a static import scan. That misses three ways a file is
+alive, and all three occurred here:
+
+1. **Loaded through `importlib.util.spec_from_file_location`.** The regression
+   gate does this for `tools/knowledge_index.py` and
+   `tools/sync_kaggle_toolkit.py`; a plain `import` scan cannot see it.
+2. **Read as a file, not imported.** `agent/regression.py:_mutation_sweep_lists`
+   reads `tools/mutate_cause_gate.py` as text to derive mutation targets.
+3. **Imported by a test or a sibling tool that the scan did not follow.**
+   `combat/test_grid_train.py`, `tools/test_data_janitor.py`,
+   `tools/test_market_log.py`, `tools/test_sync_kaggle_toolkit.py`,
+   `tools/session_close.py` and `tools/train_ranker.py` all import a deleted
+   module directly.
+
+Restored from `d7d1d87^`, all with their gates green again:
+
+| file | lines | what needed it |
+|---|---|---|
+| `agent/objective_utils.py` | 22 | `agent/regression_suites/quest.py:232` |
+| `agent/ranker_loader.py` | 93 | `tools/train_ranker.py:156` |
+| `combat/grid_train.py` | 290 | `combat/test_grid_train.py:21` (needs jax) |
+| `tools/data_janitor.py` | 640 | `tools/session_close.py:390`, `tools/test_data_janitor.py` |
+| `tools/market_log.py` | 566 | `tools/test_market_log.py` |
+| `tools/mutate_cause_gate.py` | 3,711 | `agent/regression.py:_mutation_sweep_lists` |
+| `tools/sync_kaggle_toolkit.py` | 191 | `agent/regression.py:10811`, `tools/test_sync_kaggle_toolkit.py` |
+
+Left deleted, correctly this time: `agent/conformal.py` (only a comment in
+`agent/calibration.py` mentions it), `agent/human_label_ingest.py`,
+`agent/intent_gating.py`, `agent/verifier_validation_gate.py`,
+`combat/grid_export.py`, `combat/validate_decision_pipeline.py`, and
+`tools/gate.py` (its hits are variables named `gate`, not the module).
+
+**Corrected criterion:** a file is dead only if nothing imports it, nothing
+loads it by path, no test imports it, and no tool reads it as text. The first
+three are one `grep` each; the fourth is why `grep '"tools/x.py"'` matters.
