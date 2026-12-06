@@ -4,8 +4,12 @@
 // twelve `nav.goto` calls ended with `change_requested_at_edge` and zero map
 // changes, three repeats at each cell. The client fires a transition on the
 // movement that *ends* on the border cell; a request sent while already there
-// has no movement to finish. The page now steps one cell off and lets the
-// client's own `gotoNeighbourMap` walk back on. This runs the real handler.
+// has no movement to finish. The page now steps one cell off, walks back onto the
+// border cell itself, and only then asks for the change. It does not use the client's
+// `gotoNeighbourMap` for the walk back: measured live, that call cancels the actor
+// movement to retry itself, which drops the step-off callback it was chained from, so
+// the crossing never fired. Two `_movePlayerOnMap` walks keep one movement outstanding
+// at a time, as the client requires. This runs the real handler.
 
 const fs = require('fs');
 const path = require('path');
@@ -61,6 +65,14 @@ check('the step-off helper is present', !!helperBody);
 const stepOff = helperBody
     ? vm.runInThisContext('(function(cell, avoid)' + helperBody + ')') : null;
 
+// Every walk goes through the page's single-move gate, a sibling closure the extracted
+// handler cannot see. Extract the real one rather than stubbing it: the gate decides
+// whether the walk was issued, deferred or refused, and the handler branches on that.
+const walkCellBody = block('const _agentWalkCell = function(cell, adjacent, cb)');
+check('the single-move walk gate is present', !!walkCellBody);
+const walkCell = walkCellBody
+    ? vm.runInThisContext('(function(cell, adjacent, cb)' + walkCellBody + ')') : null;
+
 const nav = vm.runInThisContext('(function(args)' + body + ')');
 
 function run(opts, args) {
@@ -68,6 +80,7 @@ function run(opts, args) {
     global._agentStepOffCell = function (cell, avoid) {
         return stepOff ? stepOff(cell, avoid) : null;
     };
+    global._agentWalkCell = walkCell || function () { return 'unavailable'; };
     global._agentMapDetails = function () {
         return {
             map_id: 100, cell: opts.cell, x: 0, y: 0,
@@ -103,17 +116,18 @@ function run(opts, args) {
 const EXITS = [{ direction: 'left', map_id: 200, cells: [5, 9] }];
 const NEIGHBOURS = { left: 200 };
 
-// 1. Standing on the border cell (5 of [5, 9]): step off first, walk back on.
+// 1. Standing on the border cell (5 of [5, 9]): step off, walk back on, then request.
 let r = run({ cell: 5, exits: EXITS, neighbours: NEIGHBOURS,
               walkable: [4, 6, 8] }, { direction: 'left' });
 check('a character standing on the border cell steps off before the change',
-      r.out.ok === true && r.calls.length === 2
+      r.out.ok === true && r.calls.length === 3
       && r.calls[0][0] === 'move' && r.calls[0][1] === 4
-      && r.calls[1][0] === 'walk' && r.calls[1][1] === 'left'
-      && Number(r.calls[1][2]) === 5,
+      && r.calls[1][0] === 'move' && r.calls[1][1] === 5
+      && r.calls[2][0] === 'request' && Number(r.calls[2][1]) === 200,
       JSON.stringify([r.out, r.calls]));
-check('the direct request is not used when a step off is possible',
-      r.calls.every(function (c) { return c[0] !== 'request'; }),
+check('the change is requested only after the walk back onto the border cell',
+      r.calls.length === 3 && r.calls[2][0] === 'request'
+      && r.calls.slice(0, 2).every(function (c) { return c[0] === 'move'; }),
       JSON.stringify(r.calls));
 check('the outcome names the step-off route',
       /step off/.test(String(r.out.data.via)), String(r.out.data.via));

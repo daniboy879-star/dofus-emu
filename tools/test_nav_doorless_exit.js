@@ -54,6 +54,15 @@ if (body) {
 
     const nav = vm.runInThisContext('(function(args)' + body + ')');
 
+    // Every walk the handler issues goes through the page's single-move gate, which is a
+    // sibling closure in the page and therefore invisible to the extracted body. Extract
+    // the real one when the page has it: the gate's own behaviour (issue, defer, refuse)
+    // is what the handler branches on, so a stub would be a different test. Absent, the
+    // handler calls the engine directly and needs nothing.
+    const walkCellBody = block('const _agentWalkCell = function(cell, adjacent, cb)');
+    const walkCell = walkCellBody
+        ? vm.runInThisContext('(function(cell, adjacent, cb)' + walkCellBody + ')') : null;
+
     function run(opts, args) {
         const calls = [];
         global._agentMapDetails = function () {
@@ -83,6 +92,7 @@ if (body) {
         // transition, which is what this suite is about. The step-off walk itself is
         // `test_nav_edge_step_off.js`.
         global._agentStepOffCell = function () { return null; };
+        global._agentWalkCell = walkCell || function () { return 'unavailable'; };
         // The full door list, also page state. Empty unless the suite says otherwise:
         // the direction branch asks for one only when the map publishes no exit cell.
         global._agentDoorList = function () { return opts.doors || []; };

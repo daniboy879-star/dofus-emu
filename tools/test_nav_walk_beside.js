@@ -41,6 +41,14 @@ function block(marker) {
 const body = block('_agentWalkBeside = function(targetCell, onArrive) {');
 check('the walk-beside helper is present', !!body);
 
+// The helper walks through the page's single-move gate, a sibling closure the extracted
+// body cannot see. Extract the real gate: whether a candidate is issued, deferred or
+// refused is exactly what the search loop branches on, so a stub would test a copy.
+const walkCellBody = block('const _agentWalkCell = function(cell, adjacent, cb)');
+check('the single-move walk gate is present', !!walkCellBody);
+const walkCell = walkCellBody
+    ? vm.runInThisContext('(function(cell, adjacent, cb)' + walkCellBody + ')') : null;
+
 if (body) {
     // The helper is page state, so the suite decides what the client says. `opts` per run:
     //   walkable: cells the renderer calls walkable
@@ -69,6 +77,7 @@ if (body) {
             },
         };
         global.__agentWalkBeside = null;
+        global._agentWalkCell = walkCell || function () { return 'unavailable'; };
         const fn = vm.runInThisContext('(function(targetCell, onArrive)' + body + ')');
         const out = fn(269, function (cell) { arrived.push(Number(cell)); });
         pending.forEach(function (fire) { fire(); });
@@ -154,6 +163,11 @@ if (navBody && fightBody && directiveBody) {
         actorManager: { actors: { 9: { actorId: 9, cellId: 42 } }, userActor: { cellId: 1 } },
         _movePlayerOnMap: function (cell, adjacent, cb) { callbacks.push(cb); return cell; }
     };
+    // The handler issues its walk through the page's single-move gate. Same source, same
+    // context, so a deferred confirmation is still the client's callback arriving late.
+    sandbox._agentWalkCell = walkCell
+        ? vm.runInNewContext('(function(cell, adjacent, cb)' + walkCellBody + ')', sandbox)
+        : function () { return 'unavailable'; };
     sandbox._agentHandlers = {
         'nav.goto': vm.runInNewContext('(function(args)' + navBody + ')', sandbox),
         'fight.join': vm.runInNewContext('(function(args)' + fightBody + ')', sandbox)
