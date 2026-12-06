@@ -277,10 +277,9 @@ internal static class Program
             Evaluate(second, "6 * 7", "42");
             Check(second.IsReady, "closing the first root window stopped the second");
 
-            using var pendingReachedPage = new ManualResetEventSlim();
-            second.OnLog += (_, line) => { if (line.Contains("test_pending")) pendingReachedPage.Set(); };
-            Task<string> pending = second.ExecuteScriptAsync("window.__skipNextReply = true; 123", 10000);
-            Check(pendingReachedPage.Wait(5000), "pending evaluation did not reach the local page");
+            Task<string> pending = second.ExecuteScriptAsync("window.__skipNextReply = true; 123", Timeout.Infinite);
+            Evaluate(second, "window.__replyWithheld === true", "true");
+            Check(!pending.IsCompleted, "the withheld evaluation must still be pending before close");
             second.Close();
             Check(pending.Wait(2000), "close must complete pending host evaluations");
             Check(pending.Result == null, "closed-window evaluation must report no result");
@@ -420,7 +419,7 @@ internal static class Program
               try { result = eval(request.script); } catch (error) { result = {__err: String(error)}; }
               if (window.__skipNextReply) {
                 window.__skipNextReply = false;
-                window.external.sendMessage(JSON.stringify({type: 'test_pending'}));
+                window.__replyWithheld = true;
                 return;
               }
               var encoded = JSON.stringify(result);
