@@ -1,8 +1,8 @@
 {
   "artifact": {
-    "bytes": 616255,
+    "bytes": 616799,
     "path": "map_relations.npz",
-    "sha256": "7123081dc3d22ec329133d6798142d8488b2a39fb92fdfd99832a94830ea3971"
+    "sha256": "61c114087a027cfbe72330a37177832cd4618bc5fccc0c18de08b09f28a4e1c3"
   },
   "caveats": [
     "live labels are bandit feedback: only the asked border is labelled",

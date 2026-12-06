@@ -174,11 +174,13 @@ def build_live_samples() -> Dict[str, np.ndarray]:
     moved = np.zeros((n,), dtype=np.float32)
     here_arr = np.zeros((n,), dtype=np.int64)
     dest_arr = np.zeros((n,), dtype=np.int64)
+    seg_arr = np.zeros((n,), dtype=np.int64)
 
     stats: Dict[Tuple[int, int], Tuple[int, int]] = {}
     asked: Dict[int, int] = defaultdict(int)
     visited: set = set()
     current_segment: Optional[str] = None
+    segment_ids: Dict[str, int] = {}
     written = 0
 
     for row in nav:
@@ -222,6 +224,7 @@ def build_live_samples() -> Dict[str, np.ndarray]:
         moved[written] = 1.0 if row.get("moved") else 0.0
         here_arr[written] = int(here or 0)
         dest_arr[written] = int(cands[pick]["map_id"])
+        seg_arr[written] = segment_ids.setdefault(segment, len(segment_ids))
         written += 1
 
         # Update memory *after* scoring, so a row never sees its own outcome.
@@ -240,6 +243,10 @@ def build_live_samples() -> Dict[str, np.ndarray]:
         "live_moved": moved[:written],
         "live_here": here_arr[:written],
         "live_dest": dest_arr[:written],
+        # Segment codes, so a stream replay can reset the test-time-training head
+        # exactly where a real run would. Row order is already causal within a
+        # segment (the builder sorts by segment then time).
+        "live_segment": seg_arr[:written],
     }
 
 

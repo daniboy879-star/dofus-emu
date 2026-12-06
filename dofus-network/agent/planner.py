@@ -1713,6 +1713,14 @@ class QuestPlanner:
             entry[0] += 1
         elif after_i == here_i:
             entry[1] += 1
+        # Teach the map-relationship head. This is the test-time-training step:
+        # the trunk stays frozen and only the small head moves, on the CPU. It
+        # is a no-op when no model is installed, so there is nothing to branch on.
+        try:
+            from agent import map_attention
+            map_attention.observe(here_i, dest_i, after_i == dest_i)
+        except ImportError:
+            pass
 
     def _border_stats(self) -> Dict[Tuple[int, int], Tuple[int, int]]:
         """Outcome memory in the shape `agent.map_relations.build` expects."""

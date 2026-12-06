@@ -98,6 +98,14 @@ class SetAttention(nn.Module):
 
 
 class MapAttentionModel(nn.Module):
+    """Frozen trunk + two heads.
+
+    The trunk is what the offline GPU budget buys and never changes at runtime.
+    The live head's weights are exported separately and re-implemented in numpy
+    as a test-time-training state (`agent/ttt_head.py`), so the shipped artifact
+    is a *representation* plus a starting point, not a fixed answer.
+    """
+
     def __init__(self, feature_dim: int, context_dim: int, hidden: int = 96,
                  heads: int = 4, layers: int = 2, dropout: float = 0.1) -> None:
         super().__init__()
@@ -105,17 +113,31 @@ class MapAttentionModel(nn.Module):
         self.attn = SetAttention(hidden, heads, layers, dropout)
         self.graph_head = nn.Linear(hidden, 1)
         self.live_head = nn.Linear(hidden, 1)
+        self.hidden = hidden
+
+    def trunk(self, cand: torch.Tensor, ctx: torch.Tensor,
+              mask: torch.Tensor) -> torch.Tensor:
+        return self.attn(self.encoder(cand, ctx), mask)
 
     def forward(self, cand: torch.Tensor, ctx: torch.Tensor,
-                mask: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        h = self.attn(self.encoder(cand, ctx), mask)
+                mask: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        h = self.trunk(cand, ctx, mask)
         graph = self.graph_head(h).squeeze(-1)
         live = self.live_head(h).squeeze(-1)
         # Padded slots are not candidates. Bury them so a downstream argmax over
         # the raw tensor can never return a padding column.
         graph = graph.masked_fill(mask < 0.5, MASK_VALUE)
         live = live.masked_fill(mask < 0.5, MASK_VALUE)
-        return graph, live
+        return graph, live, h
+
+    def head_payload(self) -> Dict[str, Any]:
+        """The live head's trained weights, as the TTT head's initialisation."""
+        with torch.no_grad():
+            return {
+                "w": self.live_head.weight.detach().cpu().numpy().reshape(-1).tolist(),
+                "b": float(self.live_head.bias.detach().cpu().numpy().reshape(-1)[0]),
+                "hidden": self.hidden,
+            }
 
 
 # -- data ------------------------------------------------------------------
@@ -176,7 +198,7 @@ def train_graph(model: nn.Module, data: Dict[str, np.ndarray], device: torch.dev
             idx = tr_idx[step * batch:(step + 1) * batch]
             if idx.numel() == 0:
                 continue
-            logits, _ = model(cand[idx], ctx[idx], mask[idx])
+            logits, _, _ = model(cand[idx], ctx[idx], mask[idx])
             target = label[idx]
             weight = mask[idx]
             # Soft listwise target: several borders can share a shortest route.
@@ -215,7 +237,7 @@ def train_live(model: nn.Module, data: Dict[str, np.ndarray], device: torch.devi
             idx = perm[start:start + batch]
             if idx.numel() == 0:
                 continue
-            _, live = model(picked[idx].unsqueeze(1), picked_ctx[idx], picked_mask[idx])
+            _, live, _ = model(picked[idx].unsqueeze(1), picked_ctx[idx], picked_mask[idx])
             loss = Fn.binary_cross_entropy_with_logits(
                 live.squeeze(1), moved[idx])
             opt.zero_grad(set_to_none=True)
@@ -232,17 +254,25 @@ def train_live(model: nn.Module, data: Dict[str, np.ndarray], device: torch.devi
 
 @torch.no_grad()
 def predict(model: nn.Module, cand: np.ndarray, ctx: np.ndarray, mask: np.ndarray,
-            device: torch.device, batch: int = 4096) -> Tuple[np.ndarray, np.ndarray]:
+            device: torch.device, batch: int = 4096,
+            want_hidden: bool = False):
+    """Run the model over arrays. Returns graph/live logits, plus trunk rows."""
     model.eval()
-    g_out, l_out = [], []
+    g_out, l_out, h_out = [], [], []
     for start in range(0, cand.shape[0], batch):
         c = torch.tensor(cand[start:start + batch], device=device)
         x = torch.tensor(ctx[start:start + batch], device=device)
         m = torch.tensor(mask[start:start + batch], device=device)
-        g, l = model(c, x, m)
+        g, l, h = model(c, x, m)
         g_out.append(g.cpu().numpy())
         l_out.append(l.cpu().numpy())
-    return np.concatenate(g_out), np.concatenate(l_out)
+        if want_hidden:
+            h_out.append(h.cpu().numpy())
+    graph = np.concatenate(g_out)
+    live = np.concatenate(l_out)
+    if want_hidden:
+        return graph, live, np.concatenate(h_out)
+    return graph, live
 
 
 def evaluate_graph(model: nn.Module, data: Dict[str, np.ndarray],
@@ -373,20 +403,156 @@ def evaluate_live(model: nn.Module, data: Dict[str, np.ndarray], device: torch.d
     }
 
 
+def evaluate_ttt(model: nn.Module, data: Dict[str, np.ndarray], device: torch.device,
+                 hidden: int, layers: int, heads: int, dropout: float,
+                 folds: int = 5, seed: int = 0, fold_graph_epochs: int = 2,
+                 fold_graph_samples: int = 8000, lr: float = 0.05) -> Dict[str, object]:
+    """Does adapting at test time beat the frozen head on maps never trained on?
+
+    Prequential protocol: score the border, *then* learn from its outcome. Scoring
+    after the update would let the head see the answer it is being graded on. The
+    head resets at every segment boundary, because that is where a real run ends.
+
+    Each fold trains a fresh trunk and head on the maps it keeps, so the held-out
+    maps are unseen by the representation as well as by the head.
+    """
+    from ttt_head import TTTHead  # mirrored from agent/ttt_head.py; the gate pins it
+
+    cand, ctx = data["live_cand"], data["live_ctx"]
+    mask, chosen = data["live_mask"], data["live_chosen"]
+    moved = data["live_moved"]
+    here = data["live_here"]
+    segment = data["live_segment"]
+
+    maps = np.unique(here)
+    rng = np.random.default_rng(seed)
+    rng.shuffle(maps)
+    folds_map = np.array_split(maps, min(folds, max(2, len(maps))))
+
+    frozen_scores: List[float] = []
+    ttt_scores: List[float] = []
+    labels: List[float] = []
+    per_fold: List[Dict[str, object]] = []
+    rollbacks = 0
+    fold_frozen_aucs: List[float] = []
+    fold_ttt_aucs: List[float] = []
+
+    feature_dim = int(cand.shape[2])
+    context_dim = int(ctx.shape[1])
+
+    for fold_i, holdout in enumerate(folds_map):
+        held = set(int(m) for m in holdout)
+        is_val = np.array([int(h) in held for h in here])
+        if is_val.sum() == 0 or (~is_val).sum() == 0:
+            continue
+
+        sub = MapAttentionModel(feature_dim, context_dim, hidden=hidden,
+                                heads=heads, layers=layers, dropout=dropout).to(device)
+        fold_data = {k: v[~is_val] for k, v in data.items() if k.startswith("live_")}
+        g_n = data["graph_cand"].shape[0]
+        g_idx = np.random.default_rng(seed + fold_i).choice(
+            g_n, size=min(fold_graph_samples, g_n), replace=False)
+        for key in ("graph_cand", "graph_ctx", "graph_mask", "graph_label",
+                    "graph_here", "graph_target"):
+            fold_data[key] = data[key][g_idx]
+        train_graph(sub, fold_data, device, fold_graph_epochs, 256, 1.5e-3, seed)
+        train_live(sub, fold_data, device, epochs=8, batch=128, lr=1e-3)
+
+        payload = sub.head_payload()
+        # Frozen head: the offline-trained weights, never updated.
+        frozen_head = TTTHead(payload["w"], payload["b"], lr=0.0)
+        # TTT head: same initialisation, allowed to adapt.
+        ttt_head = TTTHead(payload["w"], payload["b"], lr=lr)
+
+        val_idx = np.nonzero(is_val)[0]
+        _g, _l, hidden_rows = predict(sub, cand[val_idx], ctx[val_idx],
+                                      mask[val_idx], device, want_hidden=True)
+
+        fold_frozen: List[float] = []
+        fold_ttt: List[float] = []
+        fold_y: List[float] = []
+        last_segment: Optional[int] = None
+        for row_i, data_i in enumerate(val_idx):
+            if last_segment is not None and segment[data_i] != last_segment:
+                ttt_head.reset()          # a new run starts from the trained weights
+            last_segment = int(segment[data_i])
+
+            pick = int(chosen[data_i])
+            h = hidden_rows[row_i, pick]
+            y = float(moved[data_i])
+            # Score first, learn second.
+            fold_frozen.append(float(frozen_head.logits(h)))
+            fold_ttt.append(float(ttt_head.logits(h)))
+            fold_y.append(y)
+            ttt_head.update(h, y)
+
+        frozen_scores.extend(fold_frozen)
+        ttt_scores.extend(fold_ttt)
+        labels.extend(fold_y)
+        rollbacks += ttt_head.n_rollbacks
+        f_auc = masked_auc(np.asarray(fold_frozen), np.asarray(fold_y))
+        t_auc = masked_auc(np.asarray(fold_ttt), np.asarray(fold_y))
+        if f_auc is not None:
+            fold_frozen_aucs.append(f_auc)
+        if t_auc is not None:
+            fold_ttt_aucs.append(t_auc)
+        per_fold.append({
+            "maps": sorted(held),
+            "rows": len(val_idx),
+            "frozen_auc": f_auc,
+            "ttt_auc": t_auc,
+        })
+
+    def mean(values: List[float]) -> Optional[float]:
+        return float(np.mean(values)) if values else None
+
+    frozen_mean = mean(fold_frozen_aucs)
+    ttt_mean = mean(fold_ttt_aucs)
+    return {
+        # Per-fold AUCs averaged. Pooling scores across folds would mix the logit
+        # scales of five different models and report a number that is not a skill
+        # -- the same shape of mistake as the random-split proxy.
+        "frozen_auc": frozen_mean,
+        "ttt_auc": ttt_mean,
+        "delta": (None if frozen_mean is None or ttt_mean is None
+                  else ttt_mean - frozen_mean),
+        "folds": len(per_fold),
+        "folds_scored": len(fold_frozen_aucs),
+        "rollbacks": rollbacks,
+        "rows": int(np.asarray(labels).size),
+        "per_fold": per_fold,
+        "pooled_auc_for_reference_only": {
+            "frozen": masked_auc(np.asarray(frozen_scores), np.asarray(labels)),
+            "ttt": masked_auc(np.asarray(ttt_scores), np.asarray(labels)),
+            "warning": "pooled across folds; not comparable, see frozen_auc",
+        },
+        "protocol": ("prequential: score then update; head resets per segment; "
+                     "trunk and head retrained per fold so held-out maps are unseen"),
+    }
+
+
 # -- export ----------------------------------------------------------------
 
 def export(model: nn.Module, feature_dim: int, context_dim: int,
            max_candidates: int, path: Path) -> None:
+    """Export the frozen trunk plus the graph head.
+
+    The live head is deliberately **not** baked in. Its weights ship alongside as
+    a JSON initialisation and are re-implemented in numpy as a test-time-training
+    state, so the runtime adapts it online and the ONNX graph never has to be
+    rewritten. `h` is the trunk output the TTT head consumes.
+    """
     model.eval()
     cand = torch.zeros(1, max_candidates, feature_dim)
     ctx = torch.zeros(1, context_dim)
     mask = torch.ones(1, max_candidates)
     kwargs = dict(
         input_names=["cand", "ctx", "mask"],
-        output_names=["graph_logits", "live_logits"],
+        output_names=["graph_logits", "live_logits", "h"],
         dynamic_axes={"cand": {0: "batch"}, "ctx": {0: "batch"},
                       "mask": {0: "batch"},
-                      "graph_logits": {0: "batch"}, "live_logits": {0: "batch"}},
+                      "graph_logits": {0: "batch"}, "live_logits": {0: "batch"},
+                      "h": {0: "batch"}},
         opset_version=17,
     )
     # torch >= 2.9 defaults to the dynamo exporter, which needs `onnxscript`.
@@ -432,16 +598,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--data", default=_default_data_dir())
     ap.add_argument("--out", default=os.environ.get(
         "DOFUS_MAP_ATTENTION_OUT", "out"))
-    ap.add_argument("--epochs", type=int, default=12)
-    ap.add_argument("--live-epochs", type=int, default=20)
-    ap.add_argument("--batch", type=int, default=256)
+    ap.add_argument("--epochs", type=int, default=300)
+    ap.add_argument("--live-epochs", type=int, default=200)
+    ap.add_argument("--batch", type=int, default=1024)
     ap.add_argument("--lr", type=float, default=1.5e-3)
-    ap.add_argument("--hidden", type=int, default=96)
-    ap.add_argument("--layers", type=int, default=2)
-    ap.add_argument("--heads", type=int, default=4)
+    ap.add_argument("--hidden", type=int, default=256)
+    ap.add_argument("--layers", type=int, default=4)
+    ap.add_argument("--heads", type=int, default=8)
     ap.add_argument("--dropout", type=float, default=0.1)
     ap.add_argument("--seed", type=int, default=20261206)
     ap.add_argument("--skip-live", action="store_true")
+    ap.add_argument("--no-ttt", dest="ttt", action="store_false",
+                    help="skip the test-time-adaptation comparison")
+    ap.add_argument("--ttt-lr", type=float, default=0.05)
+    ap.set_defaults(ttt=True)
     args = ap.parse_args(argv)
 
     torch.manual_seed(args.seed)
@@ -482,16 +652,27 @@ def main(argv: Optional[List[str]] = None) -> int:
             model, data, device, feature_names,
             hidden=args.hidden, layers=args.layers, heads=args.heads,
             dropout=args.dropout, seed=args.seed)
+        if args.ttt:
+            report["ttt"] = evaluate_ttt(
+                model, data, device,
+                hidden=args.hidden, layers=args.layers, heads=args.heads,
+                dropout=args.dropout, seed=args.seed, lr=args.ttt_lr)
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     onnx_path = out / "map_attention.onnx"
     export(model, feature_dim, context_dim, max_candidates, onnx_path)
+    head_path = out / "ttt_head.json"
+    head_path.write_text(
+        json.dumps(model.head_payload(), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8")
     report["artifact"] = {"path": onnx_path.name,
                           "bytes": onnx_path.stat().st_size,
                           "feature_dim": feature_dim,
                           "context_dim": context_dim,
-                          "max_candidates": max_candidates}
+                          "max_candidates": max_candidates,
+                          "ttt_head": head_path.name,
+                          "hidden": args.hidden}
     (out / "report.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2, sort_keys=True))

@@ -127,6 +127,27 @@ class FeatureContractTests(unittest.TestCase):
         self.assertEqual(described["feature_dim"], MR.FEATURE_DIM)
 
 
+def _write_artifact(tmp: str, meta: dict, head: bool = True) -> Path:
+    """A fake artifact: real file bytes, the sidecar, and optionally the head."""
+    path = Path(tmp) / "m.onnx"
+    path.write_bytes(b"not really onnx")
+    path.with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
+    if head:
+        (Path(tmp) / "m_head.json").write_text(
+            json.dumps({"w": [0.0] * MR.FEATURE_DIM, "b": 0.0, "hidden": 8}),
+            encoding="utf-8")
+    return path
+
+
+def _good_meta() -> dict:
+    return {
+        "feature_order_hash": MR.FEATURE_ORDER_HASH,
+        "feature_dim": MR.FEATURE_DIM,
+        "context_dim": MR.CONTEXT_DIM,
+        "max_candidates": MA.MAX_CANDIDATES,
+    }
+
+
 class RuntimeGuardTests(unittest.TestCase):
     """Behaviour that must hold whether or not a model is installed."""
 
@@ -146,35 +167,36 @@ class RuntimeGuardTests(unittest.TestCase):
             path.write_bytes(b"not really onnx")
             self.assertIsNone(MA.load(path))
 
+    def test_model_without_a_head_is_refused(self) -> None:
+        # The trunk alone cannot score a border, so refusing is the honest
+        # answer rather than falling back to something uninitialised.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_artifact(tmp, _good_meta(), head=False)
+            self.assertIsNone(MA.load(path))
+
     def test_drifted_feature_order_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "m.onnx"
-            path.write_bytes(b"not really onnx")
-            path.with_suffix(".json").write_text(json.dumps({
-                "feature_order_hash": "deadbeefdeadbeef",
-                "feature_dim": MR.FEATURE_DIM,
-                "context_dim": MR.CONTEXT_DIM,
-                "max_candidates": MA.MAX_CANDIDATES,
-            }), encoding="utf-8")
-            self.assertIsNone(MA.load(path))
+            meta = _good_meta()
+            meta["feature_order_hash"] = "deadbeefdeadbeef"
+            self.assertIsNone(MA.load(_write_artifact(tmp, meta)))
 
     def test_wrong_dimensions_are_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "m.onnx"
-            path.write_bytes(b"not really onnx")
-            path.with_suffix(".json").write_text(json.dumps({
-                "feature_order_hash": MR.FEATURE_ORDER_HASH,
-                "feature_dim": MR.FEATURE_DIM + 1,
-                "context_dim": MR.CONTEXT_DIM,
-                "max_candidates": MA.MAX_CANDIDATES,
-            }), encoding="utf-8")
-            self.assertIsNone(MA.load(path))
+            meta = _good_meta()
+            meta["feature_dim"] = MR.FEATURE_DIM + 1
+            self.assertIsNone(MA.load(_write_artifact(tmp, meta)))
 
     def test_rank_exits_returns_none_without_a_model(self) -> None:
         MA._TRIED = True
         MA._CACHED = None
         self.assertIsNone(MA.rank_exits(HERE_MAP, None, EXITS))
         self.assertIsNone(MA.best_exit(HERE_MAP, None, EXITS))
+
+    def test_observe_without_a_model_is_a_no_op(self) -> None:
+        MA._TRIED = True
+        MA._CACHED = None
+        self.assertIsNone(MA.observe(HERE_MAP, 147063298, False))
+        self.assertIsNone(MA.head_diagnostics())
 
     def test_over_wide_scene_is_refused_not_truncated(self) -> None:
         # Truncating would silently drop a border the caller offered.
@@ -183,6 +205,117 @@ class RuntimeGuardTests(unittest.TestCase):
         wide = EXITS + [{"direction": "bottom", "map_id": 147063811},
                         {"direction": "x", "map_id": 147063812}]
         self.assertIsNone(MA.rank_exits(HERE_MAP, None, wide))
+
+
+class TTTHeadTests(unittest.TestCase):
+    """The gradient is the claim; these check it rather than trust it."""
+
+    def test_gradient_matches_finite_differences(self) -> None:
+        import numpy as np
+        from agent.ttt_head import TTTHead, sigmoid
+
+        rng = np.random.default_rng(5)
+        d = 6
+        w0 = rng.normal(size=d) * 0.3
+        b0 = 0.2
+        h = rng.normal(size=d)
+        y = 1.0
+
+        def loss(w, b):
+            p = float(sigmoid(h @ w + b))
+            return -(y * np.log(p) + (1 - y) * np.log(1 - p))
+
+        p = float(sigmoid(h @ w0 + b0))
+        analytic = (p - y) * h
+        eps = 1e-6
+        numeric = np.array([
+            (loss(w0 + np.eye(d)[i] * eps, b0) - loss(w0 - np.eye(d)[i] * eps, b0))
+            / (2 * eps) for i in range(d)])
+        self.assertLess(float(np.abs(analytic - numeric).max()), 1e-7)
+
+    def test_step_is_a_descent_direction(self) -> None:
+        import numpy as np
+        from agent.ttt_head import TTTHead, sigmoid
+
+        rng = np.random.default_rng(9)
+        d = 6
+        w0 = rng.normal(size=d) * 0.2
+        h = rng.normal(size=d)
+        y = 1.0
+        p = float(sigmoid(h @ w0 + 0.0))
+        grad = (p - y) * h
+        head = TTTHead(w0, 0.0, lr=0.1, step_cap=100.0, drift_cap=100.0)
+        head.update(h, y)
+        self.assertLess(float((head.w - w0) @ grad), 0.0)
+
+    def test_loss_decreases_for_both_labels(self) -> None:
+        import numpy as np
+        from agent.ttt_head import TTTHead, sigmoid
+
+        rng = np.random.default_rng(2)
+        d = 5
+        for y in (0.0, 1.0):
+            w0 = rng.normal(size=d) * 0.2
+            h = rng.normal(size=d)
+            head = TTTHead(w0, 0.0, lr=0.1, step_cap=100.0, drift_cap=100.0)
+            p0 = float(sigmoid(h @ w0))
+            before = -(y * np.log(p0) + (1 - y) * np.log(1 - p0))
+            head.update(h, y)
+            p1 = float(sigmoid(h @ head.w + head.b))
+            after = -(y * np.log(p1) + (1 - y) * np.log(1 - p1))
+            self.assertLess(after, before)
+
+    def test_joint_caps_bound_the_bias_too(self) -> None:
+        # Bounding w alone let the bias run to 11.7 while w sat on its cap.
+        import numpy as np
+        from agent.ttt_head import TTTHead
+
+        rng = np.random.default_rng(3)
+        d = 6
+        head = TTTHead(np.zeros(d), 0.0, lr=5.0, step_cap=100.0, drift_cap=0.5)
+        for _ in range(500):
+            head.update(rng.normal(size=d) * 10, 1.0)
+        self.assertLessEqual(head.drift, 0.5 + 1e-9)
+        self.assertLessEqual(abs(head.b), 0.5 + 1e-9)
+        self.assertTrue(np.isfinite(head.w).all())
+
+    def test_capped_steps_still_descend(self) -> None:
+        import numpy as np
+        from agent.ttt_head import TTTHead, sigmoid
+
+        rng = np.random.default_rng(4)
+        d = 6
+        for _ in range(120):
+            w0 = rng.normal(size=d) * 0.2
+            b0 = float(rng.normal() * 0.1)
+            h = rng.normal(size=d) * float(rng.choice([1.0, 50.0]))
+            y = float(rng.integers(0, 2))
+            head = TTTHead(w0, b0, lr=2.0, step_cap=0.05, drift_cap=0.05)
+            p0 = float(sigmoid(h @ w0 + b0))
+            before = -(y * np.log(p0) + (1 - y) * np.log(1 - p0))
+            head.update(h, y)
+            p1 = float(sigmoid(h @ head.w + head.b))
+            after = -(y * np.log(p1) + (1 - y) * np.log(1 - p1))
+            self.assertLessEqual(after, before + 1e-9)
+
+    def test_width_mismatch_raises(self) -> None:
+        import numpy as np
+        from agent.ttt_head import TTTHead
+
+        head = TTTHead(np.zeros(4), 0.0)
+        with self.assertRaises(ValueError):
+            head.update(np.zeros(5), 1.0)
+
+    def test_reset_returns_to_the_trained_initialisation(self) -> None:
+        import numpy as np
+        from agent.ttt_head import TTTHead
+
+        head = TTTHead(np.zeros(4), 0.0, lr=1.0)
+        for _ in range(20):
+            head.update(np.ones(4), 1.0)
+        self.assertGreater(head.drift, 0.0)
+        head.reset()
+        self.assertEqual(head.drift, 0.0)
 
 
 class PlannerWiringTests(unittest.TestCase):

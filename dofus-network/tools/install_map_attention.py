@@ -36,12 +36,14 @@ def _sha256(path: Path) -> str:
 def build_sidecar(report: Dict[str, Any], onnx_path: Path) -> Dict[str, Any]:
     """The contract the runtime validates against."""
     features = MR.describe()
+    ttt = report.get("ttt") or {}
     return {
-        "schema": "map-attention/1",
+        "schema": "map-attention/2",
         "feature_order_hash": features["feature_order_hash"],
         "feature_dim": features["feature_dim"],
         "context_dim": features["context_dim"],
         "max_candidates": MA.MAX_CANDIDATES,
+        "ttt_lr": float((report.get("ttt_config") or {}).get("lr", 0.05)),
         "artifact_sha256": _sha256(onnx_path),
         "artifact_bytes": onnx_path.stat().st_size,
         "trained": {
@@ -51,8 +53,17 @@ def build_sidecar(report: Dict[str, Any], onnx_path: Path) -> Dict[str, Any]:
             "live_samples": (report.get("live") or {}).get("samples"),
             "distinct_maps": (report.get("live") or {}).get("distinct_maps"),
         },
+        "ttt": {
+            "frozen_auc": ttt.get("frozen_auc"),
+            "ttt_auc": ttt.get("ttt_auc"),
+            "delta": ttt.get("delta"),
+            "folds_scored": ttt.get("folds_scored"),
+            "rollbacks": ttt.get("rollbacks"),
+        },
         "caveat": ("live AUC is leave-map-out; the random-split number is recorded "
-                   "only to show how much the dest_indexed proxy is worth"),
+                   "only to show how much the dest_indexed proxy is worth. The TTT "
+                   "figures are per-fold means -- pooling across folds mixes the "
+                   "logit scales of five different models and is not a skill."),
     }
 
 
@@ -61,12 +72,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--from", dest="src", help="trained .onnx to install")
     ap.add_argument("--report", help="report.json from the training run")
+    ap.add_argument("--head", help="ttt_head.json from the training run")
     ap.add_argument("--to", default=str(MA.DEFAULT_MODEL))
     ap.add_argument("--check", action="store_true",
                     help="validate the installed artifact and exit")
+    ap.add_argument("--allow-no-ttt", action="store_true",
+                    help="install without a measured TTT comparison")
     args = ap.parse_args(argv)
 
     dest = Path(args.to)
+    head_dest = dest.parent / (dest.stem + "_head.json")
 
     if args.check:
         scorer = MA.load(dest)
@@ -74,6 +89,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("not installed or not loadable:", dest)
             return 1
         print(json.dumps(scorer.meta, indent=2, sort_keys=True))
+        print("head:", json.dumps(scorer.head.diagnostics(), indent=2, sort_keys=True))
         return 0
 
     if not args.src or not args.report:
@@ -102,8 +118,28 @@ def main(argv: Optional[List[str]] = None) -> int:
             "installing this would replace a cheaper rule with a worse one"
             % (lmo, base))
 
+    # The head initialisation is not optional: the trunk alone cannot score a
+    # border, and the runtime refuses an artifact without one.
+    head_src = Path(args.head) if args.head else src.parent / "ttt_head.json"
+    if not head_src.is_file():
+        raise SystemExit(f"missing head initialisation: {head_src}")
+
+    ttt = report.get("ttt") or {}
+    frozen, adapted = ttt.get("frozen_auc"), ttt.get("ttt_auc")
+    if frozen is None or adapted is None:
+        if not args.allow_no_ttt:
+            raise SystemExit(
+                "report has no measured TTT comparison; rerun training with --ttt "
+                "or pass --allow-no-ttt if you accept an unmeasured adapter")
+    elif adapted <= frozen:
+        raise SystemExit(
+            "test-time adaptation AUC %.4f does not beat the frozen head %.4f; "
+            "installing this would add an adapter that makes the head worse"
+            % (adapted, frozen))
+
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dest)
+    shutil.copy2(head_src, head_dest)
     sidecar = build_sidecar(report, dest)
     dest.with_suffix(".json").write_text(
         json.dumps(sidecar, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -114,7 +150,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         raise SystemExit("installed but the runtime refused it; see the log")
 
     print("installed", dest, sidecar["artifact_bytes"], "bytes")
+    print("head ->", head_dest)
     print("leave-map-out AUC %.4f (baseline %.4f)" % (lmo, base))
+    if frozen is not None:
+        print("TTT %.4f vs frozen %.4f (delta %+.4f)"
+              % (adapted, frozen, adapted - frozen))
     return 0
 
 
