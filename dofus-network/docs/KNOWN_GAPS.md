@@ -8817,6 +8817,25 @@ refused rather than truncated. Border outcome memory (`_border_outcomes`) is rec
 run by `note_result` and carries the signal that generalises: the run's own miss streak
 moves the outcome from 88.3% to 1.8%.
 
+**The head is not fixed weights.** The ONNX artifact holds a frozen trunk — the
+set-attention encoder the offline GPU budget pays for. The live head ships as an
+initialisation and is re-implemented in numpy as a test-time-training state
+(`agent/ttt_head.py`), updated online from each border's outcome. Measured leave-map-out
+with a prequential protocol (score, then learn; head reset at every segment boundary;
+trunk and head retrained per fold so the held-out maps are unseen by both), adapting scores
+**0.768** against **0.715** for the frozen head — **+0.053**.
+
+Those are per-fold means. Pooling scores across folds mixes the logit scales of five
+different models and reported **0.979**; it is kept in the report only as a labelled
+non-result, because a number that flattering is exactly the kind that gets acted on.
+
+Two gradient defects were found by checking the update against finite differences rather
+than trusting it. The drift cap projected `w` but not `b`, so a long hostile run drove the
+bias to **11.7** while `w` sat exactly on its cap; both caps now project the joint
+`(w, b)` step. And `loss_after` described a candidate a rollback had already discarded.
+After the fix the analytic gradient matches finite differences to 1e-10 and no capped step
+increased the loss in 500 trials.
+
 **What this does not fix.**
 
 - **20 distinct maps.** 1,338 of 1,915 live rows sit on two of them. Leave-map-out AUC has

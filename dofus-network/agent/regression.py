@@ -3045,6 +3045,26 @@ def test_map_attention_only_permutes_what_it_is_given() -> None:
           "MR.build(here, target, exits" in src
           and "map_id" in src and "direction" in src)
 
+    # -- the test-time-training half ---------------------------------------
+    from agent.ttt_head import TTTHead
+
+    ttt_src = (REPO_ROOT / "agent" / "ttt_head.py").read_text(
+        encoding="utf-8", errors="replace")
+    check("the head is a joint (w, b) projection, not a w-only one",
+          "np.hypot(np.linalg.norm(step_w), step_b)" in ttt_src
+          and "candidate_b = self.b0 + (candidate_b - self.b0) * back" in ttt_src,
+          "a w-only drift cap let the bias run unbounded")
+    check("the runtime adapts the head instead of reading a baked-in answer",
+          "self._head.logits(hidden)" in src
+          and "TTTHead" in src
+          and "map_attention.observe(here_i, dest_i" in
+          (REPO_ROOT / "agent" / "planner.py").read_text(
+              encoding="utf-8", errors="replace"))
+    check("and the kernel's mirrored copy of the head is the same file",
+          (REPO_ROOT / "agent" / "ttt_head.py").read_bytes()
+          == (REPO_ROOT / "kaggle" / "map_attention" / "ttt_head.py").read_bytes(),
+          "a drifted mirror would validate different maths than it ships")
+
 
 def test_consult_gate_is_fitted_and_live() -> None:
     """The head's "I'm unsure, you decide" threshold must be re-derived, not remembered.
