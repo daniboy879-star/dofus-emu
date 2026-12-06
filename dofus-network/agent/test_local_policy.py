@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from agent import features
 from agent.local_policy import BUNDLED_MODEL, EXAMPLE, LocalPolicy, PolicyUnavailable, encode_snapshot
+from agent.observe import flatten
 
 
 CPU_INSTALLED = importlib.util.find_spec("onnxruntime") is not None
@@ -19,6 +20,20 @@ ROOT = BUNDLED_MODEL.parents[1]
 
 
 class LocalPolicyTests(unittest.TestCase):
+    def test_recorded_observation_uses_the_same_map_inventory_and_step_as_training(self):
+        objective = {"type_id": 3, "map_id": 120, "params": {"parameter1": 42}, "step": 2}
+        state = {"current_objective": objective, "position": {"map_id": 120},
+                 "character": {"level": 20}, "quests_active": [{"level": 15}],
+                 "inventory": {"items": [{"gid": 42, "qty": 3}]}}
+        expected = features.objective_features_history(objective, 15, 2, flatten(state), {}, [])
+        for snapshot in (state, {"obs": state}, dict(state, current_objective=None,
+                                                     ready_objectives=[objective])):
+            self.assertEqual(encode_snapshot(snapshot), expected)
+        self.assertEqual(expected[features.FEATURE_NAMES.index("has_needed")], 1.0)
+        self.assertEqual(expected[features.FEATURE_NAMES.index("on_target")], 1.0)
+        with self.assertRaisesRegex(ValueError, "current or ready objective"):
+            encode_snapshot({"obs": {"position": {"map_id": 120}}})
+
     def test_snapshot_uses_the_training_encoder_including_history(self):
         history = [{"tool": "state.snapshot", "ok": True}]
         snapshot = dict(EXAMPLE, history=history)
@@ -55,6 +70,13 @@ class LocalPolicyTests(unittest.TestCase):
 
             first = run("--preview", str(source))
             self.assertEqual(first, run("--preview-example"))
+            recorded = {"current_objective": dict(EXAMPLE["objective"], step=0),
+                        "position": {"map_id": 120}, "character": {"level": 20},
+                        "quests_active": [], "inventory": {}}
+            source.write_text(json.dumps({"obs": recorded}), encoding="utf-8")
+            from_recording = run("--preview", str(source))
+            source.write_text(json.dumps(dict(EXAMPLE, quest_level=0)), encoding="utf-8")
+            self.assertEqual(from_recording, run("--preview", str(source)))
             self.assertEqual(first["model_sha256"], hashlib.sha256(BUNDLED_MODEL.read_bytes()).hexdigest())
             self.assertEqual(first["provider"], "CPUExecutionProvider")
             self.assertEqual(first["features"], 266)

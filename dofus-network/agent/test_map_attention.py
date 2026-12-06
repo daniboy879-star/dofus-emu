@@ -78,9 +78,9 @@ class FeatureContractTests(unittest.TestCase):
         rows, ctx, _c = MR.build(HERE_MAP, 999999999, EXITS)
         names = MR.FEATURE_NAMES
         for row in rows:
-            self.assertEqual(row[names.index("dist_here")], -1.0)
+            self.assertEqual(row[names.index("dist_here_to_target")], -1.0)
             self.assertEqual(row[names.index("target_reachable")], 0.0)
-        self.assertEqual(ctx[MR.CONTEXT_NAMES.index("ctx_dist_here")], -1.0)
+        self.assertEqual(ctx[MR.CONTEXT_NAMES.index("ctx_dist_here_to_target")], -1.0)
 
     def test_no_target_is_the_explore_case(self) -> None:
         _rows, ctx, _c = MR.build(HERE_MAP, None, EXITS)
@@ -105,11 +105,27 @@ class FeatureContractTests(unittest.TestCase):
     def test_distance_matrix_matches_single_bfs(self) -> None:
         order, matrix = MR.all_distances()
         self.assertEqual(matrix.shape, (len(order), len(order)))
-        # Spot-check against the independent single-target BFS.
+        # Bulk and single-target callers must use the same source/target order.
         for here, there in ((order[0], order[-1]), (order[5], order[9])):
             bfs = MR.distances_from(there).get(here)
             got = int(matrix[order.index(here), order.index(there)])
             self.assertEqual(-1 if bfs is None else bfs, got)
+
+    def test_one_way_exit_is_scored_towards_the_quest_map(self) -> None:
+        # The indexed top exit is direct. Coming back requires seven crossings.
+        start, target = 122683392, 145687
+        for distances in (MR.distances_from, MR.distances_from_matrix):
+            self.assertEqual(distances(target)[start], 1)
+            self.assertEqual(distances(start)[target], 7)
+            self.assertEqual(MR.route_hop(start, target, distances(target)), (target, "top"))
+
+    def test_depth_limit_does_not_create_a_reverse_route(self) -> None:
+        start, target = 130023937, 130285572
+        self.assertNotIn(target, MR.distances_from(start))
+        for depth, expected in ((0, -1), (1, 1)):
+            order, matrix = MR.all_distances(depth)
+            self.assertEqual(matrix[order.index(start), order.index(target)], expected)
+            self.assertEqual(matrix[order.index(target), order.index(start)], -1)
 
     def test_route_hop_shortens_the_distance(self) -> None:
         order, _matrix = MR.all_distances()
@@ -177,7 +193,8 @@ class RuntimeGuardTests(unittest.TestCase):
     def test_drifted_feature_order_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             meta = _good_meta()
-            meta["feature_order_hash"] = "deadbeefdeadbeef"
+            # Earlier datasets measured distance out of the target map.
+            meta["feature_order_hash"] = "a2e4001a2fca009e"
             self.assertIsNone(MA.load(_write_artifact(tmp, meta)))
 
     def test_wrong_dimensions_are_refused(self) -> None:

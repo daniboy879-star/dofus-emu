@@ -68,7 +68,11 @@ python kaggle/map_attention/train.py --data data/map_relations --out /tmp/map_at
 | `ttt.pooled_auc_for_reference_only` | pooled across folds. **Not comparable** — it mixes five models' logit scales. |
 | `graph.top1_on_a_shortest_route` | not a result. The label is exactly the supplied `reduces` feature. |
 
-Measured on the shipped artifact: leave-map-out **0.765** against a **0.693**
+The earlier dataset (feature hash `a2e4001a2fca009e`) measured distances in
+the reverse direction on one-way routes. Its scores below are historical.
+Retrain and evaluate on the corrected dataset before reporting new scores.
+
+Measured on that earlier artifact: leave-map-out **0.765** against a **0.693**
 baseline, with a random-split figure of **0.987**; adapting **0.768** against
 **0.715** frozen. The 0.22 random-split gap is what a spurious feature is worth;
 see `docs/KNOWN_GAPS.md` G131.

@@ -98,7 +98,7 @@ def build_graph_samples(count: int, rng: random.Random) -> Dict[str, np.ndarray]
         here_edges = edges.get(here) or {}
         if not here_edges:
             continue
-        # One row of the cached all-pairs matrix instead of a BFS per sample.
+        # One destination column of the cached all-pairs matrix instead of a BFS per sample.
         dist = MR.distances_from_matrix(target)
         if here not in dist:
             continue

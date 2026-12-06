@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import deque
+from functools import lru_cache
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -77,8 +78,8 @@ FEATURE_NAMES: Tuple[str, ...] = (
     "dest_walk_known",
     "dest_known_map",
     # -- relation to the target (6) --
-    "dist_here",
-    "dist_dest",
+    "dist_here_to_target",
+    "dist_dest_to_target",
     "delta",
     "reduces",
     "is_route_first_hop",
@@ -98,7 +99,7 @@ CONTEXT_NAMES: Tuple[str, ...] = (
     "ctx_target_indexed",
     "ctx_here_indexed",
     "ctx_exit_count",
-    "ctx_dist_here",
+    "ctx_dist_here_to_target",
     "ctx_obs_age_norm",
     "ctx_obs_carried",
     "ctx_any_reduces",
@@ -127,6 +128,17 @@ def _int(value: Any) -> Optional[int]:
 
 # -- graph distances -------------------------------------------------------
 
+@lru_cache(maxsize=1)
+def _predecessors() -> Dict[int, List[int]]:
+    """Maps with an outgoing exit to each destination in the static index."""
+    _, edges = map_graph()
+    incoming: Dict[int, List[int]] = {}
+    for source, exits in edges.items():
+        for dest in exits.values():
+            incoming.setdefault(dest, []).append(source)
+    return incoming
+
+
 def distances_from(target: Any, max_depth: int = MAX_DEPTH) -> Dict[int, int]:
     """Hop count from every reachable map to `target` (one BFS, target-centred).
 
@@ -140,9 +152,10 @@ def distances_from(target: Any, max_depth: int = MAX_DEPTH) -> Dict[int, int]:
     goal = _int(target)
     if goal is None:
         return {}
-    ids, edges = map_graph()
+    ids, _ = map_graph()
     if goal not in ids:
         return {}
+    incoming = _predecessors()
     dist: Dict[int, int] = {goal: 0}
     queue = deque([goal])
     while queue:
@@ -150,17 +163,17 @@ def distances_from(target: Any, max_depth: int = MAX_DEPTH) -> Dict[int, int]:
         depth = dist[node]
         if depth >= max_depth:
             continue
-        for dest in (edges.get(node) or {}).values():
-            if dest not in dist:
-                dist[dest] = depth + 1
-                queue.append(dest)
+        for source in incoming.get(node, ()):
+            if source not in dist:
+                dist[source] = depth + 1
+                queue.append(source)
     return dist
 
 
-_ALL_DIST: Optional[Tuple[List[int], Any]] = None
 _UNREACHABLE = np.int16(-1)
 
 
+@lru_cache(maxsize=1)
 def all_distances(max_depth: int = MAX_DEPTH) -> Tuple[List[int], Any]:
     """`(ids, matrix)` where `matrix[i][j]` is hops from `ids[i]` to `ids[j]`.
 
@@ -169,32 +182,14 @@ def all_distances(max_depth: int = MAX_DEPTH) -> Tuple[List[int], Any]:
     2,703-map index -- which is why this is a bulk-only helper and the runtime
     keeps using :func:`distances_from`.
     """
-    global _ALL_DIST
-    if _ALL_DIST is None:
-        ids, edges = map_graph()
-        order = sorted(ids)
-        index = {m: i for i, m in enumerate(order)}
-        n = len(order)
-        matrix = np.full((n, n), _UNREACHABLE, dtype=np.int16)
-        for i, start in enumerate(order):
-            matrix[i, i] = 0
-            queue = deque([start])
-            seen = {start}
-            depth = 0
-            while queue and depth < max_depth:
-                depth += 1
-                for _ in range(len(queue)):
-                    node = queue.popleft()
-                    for dest in (edges.get(node) or {}).values():
-                        if dest in seen:
-                            continue
-                        seen.add(dest)
-                        j = index.get(dest)
-                        if j is not None:
-                            matrix[i, j] = depth
-                        queue.append(dest)
-        _ALL_DIST = (order, matrix)
-    return _ALL_DIST
+    ids, _ = map_graph()
+    order = sorted(ids)
+    index = {map_id: i for i, map_id in enumerate(order)}
+    matrix = np.full((len(order), len(order)), _UNREACHABLE, dtype=np.int16)
+    for j, goal in enumerate(order):
+        for source, distance in distances_from(goal, max_depth).items():
+            matrix[index[source], j] = distance
+    return order, matrix
 
 
 def distances_from_matrix(target: Any) -> Dict[int, int]:
@@ -204,10 +199,10 @@ def distances_from_matrix(target: Any) -> Dict[int, int]:
         return {}
     order, matrix = all_distances()
     try:
-        row = matrix[order.index(goal)]
+        column = matrix[:, order.index(goal)]
     except ValueError:
         return {}
-    return {order[j]: int(d) for j, d in enumerate(row) if int(d) >= 0}
+    return {order[i]: int(column[i]) for i in np.flatnonzero(column >= 0)}
 
 
 def route_hop(here: Any, target: Any,
