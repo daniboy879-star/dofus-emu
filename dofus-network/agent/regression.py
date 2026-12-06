@@ -4140,9 +4140,13 @@ def test_oauth_system_browser() -> None:
           and 'Same(key, "oauth_browser")' in runtime
           and 'text.AppendLine("oauth_browser=" + (OauthBrowser ? "1" : "0"));' in runtime,
           "a toggle that forgets itself turns the popup back on after a restart")
-    check("uninstall removes the protocol handler",
-          'Registry.CurrentUser.DeleteSubKeyTree(@"Software\\Classes\\dofustouch", false);' in uninst,
-          "Windows keeps offering a protocol that points at a deleted binary")
+    check("uninstall removes the protocol handler owned by this installation",
+          'const string protocol = @"Software\\Classes\\dofustouch";' in uninst
+          and 'string app = Path.Combine(targetDir, "DofusFarm.exe");' in uninst
+          and r'command = Registry.GetValue(@"HKEY_CURRENT_USER\" + protocol + @"\shell\open\command", "", null)' in uninst
+          and re.search(r'if\s*\(InstallFiles\.IsProtocolCommandFor\(command, app\)\)\s*'
+                        r'Registry\.CurrentUser\.DeleteSubKeyTree\(protocol, false\);', uninst) is not None,
+          "uninstall must remove its own handler and preserve another installation's registration")
     # The three silent failures here are checkable without a Google account, so they are
     # a selftest of their own: a key Windows will not start, a command naming a path that
     # no longer exists, and a hand-off file that does not round-trip.

@@ -27,6 +27,11 @@ namespace DofusFarm.Installation
         static string Full(string p) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p));
         static bool Same(string a, string b) => Names.Equals(Full(a), Full(b));
 
+        internal static bool IsProtocolCommandFor(string command, string executable)
+        {
+            return command != null && command.StartsWith("\"" + executable + "\"", StringComparison.OrdinalIgnoreCase);
+        }
+
         internal static void NoLinks(string path)
         {
             for (string p = Full(path); p != null; p = Path.GetDirectoryName(p))

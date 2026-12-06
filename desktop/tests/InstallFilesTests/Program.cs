@@ -47,6 +47,15 @@ static class Tests
 
             string root = InstallFiles.SelectTarget(shared);
             Check(root != shared, "The legacy folder must not become owned.");
+            string executable = Path.Combine(root, "DofusFarm.exe");
+            string foreignExecutable = Path.Combine(oldApp, "DofusFarm.exe");
+            Check(InstallFiles.IsProtocolCommandFor("\"" + executable.ToUpperInvariant() + "\" \"%1\"", executable),
+                  "The registered command for this installation was not recognised.");
+            Check(!InstallFiles.IsProtocolCommandFor("\"" + foreignExecutable + "\" \"%1\"", executable),
+                  "A protocol registered by another installation was claimed.");
+            Check(!InstallFiles.IsProtocolCommandFor("\"" + executable + ".old\" \"%1\"", executable)
+                  && !InstallFiles.IsProtocolCommandFor(null, executable),
+                  "A missing handler or similar executable was claimed.");
             InstallFiles.Activate(root, Image(root, "1"));
             Check(File.ReadAllText(Path.Combine(shared, "personal.txt")) == "original", "Pre-install content changed.");
 
