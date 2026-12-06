@@ -22,4 +22,8 @@ if _HERE not in sys.path:
 from agent.autopilot import main  # noqa: E402
 
 if __name__ == "__main__":
+    from agent.community import start_model_check
+
+    if not any(flag in sys.argv[1:] for flag in ("-h", "--help")):
+        start_model_check()
     raise SystemExit(main(sys.argv[1:]))

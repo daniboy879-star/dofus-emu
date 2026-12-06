@@ -35,6 +35,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from agent.bridge import app_data_root
+from agent.community_model import load_model
+
 logger = logging.getLogger(__name__)
 
 # Failure causes. Each one implies a *different* response.
@@ -175,6 +178,8 @@ class Controller:
         self._last_obs: Optional[Dict[str, Any]] = None
         self._last_obs_at = 0.0
         self._strategies: Dict[str, StrategyStat] = {}
+        self._published = {key: StrategyStat(**row)
+                           for key, row in load_model(app_data_root())["rows"].items()}
         self._outcome_credit: Dict[str, Dict[str, Any]] = {}
         self._history: List[Dict[str, Any]] = []
         self.save_interval = 2.0
@@ -414,7 +419,7 @@ class Controller:
                             "dialogue replies are not retried; the next observation determines the next reply",
                             None, "continue", 0.7)
 
-        strategy, score = self._best_strategy(cause)
+        strategy, score = self._best_strategy(cause, tool)
         if self._retries.get(tool, 0) < self.max_retries and score < 0.5:
             self._retries[tool] = self._retries.get(tool, 0) + 1
             self._bump("retry", cause, False)
@@ -470,10 +475,17 @@ class Controller:
         credit["verdict"] = verdict
         return True
 
-    def _best_strategy(self, cause: str) -> Tuple[str, float]:
+    def _best_strategy(self, cause: str, tool: str = "") -> Tuple[str, float]:
         best, score = "recover", 0.0
         prefix = cause + ":"
-        for key, stat in self._strategies.items():
+        strategies = self._strategies
+        published = self._published.get(prefix + "recover")
+        if published is not None and tool in ("state.snapshot", "quest.list", "knowledge.search"):
+            # Use Sao's calibration for refreshing read-only observations. Local
+            # counts remain private and separate, even if this PC contributed
+            # some of the observations already in the published total.
+            strategies = {**strategies, prefix + "recover": published}
+        for key, stat in strategies.items():
             if key.startswith(prefix):
                 s = stat.score()
                 if s > score:

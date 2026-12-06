@@ -44,6 +44,10 @@ except Exception as _exc:                                  # noqa: BLE001 - pipe
 from agent.serve import main  # noqa: E402
 
 if __name__ == "__main__":
+    from agent.community import start_model_check
+
+    if not any(flag in sys.argv[1:] for flag in ("-h", "--help")):
+        start_model_check()
     argv = list(sys.argv[1:])
     if "--brain" not in argv:
         argv.append("--brain")

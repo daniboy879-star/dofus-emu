@@ -19,6 +19,7 @@ using System.IO;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 #if MAJORSILENCE_FORMS
 using Majorsilence.Forms;
 #else
@@ -180,6 +181,9 @@ namespace DofusFarm.UI
         private readonly CheckBox _chkAutoAi;
         private readonly CheckBox _chkOauthBrowser;
         private bool _suppressRuntime;
+        private readonly Panel _communityActions;
+        private readonly RichTextBox _communityResult;
+        private bool _communityStatusShown;
 
         private readonly ComboBox _mode;
         private readonly Label _modeNote;
@@ -224,6 +228,24 @@ namespace DofusFarm.UI
             _flagsState = UiKit.Note("", 0, y + 54);
             Controls.Add(_flagsState);
             y += 86;
+
+            Controls.Add(UiKit.Heading("Community learning", 0, y));
+            Controls.Add(UiKit.Sub("Sao trains the shared model on his PC. Export a summary to review or share.", 0, y + 26));
+            y += 50;
+            _communityActions = new Panel { Location = new Point(0, y), Size = new Size(545, 32) };
+            var actionColor = Color.FromArgb(51, 65, 85);
+            _communityActions.Controls.Add(UiKit.Button("Model status", 0, 0, 95, actionColor,
+                delegate { RunCommunity("Reading the local model…", "status"); }));
+            _communityActions.Controls.Add(UiKit.Button("Refresh model", 103, 0, 106, actionColor,
+                delegate { RunCommunity("Checking Sao’s published model…", "refresh"); }));
+            _communityActions.Controls.Add(UiKit.Button("Export to file…", 217, 0, 116, actionColor,
+                delegate { ExportCommunity(false); }));
+            _communityActions.Controls.Add(UiKit.Button("Review on GitHub…", 341, 0, 150, actionColor,
+                delegate { ExportCommunity(true); }));
+            Controls.Add(_communityActions);
+            _communityResult = UiKit.TextBox("", 0, y + 38, 545, 55);
+            Controls.Add(_communityResult);
+            y += 105;
 
             // ---- Runtime --------------------------------------------------
             Controls.Add(UiKit.Heading("Runtime", 0, y));
@@ -388,6 +410,90 @@ namespace DofusFarm.UI
             LoadRuntime();
             UpdateModeUi();
             RefreshNetState();
+        }
+
+        private void ExportCommunity(bool openDraft)
+        {
+            using var folder = new FolderBrowserDialog
+            {
+                Description = "Choose where to save the learning summary",
+            };
+            if (folder.ShowDialog() != DialogResult.OK) return;
+            if (openDraft)
+            {
+                var answer = MessageBox.Show(
+                    "Opening the draft sends your aggregate counts and a random contribution ID to GitHub. " +
+                    "Submitting the draft makes them public under your GitHub username. Open GitHub?",
+                    "Review your contribution", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2);
+                if (answer != DialogResult.Yes) return;
+                RunCommunity("Preparing your GitHub draft…", "export", "--output-dir", folder.SelectedPath, "--open-submission");
+            }
+            else
+            {
+                RunCommunity("Saving your summary locally…", "export", "--output-dir", folder.SelectedPath);
+            }
+        }
+
+        private async void RunCommunity(string activity, params string[] arguments)
+        {
+            if (!_communityActions.Enabled) return;
+            _communityStatusShown = true;
+            _communityActions.Enabled = false;
+            _communityResult.Text = activity;
+            string result;
+            try
+            {
+                string work = Path.Combine(_baseDir, "dofus-network");
+                string script = Path.Combine(work, "run_community.py");
+                if (!File.Exists(script)) throw new FileNotFoundException("The community learning helper is missing.", script);
+                string python = PythonLocator.Find(_baseDir);
+                if (string.IsNullOrEmpty(python)) throw new FileNotFoundException("The Python runtime could not be found.");
+                var start = new ProcessStartInfo(python)
+                {
+                    WorkingDirectory = work,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8,
+                };
+                start.ArgumentList.Add("-X");
+                start.ArgumentList.Add("utf8");
+                start.ArgumentList.Add(script);
+                foreach (string argument in arguments) start.ArgumentList.Add(argument);
+
+                using var helper = Process.Start(start) ?? throw new IOException("The learning helper could not start.");
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                try
+                {
+                    var output = helper.StandardOutput.ReadToEndAsync(timeout.Token);
+                    var errors = helper.StandardError.ReadToEndAsync(timeout.Token);
+                    await Task.WhenAll(output, errors, helper.WaitForExitAsync(timeout.Token)).ConfigureAwait(false);
+                    result = output.Result.Trim();
+                    if (helper.ExitCode != 0)
+                    {
+                        string reason = errors.Result.Trim();
+                        result = "Learning command failed. " + (reason.Length == 0 ? result : reason);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    if (!helper.HasExited) helper.Kill();
+                    result = "The learning command timed out. You can try again.";
+                }
+            }
+            catch (Exception ex)
+            {
+                result = ex.Message;
+            }
+            UiThread.SafeBeginInvoke(delegate
+            {
+                if (IsDisposed) return;
+                _communityResult.Text = result;
+                _communityActions.Enabled = true;
+            });
         }
 
         private static int ModeIndex(string mode)
@@ -879,6 +985,7 @@ namespace DofusFarm.UI
             LoadRuntime();
             _net = NetworkSettings.For(_baseDir);
             RefreshNetState();
+            if (!_communityStatusShown) RunCommunity("Reading the local model…", "status");
         }
     }
 
