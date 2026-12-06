@@ -196,3 +196,17 @@ transformed, stats 300). Suspected same class of build-data gap as
 513208's missing skills: the ground-side door object is absent from this
 build's data. Zeppelin boarding object candidate 513205 (146014208 cell
 142) still untested because it needs being back on 208.
+
+Addendum 5 (same day): training-hall exit (146800640 -> 146014208) not
+found after exhaustive probes: walk-onto on cells 315/316/317/323/328/
+329/330/340/343/344/406/437/438, step-off-and-back on 329/437, DOM
+leave/exit/quit scan (none visible), Jedo dialogs on all three floors
+(tour/fight/class-info replies only), Bellaphone master incl. transformation
+removal, class masters 3868/3854/3882 (transformers only), renderer lists
+contain only stairs 513197, map JSON midground has no door graphic/element
+with id besides stairs. Entry was tap-use on 513201 from 146014208;
+ground-side counterpart object is absent from this build's data (same
+class of gap as 513208's missing skills). Character remains inside the
+hall (free to move between its three floors). Zeppelin dock 146014465 is
+146014208's top neighbour in JSON; boarding candidate 513205 (cell 142 on
+146014208) still untested pending an exit.

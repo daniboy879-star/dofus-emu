@@ -13098,6 +13098,50 @@
                             changed: JSON.stringify(closeBefore) !== JSON.stringify(closeAfter)
                         }, didClose ? null : 'window "' + closeName + '" is not open');
                     }
+                    if (ctarget.indexOf('cell:') === 0) {
+                        // Canvas tap on a map cell: graphics with no
+                        // interactive entry (door arches, scenery) are only
+                        // reachable the way a player's finger reaches them --
+                        // through the engine's own tap handler at that cell's
+                        // screen position. _tapInteractive resolves whatever
+                        // graphic sits under the point (NPC, interactive,
+                        // door) exactly as a real tap does.
+                        const cellId = _agentNum(ctarget.slice('cell:'.length));
+                        if (cellId == null) {
+                            return _agentResult(false, { client_target: ctarget },
+                                'cell: needs a numeric cell id');
+                        }
+                        const isoC = window.isoEngine || null;
+                        const mrC = isoC && isoC.mapRenderer;
+                        let ptC = null;
+                        try {
+                            if (mrC && typeof mrC.getCellSceneCoordinate === 'function'
+                                    && window.foreground
+                                    && typeof window.foreground.convertSceneToScreenCoordinate === 'function') {
+                                const scC = mrC.getCellSceneCoordinate(cellId);
+                                if (scC) {
+                                    ptC = window.foreground.convertSceneToScreenCoordinate(scC.x, scC.y);
+                                }
+                            }
+                        } catch (eCellC) { ptC = null; }
+                        if (!ptC || ptC.x == null || ptC.y == null
+                                || typeof isoC._tapInteractive !== 'function') {
+                            return _agentResult(false, { client_target: ctarget, cell: cellId },
+                                'the client cannot tap cell ' + cellId + ' right now');
+                        }
+                        const cellBefore = _agentOpenWindows();
+                        let tapOk = false;
+                        try { tapOk = isoC._tapInteractive(ptC.x, ptC.y) !== false; }
+                        catch (eTapC) { tapOk = false; }
+                        const cellAfter = _agentOpenWindows();
+                        return _agentResult(tapOk, {
+                            client_target: ctarget, cell: cellId,
+                            at: { x: Math.round(ptC.x), y: Math.round(ptC.y) },
+                            via: 'isoEngine._tapInteractive',
+                            open_before: cellBefore, open_windows: cellAfter,
+                            changed: JSON.stringify(cellBefore) !== JSON.stringify(cellAfter)
+                        }, tapOk ? null : 'the client tap on cell ' + cellId + ' was refused');
+                    }
                     // A control the tutorial's own hint code taps by object path
                     // (there is no stable class to select): the fight's challenge
                     // slot, the spell book's upgrade confirm, and every control a
