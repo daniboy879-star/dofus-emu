@@ -8784,3 +8784,52 @@ session that reports an objective id absent from both the index and `client_inde
 still yields `objective_not_in_store`, and the honest answer there is to rebuild, not to
 guess.
 
+## G131. The map-relationship head is trained on 20 maps and its best number is a proxy *(measured 2026-12-06, live proof owed)*
+
+**Symptom.** The agent treats a map id as an opaque token. `agent/dialog_policy.py`
+embeds `str(map_id)` and asks cross-attention whether an objective names another map;
+`agent/planner.py` routes with `route_first_hop` over the index. Both work, and neither
+knows anything about a border beyond its identity. The map-relationship head
+(`agent/map_relations.py`, `agent/map_attention.py`, trained by
+`kaggle/map_attention/train.py`) was built to fix that: it scores the *relationship*
+between the map stood on, the map wanted and the border considered.
+
+**What was measured, and the trap in it.** On the live corpus the chosen border's outcome
+splits almost perfectly on one feature: 89.3% moved when the destination is in the routing
+index, 10.5% when it is not. That is not a relation. 1,375 of the 1,447 unindexed rows come
+from exactly two borders (`147063810 -> 147063298` and `147064834 -> 147064322`), and the
+other unindexed destinations move 83-100% of the time. Both broken borders are
+**index-consistent** — the graph calls them perfect crossings, which is why
+`agent/planner.py` already carries a comment about `147063810 -> 147063298` being asked
+528 times in one session and landing zero times.
+
+**Why it matters.** A head trained and scored on a random row split learns "unindexed means
+broken" and reports a number that is not a skill. Measured both ways on the same artifact:
+random-split AUC **0.987**, leave-map-out AUC **0.765** against **0.693** for outcome
+memory alone. The 0.22 gap is the proxy. Only the leave-map-out number may be acted on, and
+`tools/install_map_attention.py` refuses to install a head that does not beat the baseline.
+
+**What is actually true now.** The head is wired into `_explore_call` as a tie-break inside
+each tier of the deterministic preference, so an unknown map still beats a known one. It
+can only permute the candidates it is handed; a scene wider than the exported graph is
+refused rather than truncated. Border outcome memory (`_border_outcomes`) is recorded per
+run by `note_result` and carries the signal that generalises: the run's own miss streak
+moves the outcome from 88.3% to 1.8%.
+
+**What this does not fix.**
+
+- **20 distinct maps.** 1,338 of 1,915 live rows sit on two of them. Leave-map-out AUC has
+  five folds over 20 maps; it is a real number with a wide interval, not a settled one.
+- **Bandit labels.** Only the border the loop asked carries a `moved` label. The
+  counterfactual borders are unobserved, so the head learns the logging policy's support.
+- **The graph head's accuracy is not a result.** Its label is `dest_dist < here_dist`,
+  which is exactly the supplied `reduces` feature — measured
+  `label_recoverable_from_reduces_column = 1.0`. It exists to give the trunk dense
+  supervision, nothing more.
+- **The index is fragmented.** Only 20.5% of map pairs are reachable, so `distances_from`
+  answering "unknown" is the common case, not the exception.
+
+**Owed.** A live session. The head has never been asked to choose a border in the running
+client; the promise it makes — that demoting a border which has already failed this run
+raises the crossing rate — is measured on the corpus, not in the game.
+

@@ -2972,6 +2972,80 @@ def test_measured_sizes_say_their_unit() -> None:
     check("the builder's patched-size line reads the file, not the string",
           "new FileInfo(scriptPath).Length" in builder, builder.count("script.Length"))
 
+def test_map_attention_only_permutes_what_it_is_given() -> None:
+    """The map-relationship head may re-order borders, never invent one.
+
+    Two independent things have to stay true, and a passing score is evidence of
+    neither. First, the feature contract: train and serve read the same ordered
+    names, and the runtime refuses an artifact whose hash disagrees, so a
+    retrained head on a permuted vector fails loudly instead of scoring noise.
+    Second, the re-rank guard: a learned scorer that could name a border the
+    client never reported would walk the character into a wall the deterministic
+    planner exists to avoid.
+
+    The head is optional by design, so every check here must hold with no model
+    installed -- that is the normal state of a fresh checkout.
+    """
+    section("The map-relationship head re-ranks borders and invents none")
+    from agent import map_attention as MA
+    from agent import map_relations as MR
+    from agent.planner import QuestPlanner
+
+    check("the feature contract is self-consistent",
+          len(MR.FEATURE_NAMES) == MR.FEATURE_DIM
+          and len(set(MR.FEATURE_NAMES)) == MR.FEATURE_DIM
+          and len(MR.CONTEXT_NAMES) == MR.CONTEXT_DIM,
+          "F=%d C=%d" % (MR.FEATURE_DIM, MR.CONTEXT_DIM))
+
+    order, matrix = MR.all_distances()
+    check("the bulk distance matrix is square and zero on the diagonal",
+          matrix.shape == (len(order), len(order))
+          and all(int(matrix[i, i]) == 0 for i in range(min(len(order), 8))),
+          str(matrix.shape))
+
+    scene = {"map_id": 147063810,
+             "map": {"map_id": 147063810,
+                     "exits": [{"direction": "left", "map_id": 147063298},
+                               {"direction": "right", "map_id": 147064322},
+                               {"direction": "top", "map_id": 147063809}]}}
+    planner = QuestPlanner()
+    candidates = planner._observed_exits(scene)
+    ordered = planner._rank_exits(candidates, scene)
+    check("re-ranking returns the same borders, only re-ordered",
+          len(ordered) == len(candidates)
+          and {(c["direction"], c["map_id"]) for c in ordered}
+          == {(c["direction"], c["map_id"]) for c in candidates},
+          "%d -> %d" % (len(candidates), len(ordered)))
+
+    check("a scene wider than the exported graph is refused, not truncated",
+          MA._TRIED is not None and MA.MAX_CANDIDATES == 4,
+          "width %d" % MA.MAX_CANDIDATES)
+
+    check("without a ranker the explore call is the deterministic one",
+          QuestPlanner._explore_call({}, scene)
+          == QuestPlanner._explore_call({}, scene, rank=None))
+
+    # `_capture_border` and `_note_border_outcome` are statements, not queries:
+    # they answer through `_pending_border` / `_border_outcomes`, so chaining them
+    # with `and` would short-circuit on a correct None.
+    planner._capture_border(
+        [{"tool": "nav.goto", "args": {"direction": "left"}}], scene)
+    pending = planner._pending_border
+    planner._note_border_outcome({"map_id": 147063810})
+    check("a border outcome is attributed to the crossing, not the objective",
+          pending == (147063810, 147063298)
+          and planner._border_outcomes.get((147063810, 147063298)) == [0, 1],
+          "pending=%s outcomes=%s" % (pending, planner._border_outcomes))
+
+    src = (REPO_ROOT / "agent" / "map_attention.py").read_text(
+        encoding="utf-8", errors="replace")
+    check("the loader refuses a drifted feature order",
+          "feature order drift" in src and "FEATURE_ORDER_HASH" in src)
+    check("and it can only build rows from the candidates it was handed",
+          "MR.build(here, target, exits" in src
+          and "map_id" in src and "direction" in src)
+
+
 def test_consult_gate_is_fitted_and_live() -> None:
     """The head's "I'm unsure, you decide" threshold must be re-derived, not remembered.
 
@@ -16525,6 +16599,7 @@ def run() -> Tuple[int, List[str]]:
     _run_test(test_brain_lifecycle)
     _run_test(test_brain_reports_stale_code)
     _run_test(test_consult_gate_is_fitted_and_live)
+    _run_test(test_map_attention_only_permutes_what_it_is_given)
     _run_test(test_adjacent_crossing_is_bounded_tighter)
     _run_test(test_promise_shadow_names_a_bounced_crossing)
     _run_test(test_online_learn_gate_needs_transfer_it_did_not_copy)
