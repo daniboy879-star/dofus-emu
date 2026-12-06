@@ -929,8 +929,10 @@ MUTATIONS = [
      "            return call  # mutated: no search memory without a travel key"),
     ("fresh-search: an id-less objective shares one search key", PLAN,
      "            if oid is None:\n"
-     "                return self._explore_call(obj, obs, avoid=avoid, spent=spent)",
-     "            if oid is None:\n                oid = 0  # mutated: every id-less objective shares one key"),
+     "                return self._explore_call(obj, obs, avoid=avoid, spent=spent,\n"
+     "                                          rank=self._rank_exits)",
+     "            if oid is None:\n"
+     "                oid = 0  # mutated: every id-less objective shares one key"),
     # ---- the dead end names itself (G90)
     ("no-call: the dead end is never named", PLAN,
      '            "quest mode: nothing plannable -- %d ready objective(s), %d active "',

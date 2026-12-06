@@ -545,6 +545,7 @@ Closed entries live in [`archive/KNOWN_GAPS_closed.md`](archive/KNOWN_GAPS_close
 | **G128** | G128. Three review tasks aimed at code that never runs — `combat/world_model.py` has no caller,… | measured 2026-11-13 |
 | **G129** | G129. The 60 MiB installer cap is now binding on a real knowledge index | measured 2026-11-13, rebuild owed |
 | **G130** | G130. A missing knowledge store made the agent blind rather than degraded — the fallback is a 4… | measured 2026-12-06 |
+| **G131** | G131. The map-relationship head is trained on 20 maps and its best number is a proxy | measured 2026-12-06, live proof owed |
 
 ---
 

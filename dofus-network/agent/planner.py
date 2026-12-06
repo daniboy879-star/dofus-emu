@@ -4058,6 +4058,10 @@ class QuestPlanner:
         twin._parked = set(self._parked)
         twin._route_tries = {key: dict(value) for key, value in self._route_tries.items()}
         twin._crossings = dict(self._crossings)
+        # Border outcome memory is run state, so a fork must start with it. Without
+        # this a fork would re-ask a border the parent already learned is broken.
+        twin._border_outcomes = {k: list(v) for k, v in self._border_outcomes.items()}
+        twin._pending_border = self._pending_border
         twin._walls = {map_id: set(walls) for map_id, walls in self._walls.items()}
         twin._wall_said = set(self._wall_said)
         twin._pending_claim = None       # a fork starts before its first action
