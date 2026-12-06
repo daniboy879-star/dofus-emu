@@ -59,8 +59,10 @@ Kaggle silently picks a different slug from the title).
 ```
 
 Free a GPU slot before retrying: stop the session in the Kaggle UI, or delete a
-throwaway kernel with `kaggle kernels delete -y <slug>`. Do not cancel a healthy
-queued run just because it has not started within seconds.
+hung version with `kaggle kernels delete -y <slug>`. A fresh slug that stays
+`QUEUED` past the threshold is hung — deleting it and freeing a slot let the
+next fresh slug go straight to `RUNNING` in this account. Do not keep pushing
+new versions onto the same slug.
 
 ## Rebuild and retrain
 

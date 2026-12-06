@@ -46,7 +46,8 @@ def status(slug):
     marker = 'status "'
     if marker not in text:
         return "UNKNOWN", text
-    return text.split(marker, 1)[1].rstrip('"'), text
+    state = text.split(marker, 1)[1].rstrip('"')
+    return state.rsplit(".", 1)[-1], text
 
 
 def pushed_slug(push_output, requested):
