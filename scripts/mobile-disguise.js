@@ -13485,6 +13485,40 @@
                 }
                 let useSkill = skill != null ? skill : target.skillInstanceUid;
                 if (useSkill == null) {
+                    // No skill anywhere on the element (measured live: 513208 on
+                    // 145490432 has enabledSkills [] and elementTypeId -1 in both
+                    // renderer lists, yet it is that map's only element). The
+                    // client's own tap path for a skill-less interactive is the
+                    // contextual menu (_tapInteractive in the bundle): open it at
+                    // the element's screen position and let the caller press
+                    // whatever entry it offers, instead of refusing outright.
+                    const ie0 = window.isoEngine || null;
+                    const rawEl = ie0 && ie0.mapRenderer && ie0.mapRenderer.interactiveElements
+                        ? ie0.mapRenderer.interactiveElements[target.elemId] : null;
+                    const gui0 = window.gui || null;
+                    let menuAt = null;
+                    try {
+                        if (rawEl && gui0 && typeof gui0.openContextualMenu === 'function'
+                                && ie0.mapRenderer.getCellSceneCoordinate
+                                && window.foreground
+                                && typeof window.foreground.convertSceneToScreenCoordinate === 'function') {
+                            const sc = ie0.mapRenderer.getCellSceneCoordinate(Number(target.cell));
+                            if (sc) {
+                                const pt = window.foreground.convertSceneToScreenCoordinate(sc.x, sc.y);
+                                if (pt && pt.x != null && pt.y != null) {
+                                    gui0.openContextualMenu('interactive', rawEl, { x: pt.x, y: pt.y });
+                                    menuAt = { x: Math.round(pt.x), y: Math.round(pt.y) };
+                                }
+                            }
+                        }
+                    } catch (eMenu) { menuAt = null; }
+                    if (menuAt) {
+                        return _agentResult(true, {
+                            elem_id: target.elemId, cell: target.cell,
+                            reason: 'skill_uid_required', via: 'contextualMenu',
+                            menu_at: menuAt, unverified: true, elements: visible
+                        }, null);
+                    }
                     return _agentResult(false, {
                         elem_id: target.elemId, cell: target.cell,
                         reason: 'skill_uid_required', elements: visible
