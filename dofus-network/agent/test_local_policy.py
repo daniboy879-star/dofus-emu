@@ -11,7 +11,8 @@ import unittest
 from unittest.mock import patch
 
 from agent import features
-from agent.local_policy import BUNDLED_MODEL, EXAMPLE, LocalPolicy, PolicyUnavailable, encode_snapshot
+from agent.local_policy import (BUNDLED_MODEL, EXAMPLE, LocalPolicy, PolicyUnavailable,
+                                encode_snapshot, load_cpu_graph)
 from agent.observe import flatten
 
 
@@ -78,6 +79,8 @@ class LocalPolicyTests(unittest.TestCase):
 
     @unittest.skipUnless(CPU_INSTALLED, "install the CPU inference dependencies")
     def test_real_desktop_entry_point_ranks_deterministically_and_does_not_write(self):
+        import numpy as np
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             profile = root / "user data"
@@ -102,6 +105,19 @@ class LocalPolicyTests(unittest.TestCase):
             source.write_text(json.dumps({"obs": recorded, "objective": "quest objective", **inputs}),
                               encoding="utf-8")
             from_recording = run("--preview", str(source))
+            vector = features.objective_features_history(
+                recorded["current_objective"], inputs["quest_level"], inputs["step_index"],
+                flatten(recorded), inputs["context"], inputs["history"])
+            session, metadata, _ = load_cpu_graph(BUNDLED_MODEL)
+            feed = {session.get_inputs()[0].name: np.array([vector], dtype=np.float32)}
+            logits = session.run(["logits"], feed)[0][0]
+            weights = np.exp(logits.astype(float) - logits.max())
+            probabilities = weights / weights.sum()
+            top = np.argsort(-probabilities, kind="stable")[:3]
+            self.assertEqual([row["tool"] for row in from_recording["predictions"]],
+                             [metadata["tools"][i] for i in top])
+            np.testing.assert_allclose([row["score"] for row in from_recording["predictions"]],
+                                       probabilities[top])
             source.write_text(json.dumps({**EXAMPLE, **inputs}), encoding="utf-8")
             self.assertEqual(from_recording, run("--preview", str(source)))
             self.assertEqual(first["model_sha256"], hashlib.sha256(BUNDLED_MODEL.read_bytes()).hexdigest())

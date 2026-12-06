@@ -60,7 +60,7 @@ def wilson_interval(successes: int, total: int, z: float = 1.96) -> Tuple[float,
     return (max(0.0, centre - margin), min(1.0, centre + margin))
 
 
-def _fight_identity(verdict: Dict[str, Any], run: Any) -> Optional[tuple]:
+def _fight_keys(verdict: Dict[str, Any], run: Any) -> List[tuple]:
     # The standalone capture copies the server timestamp into outcome.at.
     # A ledger (also embedded verbatim by autopilot) timestamps its own write
     # in seconds and retains the server's millisecond timestamp in end.at.
@@ -68,28 +68,36 @@ def _fight_identity(verdict: Dict[str, Any], run: Any) -> Optional[tuple]:
     if not isinstance(end, dict):
         end = {}
     fight_id, actor = verdict.get("fight_id"), end.get("my_id")
-    has_id = type(fight_id) in (int, str) and fight_id != ""
+    fight_id = str(fight_id) if type(fight_id) in (int, str) and fight_id != "" else None
+    actor = str(actor) if type(actor) in (int, str) and actor != "" else None
     started = verdict.get("started_at")
     ended = end.get("at")
-    if (has_id and str(end.get("fight_id")) == str(fight_id) and
-            type(actor) in (int, str) and actor != "" and type(ended) in (int, float)
-            and ended > 0):
-        # The ledger retains the last visible server end even when it was stale.
-        if type(started) not in (int, float) or ended / 1000 >= started - 1:
-            return ("end", str(fight_id), str(actor), ended)
+    keys = []
+    # The ledger retains the last visible server end even when it was stale.
+    another_fight = end.get("fight_id") is not None and str(end["fight_id"]) != fight_id
+    stale = (type(started) in (int, float) and type(ended) in (int, float)
+             and ended / 1000 < started - 1)
+    if another_fight or stale:
+        actor = None
+    if fight_id and actor and type(ended) in (int, float) and ended > 0:
+        keys.append(("end", fight_id, actor, ended))
 
-    # A ledger can close before it ever observes a fight ID or server end.
-    # Its copy still has the same autopilot session and original start time.
     session = verdict.get("session") or run
     if not isinstance(session, str) or not session:
-        return None
+        return keys
     if type(started) in (int, float):
-        return ("start", session, started)
+        if actor:
+            keys.append(("start_player", session, started, fight_id, actor))
+        if fight_id:
+            keys.append(("start_id", session, started, fight_id))
+        keys.append(("start", session, started))
     # A capture:<instance> spans sessions. Only an actual run can scope a
     # fight number when a trimmed record omits its start and end times.
-    if has_id and not session.startswith("capture:") and (actor is None or type(actor) in (int, str)):
-        return ("run", session, str(fight_id), str(actor))
-    return None
+    if fight_id and not session.startswith("capture:"):
+        if actor:
+            keys.append(("run_player", session, fight_id, actor))
+        keys.append(("run", session, fight_id))
+    return keys
 
 
 @dataclass
@@ -112,7 +120,7 @@ class Tally:
     def from_outcome_rows(cls, rows: Iterable[Dict[str, Any]]) -> "Tally":
         """Count each identifiable fight once across ledger and capture rows."""
         counts = Counter()
-        by_fight = defaultdict(set)
+        records = defaultdict(list)
         for row in rows:
             if not isinstance(row, dict) or row.get("kind") != "fight_outcome":
                 continue
@@ -129,12 +137,24 @@ class Tally:
                 bucket = "unresolved"
             else:
                 bucket = "draws"
-            key = _fight_identity(verdict, row.get("run"))
-            if key is None:
-                counts[bucket] += 1
+            keys = _fight_keys(verdict, row.get("run"))
+            if keys:
+                records[keys[0][0]].append((keys, bucket))
             else:
-                by_fight[key].add(bucket)
+                counts[bucket] += 1
 
+        # Register the aliases of complete records before resolving sparse ones.
+        # A reused run/fight number can name several end events; it never merges them.
+        aliases = defaultdict(set)
+        by_fight = defaultdict(set)
+        for level in ("end", "start_player", "start_id", "start", "run_player", "run"):
+            for keys, bucket in records[level]:
+                primary = keys[0]
+                matches = aliases.get(primary, ())
+                fight = next(iter(matches)) if len(matches) == 1 else primary
+                by_fight[fight].add(bucket)
+                for alias in keys[1:]:
+                    aliases[alias].add(fight)
         for verdicts in by_fight.values():
             # A later verdict can settle an open fight. Conflicting results
             # leave it unresolved regardless of which file was read first.

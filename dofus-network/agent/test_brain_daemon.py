@@ -451,7 +451,74 @@ class BrainLifecycleTests(unittest.TestCase):
             serving.join(3)
 
 
+class ReplayReportPublicationTests(unittest.TestCase):
+    def test_accepts_identical_report_published_by_another_writer(self):
+        from unittest.mock import patch
+        from agent.brain_daemon import _save_json
+
+        def competing_writer(source, target):
+            target.write_bytes(source.read_bytes())
+            error = PermissionError("report is open")
+            error.winerror = 5
+            raise error
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "report.json"
+            with patch("agent.brain_daemon.os.replace", side_effect=competing_writer) as replace:
+                _save_json(target, {"top1": 3})
+            replace.assert_called_once()
+            self.assertEqual(json.loads(target.read_bytes()), {"top1": 3})
+            self.assertEqual(list(target.parent.iterdir()), [target])
+
+    def test_retries_a_locked_stale_report(self):
+        from unittest.mock import DEFAULT, patch
+        from agent.brain_daemon import _save_json
+
+        locked = PermissionError("sharing violation")
+        locked.winerror = 32
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "report.json"
+            target.write_text("{}", encoding="utf-8")
+            with patch("agent.brain_daemon.time.sleep"), patch(
+                "agent.brain_daemon.os.replace", wraps=os.replace, side_effect=[locked, DEFAULT]
+            ) as replace:
+                _save_json(target, {"top1": 2})
+            self.assertEqual(replace.call_count, 2)
+            self.assertEqual(json.loads(target.read_bytes()), {"top1": 2})
+            self.assertEqual(list(target.parent.iterdir()), [target])
+
+    def test_reports_persistent_write_errors_and_preserves_previous_contents(self):
+        from unittest.mock import patch
+        from agent.brain_daemon import _save_json
+
+        locked = PermissionError("report is open")
+        locked.winerror = 5
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "report.json"
+            target.write_bytes(b"{}")
+            for error in (locked, PermissionError("read-only directory")):
+                with self.subTest(error=error), patch("agent.brain_daemon.time.sleep"), patch(
+                    "agent.brain_daemon.os.replace", side_effect=error
+                ), self.assertRaises(PermissionError) as failure:
+                    _save_json(target, {"top1": 3})
+                self.assertIs(failure.exception, error)
+                self.assertEqual(target.read_bytes(), b"{}")
+                self.assertEqual(list(target.parent.iterdir()), [target])
+
+
 class OfflineReplayTests(unittest.TestCase):
+    def test_replay_accepts_an_observation_only_inside_a_snapshot(self):
+        from agent.brain_daemon import _replay_settings
+
+        row = {"obs": {"current_objective": {"type_id": 4}}, "expected_tool": "nav.goto"}
+        self.assertEqual(_replay_settings({"snapshots": [row]})["snapshots"], [row])
+        for config in ({"snapshots": [row], "obs": row["obs"]},
+                       {"snapshots": [dict(row, source_file="external.json")]},
+                       {"snapshots": [dict(row, obs=[])]},
+                       {"snapshots": [dict(row, expected_tool="unknown")]}):
+            with self.subTest(config=config), self.assertRaises(ValueError):
+                _replay_settings(config)
+
     def test_invalid_scopes_names_and_snapshot_paths_are_rejected(self):
         from agent.local_policy import EXAMPLE
 
@@ -510,9 +577,10 @@ class OfflineReplayTests(unittest.TestCase):
             source = root / "saved snapshots.json"
             snapshot = {"objective": {"type_id": 1, "params": {"parameter0": 1}},
                         "quest_level": 20, "state": {"level": 20, "inventory": {}}}
+            recorded = {"obs": {"current_objective": snapshot["objective"], **snapshot["state"]},
+                        "quest_level": 20, "expected_tool": "quest.advance"}
             source.write_text(json.dumps({"snapshots": [
-                dict(snapshot, expected_tool="quest.advance"),
-                dict(snapshot, expected_tool="nav.goto"), snapshot]}), encoding="utf-8")
+                recorded, dict(snapshot, expected_tool="nav.goto"), snapshot]}), encoding="utf-8")
             env = dict(os.environ, DOFUS_APP_DATA_ROOT=str(profile))
             env.pop("DOFUS_TOOL_POLICY_MODEL", None)
 

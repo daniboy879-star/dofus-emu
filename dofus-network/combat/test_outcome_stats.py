@@ -173,7 +173,11 @@ class TestLiveOutcomeRows(unittest.TestCase):
                   "fight_id": 124, "won": True, "end": end}
         rows = [ledger, {"kind": "fight_outcome", "run": "9ebc42c5", "outcome": ledger},
                 {"kind": "fight_outcome", "run": "capture:dofus-03",
-                 "outcome": {**end, "end": {"fight_id": 124, "my_id": 4434090}}}]
+                 "outcome": {**end, "end": {"fight_id": 124, "my_id": 4434090}}},
+                {"kind": "fight_outcome", "run": "9ebc42c5",
+                 "outcome": {"kind": "fight_outcome", "fight_id": 124, "won": True}},
+                {"kind": "fight_outcome", "session": "9ebc42c5",
+                 "started_at": ledger["started_at"], "won": None}]
         for records in (rows, reversed(rows)):
             self.assertEqual(Tally.from_outcome_rows(records), Tally(wins=1))
 
@@ -183,6 +187,17 @@ class TestLiveOutcomeRows(unittest.TestCase):
         rows = [{"kind": "fight_outcome", "run": "capture:dofus-03", "outcome": outcome}
                 for outcome in outcomes]
         self.assertEqual(Tally.from_outcome_rows(rows), Tally(wins=2, losses=1))
+
+    def test_sparse_verdict_only_joins_one_compatible_fight(self):
+        event = {"fight_id": 124, "my_id": 7, "at": 1700000000000, "won": True}
+        outcomes = [event, dict(event, my_id=8, won=False), dict(event, at=event["at"] + 1000),
+                    {"fight_id": 124, "my_id": 8, "won": False},
+                    {"fight_id": 124, "my_id": 7, "won": None},  # two possible end times
+                    {"fight_id": 124, "won": None}]              # either participant
+        rows = [{"kind": "fight_outcome", "run": "run-a", "outcome": outcome}
+                for outcome in outcomes]
+        for records in (rows, reversed(rows)):
+            self.assertEqual(Tally.from_outcome_rows(records), Tally(wins=2, losses=1, unresolved=2))
 
     def test_autopilot_repeats_an_unidentified_fight_with_its_session_and_start(self):
         ledger = {"kind": "fight_outcome", "session": "run-a", "started_at": 1710000000.0,

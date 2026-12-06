@@ -164,7 +164,24 @@ def _save_json(path: Path, document: dict) -> None:
             json.dump(document, stream, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        for attempt in range(9):
+            try:
+                os.replace(temporary, path)
+                return
+            except PermissionError as error:
+                # Windows may deny replacing an open report. A concurrent replay
+                # can already have published the exact bytes we need.
+                if getattr(error, "winerror", None) not in (5, 32, 33):
+                    raise
+                try:
+                    published = path.read_bytes()
+                except (FileNotFoundError, PermissionError):
+                    published = None
+                if published is not None and published == temporary.read_bytes():
+                    return
+                if attempt == 8:
+                    raise
+                time.sleep(0.05)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -198,7 +215,7 @@ def _replay_settings(config: dict) -> Dict[str, Any]:
     snapshots = config.get("snapshots", [])
     if not isinstance(snapshots, list):
         raise ValueError("snapshots must be an array.")
-    fields = {"objective", "state", "quest_level", "step_index", "history", "context", "expected_tool"}
+    fields = {"objective", "state", "obs", "quest_level", "step_index", "history", "context", "expected_tool"}
     for snapshot in snapshots:
         if not isinstance(snapshot, dict):
             raise ValueError("Each snapshot must be an object.")
