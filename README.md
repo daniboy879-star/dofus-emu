@@ -56,6 +56,7 @@ If you trained a version 1 diagnostic model, refit it from your labelled cases. 
 Local trajectories and learned state are stored in the user's DofusFarm data folder. **Before updating an older source installation, back up your own `dofus-network/data/learned_memory.json` and any local configuration or account files outside the checkout.** After updating, you can import your own memory once from the `dofus-network` folder.
 
 ```powershell
+cd dofus-network
 python -m agent.persistent_memory --import-legacy "C:\path\to\my-backed-up-memory.json"
 ```
 

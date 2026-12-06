@@ -115,3 +115,62 @@ Findings not fixed:
 Evidence: node harnesses `tools/test_nav_edge_step_off.js`,
 `tools/test_nav_doorless_exit.js`, `tools/test_nav_walk_beside.js` pass
 (46 assertions); live retests after each fix on the reloaded build.
+
+Addendum (same day, later): the skill-less element 513208 is not a zaap — the
+planner already knew it as map 145490432's only element, targeted by a
+QuestObjectiveFreeForm (planner.py `_free_form_calls`). Probed live with
+`debug.inspect`: the client's InteractiveElement for 513208 has
+`enabledSkills: []`, `disabledSkills: []`, `elementTypeId: -1` in both
+renderer lists, at any distance. `tap.interactive` now falls back to the
+client's own skill-less path — `gui.openContextualMenu("interactive", el, pos)`
+— returning `via: contextualMenu, unverified: true`; the menu that opens
+offers only Cancel, so the element remains unusable on this build's data
+(the healthy corpus shape, elementTypeId 155 with a skill instance, is not
+what this build's map data assigns). `tools/test_interactive_use.js` still
+passes (its stub has no menu API, so the refusal path is preserved).
+
+Addendum 2 (same day): Astrub City (subarea 95, quest 4278 objective 14068)
+is unreachable from the spawn component on this build. Evidence chain:
+
+- Live graph exploration (trek2/trek3/trek4): spawn pocket = 12 maps
+  (y -62..-59); Kanojedo = 2 maps (146014208 port, 146014720 zaap);
+  Belladonna = 4 maps (145752064 zaap, 145752576, 145752833 keeper 3908,
+  145752835 dead end subarea 875). No exits between components except boats.
+- Boat network (Jarl's Mariner 3890 at 947/Kanojedo/Belladonna) is a closed
+  triangle: 947 -> Kanojedo; Kanojedo -> Belladonna + Albuera; Belladonna ->
+  Kanojedo + Albuera (= 947 dock). No Astrub service. Master Jedo (3914,
+  Kanojedo) is an intro NPC, not transport.
+- Map 145490435's relay-served JSON has zero bottom-flagged cells under the
+  client's own getChangeMapFlags logic (computed offline); the server also
+  refused ChangeMap to its bottom neighbour 145490436 from six candidate
+  cells. The enclosure is build data (assets 3.4.6_Mmz), not a shim bug:
+  pristine mode is the JS facade compat table (compat-shim.js), unrelated
+  to map flags, and skills are server-assigned (513208's empty skill list
+  is server data; the healthy corpus shape with type 155 + skill is from an
+  older build).
+- Zaap travel works mechanically (generic tap on type-16 terminals ->
+  ZaapOpenDialog flow -> teleporterList window; verified on Belladonna and
+  Kanojedo) but the server list contains only VISITED zaaps
+  ([145752064, 146014720] inspected live). Astrub's zaap (map 191102976)
+  stays locked until visited, and no route visits it.
+- `tap.interactive` gained a teleporter branch: when the server list has an
+  entry for the current map's coords, `teleport_map_id` sends
+  TeleportRequestMessage with the server entry's type/mapId (the buttonOk
+  wire action; rows are a virtualized table with no DOM nodes to tap).
+  Verified refusal for the unvisited Astrub map listing available entries.
+  Skill 184 is generic object use (513196 is the inn door, measured: using
+  it transported the character into the inn), NOT a zaap marker.
+
+Addendum 3 (same day): Keeper of Belladonna's Dungeon lead tested to
+exhaustion. Zaap teleport positive path verified (Kanojedo -> Belladonna,
+50 kamas charged). NPC 3908 on 145752833 is not the keeper; the keeper is
+4737 on 145752835 ("Larizia" on second talk). Talking gave key item 18986
+and completed quest 4280 (removed from active; finished count 7). No door
+exists to use it on: 833 and 835 both report zero interactives after
+settle, 835 exits only back to 833, far-cell walk probes (28/84/140/210)
+produce no transition and the key stays in inventory. Second talk text:
+"Belladonna seems to have left his domain for now" — the dungeon is
+flavor-closed in this build's data. Objective 14068 (Astrub City) still
+unreached; no new area opened. Also observed: snapshot dialog state lags
+one talk behind (read after talk shows the previous NPC's dialog); poll
+until dialog.npc_id matches the intended NPC before replying.

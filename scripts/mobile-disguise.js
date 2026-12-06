@@ -13524,6 +13524,116 @@
                         reason: 'skill_uid_required', elements: visible
                     }, 'interactive element ' + target.elemId + ' has no skillInstanceUid; pass skill_uid');
                 }
+                // Zaap terminal: the generic use path below sends
+                // InteractiveUseRequestMessage and the server accepts it, but
+                // no window ever opens. The client's zaap flow is
+                // ZaapOpenDialogRequestMessage -> ZaapListMessage ->
+                // teleporterList window (bundle teleporterListWindow
+                // .defaultOpenAction, which also sets the listen flag).
+                // Detect it by the teleporter table, NOT by skill id: skill
+                // 184 is generic object use (measured live: element 513196 on
+                // 145490435 carries it and using it walks through the inn
+                // door). getTeleporter(posX, posY) answers only once a
+                // ZaapListMessage has populated the table, so the first-ever
+                // zaap use still takes the generic path below.
+                let isZaapEl = false;
+                try {
+                    const tdChk = window.gui && window.gui.playerData
+                        && window.gui.playerData.teleporterData;
+                    const posChk = window.gui && window.gui.playerData
+                        && window.gui.playerData.position;
+                    const coordsChk = posChk && (posChk.coordinates || posChk);
+                    if (tdChk && typeof tdChk.getTeleporter === 'function'
+                            && coordsChk && coordsChk.posX != null
+                            && coordsChk.posY != null) {
+                        const tp = tdChk.getTeleporter(coordsChk.posX, coordsChk.posY);
+                        isZaapEl = !!(tp && tp.mapId != null);
+                    }
+                } catch (eZaapDetect) { isZaapEl = false; }
+                if (isZaapEl) {
+                    // Destination chosen: the window's Confirm button sends
+                    // TeleportRequestMessage{teleporterType, mapId} from the
+                    // selection the row tap recorded (bundle buttonOk). The
+                    // rows are a virtualized table with no DOM nodes to tap
+                    // (measured live), so resolve the wiring directly: the
+                    // entry must exist in the server-sent zaap list, and the
+                    // packet sent is exactly the button's.
+                    const destId = _agentNum(args.teleport_map_id != null
+                        ? args.teleport_map_id : args.map_id);
+                    if (destId != null) {
+                        const tdDest = window.gui && window.gui.playerData
+                            && window.gui.playerData.teleporterData;
+                        const listDest = (tdDest && Object.prototype.toString.call(tdDest.zaapList) === '[object Array]')
+                            ? tdDest.zaapList : [];
+                        let entryDest = null;
+                        for (let di = 0; di < listDest.length; di++) {
+                            if (Number(listDest[di] && listDest[di].mapId) === Number(destId)) {
+                                entryDest = listDest[di];
+                                break;
+                            }
+                        }
+                        if (!entryDest) {
+                            return _agentResult(false, {
+                                elem_id: target.elemId, teleport_map_id: destId,
+                                available: listDest.slice(0, 20).map(function (z) {
+                                    return z && z.mapId != null ? Number(z.mapId) : null;
+                                })
+                            }, 'map ' + destId + ' is not in the server-sent zaap list');
+                        }
+                        const tpRes = _cmSend('TeleportRequestMessage', {
+                            teleporterType: entryDest.type,
+                            mapId: entryDest.mapId
+                        });
+                        return _agentResult(tpRes.ok, {
+                            elem_id: target.elemId, cell: target.cell,
+                            teleport_map_id: destId,
+                            teleporter_type: entryDest.type,
+                            via: 'TeleportRequestMessage', elements: visible
+                        }, tpRes.ok ? null : tpRes.error);
+                    }
+                    let myCellZ = null;
+                    try {
+                        const uaZ = window.isoEngine && window.isoEngine.actorManager
+                            && window.isoEngine.actorManager.userActor;
+                        myCellZ = uaZ && uaZ.cellId != null ? Number(uaZ.cellId) : null;
+                    } catch (eCellZ) {}
+                    const sendZaapDialog = function () {
+                        try {
+                            const td0 = window.gui && window.gui.playerData
+                                && window.gui.playerData.teleporterData;
+                            if (td0 && typeof td0.setListenToZaapListMessage === 'function') {
+                                td0.setListenToZaapListMessage(true);
+                            }
+                        } catch (eTd) {}
+                        // Use first, then ask for the dialog, in the graphic
+                        // tap's order; the return reports the dialog send.
+                        _cmSend('InteractiveUseRequestMessage',
+                            { elemId: target.elemId, skillInstanceUid: useSkill });
+                        return _cmSend('ZaapOpenDialogRequestMessage', {});
+                    };
+                    // Already beside the terminal? Send now, like
+                    // _useInteractive's neighbour check. Re-walking from a
+                    // beside cell can route across a door cell and leave the
+                    // map mid-sequence (measured live on 145490435).
+                    const cellZ = Number(target.cell);
+                    const besideOffsets = [-15, -14, -13, -1, 1, 13, 14, 15];
+                    const alreadyBeside = myCellZ != null
+                        && besideOffsets.some(function (off) {
+                            return Number(myCellZ) + off === cellZ;
+                        });
+                    const walkStateZ = alreadyBeside
+                        ? (sendZaapDialog(), 'already_beside')
+                        : _agentWalkCell(cellZ, true, function () {
+                            sendZaapDialog();
+                        });
+                    return _agentResult(walkStateZ !== 'unavailable', {
+                        elem_id: target.elemId, skill_instance_uid: useSkill,
+                        cell: target.cell, my_cell: myCellZ,
+                        via: 'teleporterList (ZaapOpenDialogRequestMessage)',
+                        unverified: true, elements: visible
+                    }, walkStateZ === 'unavailable'
+                        ? 'isoEngine._movePlayerOnMap unavailable' : null);
+                }
                 let myCell = null;
                 try {
                     const ua = window.isoEngine && window.isoEngine.actorManager

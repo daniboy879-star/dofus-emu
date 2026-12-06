@@ -6306,8 +6306,13 @@ def test_battle_log_and_challenges() -> None:
           "a lost fight still pays xp, so an outcome inferred from the xp delta "
           "counts losses as wins")
     check("the fight-end capture carries challenge verdicts and the log",
-          "challenges: _challenges()," in page
-          and "battle_log: _battleLog(800)" in page,
+          # The hooks are read into locals before the end message: the client
+          # clears both stacks while closing the fight, so calling the helpers
+          # from inside the outcome row lost what it was trying to record.
+          "window.__agentChallengeList()" in page
+          and "window.__agentBattleLog(800)" in page
+          and "challenges: endChallenges," in page
+          and "battle_log: endBattleLog" in page,
           "an outcome row cannot say whether a challenge was completed")
     server = (REPO_ROOT / "combat" / "combat_ai_server.py").read_text(
         encoding="utf-8", errors="replace")
@@ -6755,7 +6760,9 @@ def test_exhausted_ready_maps() -> None:
     check("the page closes a named window through the client's own manager",
           "const _agentCloseWindow = function(name) {" in page
           and "if (!mgr || typeof mgr.close !== 'function') return false;" in page
-          and "mgr.close(name); return true;" in page)
+          # Display paths carry a tab suffix; the manager takes the plain id.
+          and ".split(' > ')[0].trim()" in page
+          and "mgr.close(id); return true;" in page)
     check("ui.tap closes the windows the caller names before pressing",
           "if (args.close_first) {" in page and "closed_before" in page)
     check("the snapshot publishes the login screen's ban verdict",
@@ -9191,6 +9198,12 @@ def test_tools_scripts_find_the_repo_root() -> None:
             continue
         if re.search(r"except[^\n]*:\n\s+from ", text[:hit.start() + 400]):
             continue
+        # The probe tools share one bootstrap helper; requiring each to repeat the
+        # sys.path insert would only duplicate code, so accept a call when the
+        # helper itself is verified to put the repo root on sys.path.
+        if (re.search(r"from _probe_common import[^\n]*bootstrap", text)
+                and re.search(r"^bootstrap\(\)", text, re.M)):
+            continue
         offenders.append("%s:%d" % (path.name, text[:hit.start()].count("\n") + 1))
     check("the scan covers the scripts that import a repo-root package",
           len(covered) >= 20, (len(covered), covered))
@@ -9543,8 +9556,14 @@ def test_docs_command_blocks_state_their_directory() -> None:
                 continue
             target = (as_module or as_file).group(1)
             if as_module:
-                tail = target.replace(".", "/")
-                ok = (cwd / (tail + ".py")).exists() or (cwd / tail / "__init__.py").exists()
+                # `pip` is a module in the standard installation but is not a file in
+                # this checkout. The command is still resolvable when its -r file is.
+                if target == "pip":
+                    reqs = re.search(r"-r\s+(\S+)", line)
+                    ok = bool(reqs and (cwd / reqs.group(1)).is_file())
+                else:
+                    tail = target.replace(".", "/")
+                    ok = (cwd / (tail + ".py")).exists() or (cwd / tail / "__init__.py").exists()
             else:
                 ok = (cwd / target).exists() or (root / target).exists()
             if not ok:

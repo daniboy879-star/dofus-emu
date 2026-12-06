@@ -269,9 +269,10 @@ def stage_write_trajectory(log_path: Path, step_index: int, goal: str, tool: str
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-    # Verify it reads back.
-    line = log_path.read_text(encoding="utf-8").strip().splitlines()[-1]
-    parsed = json.loads(line)
+    # Verify it reads back through the same salvage reader every other reader of
+    # this log format uses: a glued line must not make this stage miscount.
+    from agent.jsonio import iter_rows
+    parsed = list(iter_rows(log_path))[-1]
     assert parsed["tool"] == tool and parsed["verdict"] == verdict.verdict
 
 
