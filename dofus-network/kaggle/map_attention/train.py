@@ -406,7 +406,8 @@ def evaluate_live(model: nn.Module, data: Dict[str, np.ndarray], device: torch.d
 def evaluate_ttt(model: nn.Module, data: Dict[str, np.ndarray], device: torch.device,
                  hidden: int, layers: int, heads: int, dropout: float,
                  folds: int = 5, seed: int = 0, fold_graph_epochs: int = 2,
-                 fold_graph_samples: int = 8000, lr: float = 0.05) -> Dict[str, object]:
+                 fold_graph_samples: int = 8000, lr: float = 0.05,
+                 surprise_threshold: float = 0.01) -> Dict[str, object]:
     """Does adapting at test time beat the frozen head on maps never trained on?
 
     Prequential protocol: score the border, *then* learn from its outcome. Scoring
@@ -417,6 +418,7 @@ def evaluate_ttt(model: nn.Module, data: Dict[str, np.ndarray], device: torch.de
     maps are unseen by the representation as well as by the head.
     """
     from ttt_head import TTTHead  # mirrored from agent/ttt_head.py; the gate pins it
+    from ttt_variants import SurpriseHead  # experimental; reported, never installed by default
 
     cand, ctx = data["live_cand"], data["live_ctx"]
     mask, chosen = data["live_mask"], data["live_chosen"]
@@ -431,11 +433,13 @@ def evaluate_ttt(model: nn.Module, data: Dict[str, np.ndarray], device: torch.de
 
     frozen_scores: List[float] = []
     ttt_scores: List[float] = []
+    surprise_scores: List[float] = []
     labels: List[float] = []
     per_fold: List[Dict[str, object]] = []
     rollbacks = 0
     fold_frozen_aucs: List[float] = []
     fold_ttt_aucs: List[float] = []
+    fold_surprise_aucs: List[float] = []
 
     feature_dim = int(cand.shape[2])
     context_dim = int(ctx.shape[1])
@@ -463,6 +467,9 @@ def evaluate_ttt(model: nn.Module, data: Dict[str, np.ndarray], device: torch.de
         frozen_head = TTTHead(payload["w"], payload["b"], lr=0.0)
         # TTT head: same initialisation, allowed to adapt.
         ttt_head = TTTHead(payload["w"], payload["b"], lr=lr)
+        # Surprise-gated variant: skips writes whose gradient is negligible.
+        surprise_head = SurpriseHead(payload["w"], payload["b"], lr=lr,
+                                     threshold=surprise_threshold)
 
         val_idx = np.nonzero(is_val)[0]
         _g, _l, hidden_rows = predict(sub, cand[val_idx], ctx[val_idx],
@@ -470,11 +477,13 @@ def evaluate_ttt(model: nn.Module, data: Dict[str, np.ndarray], device: torch.de
 
         fold_frozen: List[float] = []
         fold_ttt: List[float] = []
+        fold_surprise: List[float] = []
         fold_y: List[float] = []
         last_segment: Optional[int] = None
         for row_i, data_i in enumerate(val_idx):
             if last_segment is not None and segment[data_i] != last_segment:
                 ttt_head.reset()          # a new run starts from the trained weights
+                surprise_head.reset()
             last_segment = int(segment[data_i])
 
             pick = int(chosen[data_i])
@@ -483,24 +492,31 @@ def evaluate_ttt(model: nn.Module, data: Dict[str, np.ndarray], device: torch.de
             # Score first, learn second.
             fold_frozen.append(float(frozen_head.logits(h)))
             fold_ttt.append(float(ttt_head.logits(h)))
+            fold_surprise.append(float(surprise_head.logits(h)))
             fold_y.append(y)
             ttt_head.update(h, y)
+            surprise_head.update(h, y)
 
         frozen_scores.extend(fold_frozen)
         ttt_scores.extend(fold_ttt)
+        surprise_scores.extend(fold_surprise)
         labels.extend(fold_y)
         rollbacks += ttt_head.n_rollbacks
         f_auc = masked_auc(np.asarray(fold_frozen), np.asarray(fold_y))
         t_auc = masked_auc(np.asarray(fold_ttt), np.asarray(fold_y))
+        s_auc = masked_auc(np.asarray(fold_surprise), np.asarray(fold_y))
         if f_auc is not None:
             fold_frozen_aucs.append(f_auc)
         if t_auc is not None:
             fold_ttt_aucs.append(t_auc)
+        if s_auc is not None:
+            fold_surprise_aucs.append(s_auc)
         per_fold.append({
             "maps": sorted(held),
             "rows": len(val_idx),
             "frozen_auc": f_auc,
             "ttt_auc": t_auc,
+            "surprise_auc": s_auc,
         })
 
     def mean(values: List[float]) -> Optional[float]:
@@ -508,6 +524,7 @@ def evaluate_ttt(model: nn.Module, data: Dict[str, np.ndarray], device: torch.de
 
     frozen_mean = mean(fold_frozen_aucs)
     ttt_mean = mean(fold_ttt_aucs)
+    surprise_mean = mean(fold_surprise_aucs)
     return {
         # Per-fold AUCs averaged. Pooling scores across folds would mix the logit
         # scales of five different models and report a number that is not a skill
@@ -516,6 +533,10 @@ def evaluate_ttt(model: nn.Module, data: Dict[str, np.ndarray], device: torch.de
         "ttt_auc": ttt_mean,
         "delta": (None if frozen_mean is None or ttt_mean is None
                   else ttt_mean - frozen_mean),
+        "surprise_auc": surprise_mean,
+        "surprise_threshold": surprise_threshold,
+        "surprise_delta": (None if frozen_mean is None or surprise_mean is None
+                           else surprise_mean - frozen_mean),
         "folds": len(per_fold),
         "folds_scored": len(fold_frozen_aucs),
         "rollbacks": rollbacks,
@@ -524,6 +545,7 @@ def evaluate_ttt(model: nn.Module, data: Dict[str, np.ndarray], device: torch.de
         "pooled_auc_for_reference_only": {
             "frozen": masked_auc(np.asarray(frozen_scores), np.asarray(labels)),
             "ttt": masked_auc(np.asarray(ttt_scores), np.asarray(labels)),
+            "surprise": masked_auc(np.asarray(surprise_scores), np.asarray(labels)),
             "warning": "pooled across folds; not comparable, see frozen_auc",
         },
         "protocol": ("prequential: score then update; head resets per segment; "
@@ -611,6 +633,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--no-ttt", dest="ttt", action="store_false",
                     help="skip the test-time-adaptation comparison")
     ap.add_argument("--ttt-lr", type=float, default=0.05)
+    ap.add_argument("--ttt-surprise-threshold", type=float, default=0.01,
+                    help="skip writes whose BCE gradient is smaller than this")
     ap.set_defaults(ttt=True)
     args = ap.parse_args(argv)
 
@@ -656,7 +680,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             report["ttt"] = evaluate_ttt(
                 model, data, device,
                 hidden=args.hidden, layers=args.layers, heads=args.heads,
-                dropout=args.dropout, seed=args.seed, lr=args.ttt_lr)
+                dropout=args.dropout, seed=args.seed, lr=args.ttt_lr,
+                surprise_threshold=args.ttt_surprise_threshold)
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

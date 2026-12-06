@@ -1,7 +1,7 @@
 {
   "id": "tajdinenizar/train-the-map-relationship-crossing-scorer",
   "title": "Train the map-relationship crossing scorer",
-  "code_file": "train.py",
+  "code_file": "kaggle_entry.py",
   "language": "python",
   "kernel_type": "script",
   "is_private": true,

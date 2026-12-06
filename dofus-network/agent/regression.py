@@ -3064,6 +3064,19 @@ def test_map_attention_only_permutes_what_it_is_given() -> None:
           (REPO_ROOT / "agent" / "ttt_head.py").read_bytes()
           == (REPO_ROOT / "kaggle" / "map_attention" / "ttt_head.py").read_bytes(),
           "a drifted mirror would validate different maths than it ships")
+    # A script kernel uploads only its code_file, so ttt_head.py is absent on
+    # Kaggle. The generated single-file entry must stay byte-current.
+    import runpy
+    builder = runpy.run_path(str(REPO_ROOT / "tools" / "build_kaggle_entry.py"),
+                             run_name="regression_check")
+    check("the Kaggle entry bundles the head the trainer imports",
+          (REPO_ROOT / "kaggle" / "map_attention" / "kaggle_entry.py").read_text()
+          == builder["build"](),
+          "a stale entry would fail at /kaggle/src with ModuleNotFoundError")
+    check("the experimental variants are mirrored byte for byte",
+          (REPO_ROOT / "agent" / "ttt_variants.py").read_bytes()
+          == (REPO_ROOT / "kaggle" / "map_attention" / "ttt_variants.py").read_bytes(),
+          "the reported experiment must be the one the kernel measures")
 
 
 def test_consult_gate_is_fitted_and_live() -> None:
