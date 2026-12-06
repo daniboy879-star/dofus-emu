@@ -39,11 +39,13 @@ class WitnessTests(unittest.TestCase):
                         read = root / "actually_read.txt"
                         written = root / "write_only.txt"
                         child = root / "child.py"
+                        outer_only = root / "outer_continues.txt"
                         functions = {}
                         for path, name in ((executed, "ping"), (threaded, "worker"), (after, "later")):
                             path.write_text("def %s(): return 7\n" % name)
                             exec(compile(path.read_text(), str(path), "exec"), functions)
                         read.write_text("read evidence")
+                        outer_only.write_text("after nested scope")
                         child.write_text("pass\n")
                         assert witness.install(), witness.error()
                         assert witness.install(), "install must be idempotent"
@@ -57,6 +59,9 @@ class WitnessTests(unittest.TestCase):
                         thread.start(); thread.join()
                         subprocess.run([sys.executable, str(child)], check=True)
                         witness.stop()
+                        assert witness.active(), "the enclosing suite must still be recording"
+                        outer_only.read_text()
+                        witness.stop()
                         witness.stop()  # stopping twice must be harmless
                         assert not witness.active()
                         functions["later"]()
@@ -65,6 +70,7 @@ class WitnessTests(unittest.TestCase):
                         assert normal(executed) in records["exec"], records
                         assert normal(threaded) in records["exec"], records
                         assert normal(read) in records["read"], records
+                        assert normal(outer_only) in records["read"], records
                         assert normal(written) not in records["read"], records
                         assert normal(untouched) not in witness.seen(), records
                         assert normal(after) not in records["exec"], records
@@ -137,24 +143,29 @@ class WitnessTests(unittest.TestCase):
         ''', fallback=True)
 
     def test_profiler_replacement_while_recording_is_not_removed(self):
-        self.probe('''
+        probe = '''
             import threading
             from agent import witness
             def external(frame, event, arg): pass
             assert witness.install()
             witness.start("interrupted")
-            sys.setprofile(external)
-            threading.setprofile(external)
+            if replaced in ("current", "both"):
+                sys.setprofile(external)
+            if replaced in ("future", "both"):
+                threading.setprofile(external)
             try:
                 witness.stop()
                 assert not witness.active() and not witness.available()
                 assert "replaced" in witness.error()
-                assert sys.getprofile() is external
-                assert threading.getprofile() is external
+                assert sys.getprofile() is (external if replaced in ("current", "both") else None)
+                assert threading.getprofile() is (external if replaced in ("future", "both") else None)
             finally:
                 sys.setprofile(None)
                 threading.setprofile(None)
-        ''', fallback=True)
+        '''
+        for replaced in ("current", "future", "both"):
+            with self.subTest(replaced=replaced):
+                self.probe("replaced = %r\n" % replaced + textwrap.dedent(probe), fallback=True)
 
 
 if __name__ == "__main__":

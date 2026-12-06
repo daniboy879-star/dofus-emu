@@ -989,21 +989,7 @@ namespace DofusFarm.Engine
         {
             get
             {
-                if (_dir != null) return _dir;
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                string candidate = Path.Combine(baseDir, "dofus-network", "trajectories");
-                try
-                {
-                    Directory.CreateDirectory(candidate);
-                    _dir = candidate;
-                }
-                catch
-                {
-                    string fallback = Path.Combine(baseDir, "trajectories");
-                    try { Directory.CreateDirectory(fallback); } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
-                    _dir = fallback;
-                }
-                return _dir;
+                return _dir ??= Directory.CreateDirectory(PlatformPaths.TrajectoriesDirectory).FullName;
             }
         }
 

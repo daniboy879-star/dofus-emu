@@ -6,26 +6,62 @@
 
 ## 2. Quick start
 
-### Windows installer
+### Windows x64
 
-With Git and Git LFS installed, open PowerShell and run:
+Download `setup.exe` from the maintainer’s [GitHub Releases](https://github.com/saoxdxd2/dofus-emu/releases) when a Windows release is available. A source checkout contains the build tools. If there is no published installer, build from a Windows PowerShell with Git LFS, the .NET 10 SDK, the Windows .NET Framework C# compiler and Go available.
 
 ```powershell
 git lfs install
 git clone https://github.com/saoxdxd2/dofus-emu.git
 cd dofus-emu
 git lfs pull
-& ".\windows setup.exe"
+.\compile.bat
+if ($LASTEXITCODE -ne 0) { throw "The build failed. See the compiler output above." }
+.\setup.exe
 ```
 
-The installer targets Windows x64; Windows 11 x64 is the tested installation platform. Allow the Windows administrator prompt and keep an internet connection available for WebView2 and Python dependency downloads. No .NET SDK, Go, Node or system Python installation is needed to run the prebuilt installer.
+Setup may download WebView2 or Python dependencies on first install. For a new install, use the suggested per-user folder. When upgrading an older installation without an ownership record, setup uses a separate managed folder. The uninstaller retains user data and deletes installed files whose contents still match its records.
 
-The executable is stored with Git LFS. If an existing clone contains only a small text pointer instead of the installer, run `git lfs pull` in that clone before opening it.
+### Local AI and upgrades
 
-The initial installer uses source revision `f383f5d` plus the accompanying Windows build and packaging fixes. The EXE is a prebuilt snapshot. Updating the source checkout does not rebuild it; a new installer must be built and committed to include later source changes. Configure your own accounts and network settings after installation.
+In the desktop app, open the AI tab and select **Try example** to see the model's three highest-scoring actions. **Open snapshot** accepts your own JSON file. Both work with the game closed. To try the example from a source checkout, use your Python virtual environment and run
 
-### Build and run from source
-- Build: `compile.bat` (Go relay + DofusFarm.exe + uninstall.exe + setup.exe); `--include-legacy-emulator` adds Android path
+```powershell
+python -m pip install -r requirements.txt
+python dofus-network/run_brain.py --preview-example
+```
+
+The preview reads the original model and its label list locally, scores the snapshot, and exits. The standard requirements include NumPy and CPU ONNX Runtime. The desktop brain service supports local observation and preview and reports that live controls are unavailable.
+
+To check a model against your own examples, save a JSON file such as `examples.json`. Give each snapshot an `expected_tool` when you know which action should come next.
+
+```json
+{
+  "snapshots": [
+    {
+      "objective": {"type_id": 4, "map_id": 120},
+      "state": {"map_id": 120, "level": 20, "inventory": {}},
+      "expected_tool": "nav.goto"
+    }
+  ]
+}
+```
+
+Run `python dofus-network/run_brain.py --replay examples.json` from the repository root. The summary gives the model hash, the number of labelled examples and how often its first choice matched the label. Unlabelled examples count towards the total number of snapshots. The replay writes an aggregate report in the user's DofusFarm data folder. Use saved sessions the model has never trained on when comparing two versions.
+
+For a single saved snapshot or feature row, `python dofus-network/run_brain.py --audit FILE` also shows how the optional decision adjustments affect the ranking and when they defer a choice. On the original 3,719 held-out decisions with their episode history, the raw model matched 91.40% of labels. The adjusted ranking matched 90.21%. The desktop preview uses the raw model.
+
+If you trained a version 1 diagnostic model, refit it from your labelled cases. Version 2 learns which remedy succeeded in each case. The older format used the preceding attempt as its target.
+
+Local trajectories and learned state are stored in the user's DofusFarm data folder. **Before updating an older source installation, back up your own `dofus-network/data/learned_memory.json` and any local configuration or account files outside the checkout.** After updating, you can import your own memory once from the `dofus-network` folder.
+
+```powershell
+python -m agent.persistent_memory --import-legacy "C:\path\to\my-backed-up-memory.json"
+```
+
+The import refuses to overwrite an existing private memory file. An operator who uses an account list can put their own list in the per-user DofusFarm folder. Keep account and service credentials outside the source tree.
+
+### Run from source
 - Run: `DofusFarm.exe`, Settings → Network → Auto, Test for healthy candidate
 - Instances: slot n → relay port base_port(8880)+n, profile dir %LOCALAPPDATA%\DofusFarm\webview2_profiles\<instance>
 - Grid: 9 columns (Status, INSTANCE NAME, SLOT, HOST MEMORY, HOST CPU, DEVICE PROFILE, NETWORK, ACTION, AI); port not displayed as column but stored in InstanceModel.Port
@@ -45,7 +81,7 @@ The initial installer uses source revision `f383f5d` plus the accompanying Windo
 
 ## 5. AI stack
 - Budgets: ~150 MB RAM, decision within game-tick latency
-- Encoder: 24.9M params, INT8 25.4 MB shipped, ~62 ms/decision, bit-identical fp32 on gate; default policy=rule (QuestPlanner); --policy encoder loads 24.9M model, --policy planner loads models/tool_policy.onnx (42→21 logits, 49K params, val acc 0.8599)
+- The offline preview loads `models/tool_policy.onnx`. The input combines 42 state features with eight 28-feature history entries. The policy produces scores for 21 actions. The separate encoder and legacy live planner have different runtime requirements.
 - Planner: AND/OR search over game DB, kamas/min pivot = best (dropped×rate×kills/min) × farming vs buying; level-1→level-200 item: buy in 369 min farming Boufton Pâlichon at 113/min
 - Knowledge base: 32.6 MB on disk (data/kb/dofus_kb.npz 250KB + dofus_names.bin 2.7M = 2.95M); 5.3 MB in RAM via compact typed arrays + 1 name blob (23× less than json.load); verified via data/kb/dofus_kb.npz and data/kb/dofus_names.bin
 - 31 tools (capabilities.json): knowledge.search/local, nav.goto/directive, nav.follow/directive, quest.list/local, quest.advance/directive, farm.start/directive, farm.stop/directive, fight.join/directive, fight.pass/directive, inv.list/directive, inv.sell/directive, inv.equip/directive, hdv.scan/directive, hdv.list/directive, hdv.buy/directive, hdv.prices/directive, chat.say/directive, state.snapshot/directive, safe.stop/directive, knowledge.remember/local, knowledge.forget/local, fight.state/directive, fight.plan/local, fight.estimate/local, tap.interactive/directive, ui.tap/directive, ui.icons/directive, shop.buy/directive, ui.close_window/directive, ui.accept_window/directive, ui.press_escape/directive
@@ -89,9 +125,18 @@ The initial installer uses source revision `f383f5d` plus the accompanying Windo
 - Pill says running but nothing moves: check for "AI running - waiting for the first step" and "[ai] attached to brain daemon" vs "fell back to per-instance children" in AI console
 
 ## 10. Tests and self-checks
+
+To reproduce the default Linux package checks, run these commands from the repository root with Python 3.11. The fixture step retrieves the pinned public test inputs. Once those inputs are available locally, the package suites can run offline.
+
+```sh
+python -m pip install -r requirements-gate.txt
+python tools/prepare_gate_fixtures.py --artifacts --fetch
+python dofus-network/tools/gate.py --strict --skip-regression
+```
+
 - Bundle selftest: `DofusFarm.exe --bundle-selftest`, read bundle-selftest.txt
 - AI status selftest: `DofusFarm.exe --ai-status-selftest`; outputs: idle form "AI stopped - last step 42", running form "AI running - step 42 - hdv.list advanced (model)", no log "AI idle", first step "AI running - waiting for the first step"
-- Relay tests: `cd scripts && go test dofus-net-proxy.go dofus_net_proxy_bench_test.go dofus_net_proxy_equiv_test.go dofus_net_proxy_relay_test.go`
+- Relay tests: `cd scripts && go test ./...`
 - Agent offline (no game, no network, no torch): `cd dofus-network && python -m agent.regression && python -m advisor selftest`
 - Old gate removed 2026-10-25: `agent.smoke_verifier`, `agent.selftest`, `networkhealth.selftest` no longer exist; replaced by `agent.regression` (loop/verifier contract + 31-tool vocabulary + combat/data suites + C# host compile + Kaggle mirror drift) and `advisor selftest` (91 checks)
 

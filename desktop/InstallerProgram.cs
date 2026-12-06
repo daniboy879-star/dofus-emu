@@ -79,9 +79,9 @@ namespace DofusStandaloneSetup
             return null;
         }
 
-        public static string ResolveDefaultInstallPath()
+        internal static string RegisteredInstallPath()
         {
-            string found =
+            return
                 RegistryInstallPath(Registry.CurrentUser, @"Software\DofusFarm",
                                     "InstallPath")
                 ?? RegistryInstallPath(
@@ -92,15 +92,15 @@ namespace DofusStandaloneSetup
                     Registry.LocalMachine,
                     @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DofusTouchFarm",
                     "InstallLocation");
+        }
+
+        public static string ResolveDefaultInstallPath()
+        {
+            string found = RegisteredInstallPath();
             if (found != null) return found;
 
-            // 4. Default: Program Files\DofusFarm
-
-            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-
-            if (string.IsNullOrEmpty(pf)) pf = @"C:\Program Files";
-
-            return Path.Combine(pf, "DofusFarm");
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                "Programs", "DofusFarm");
 
         }
 
@@ -145,13 +145,14 @@ namespace DofusStandaloneSetup
 
             string tempStageDir = Path.Combine(Path.GetTempPath(), "DofusSetup_" + Guid.NewGuid().ToString("N"));
 
+            bool isSilent = false;
             try
 
             {
 
                 string targetPath = ResolveDefaultInstallPath();
 
-                bool isSilent = false;
+
 
 
 
@@ -237,7 +238,9 @@ namespace DofusStandaloneSetup
 
             {
 
-                MessageBox.Show("Setup Error: " + ex.Message, "Dofus Touch Farm Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Environment.ExitCode = 1;
+                if (isSilent) Console.Error.WriteLine(ex.Message);
+                else MessageBox.Show("Setup Error: " + ex.Message, "Dofus Touch Farm Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
             }
 
@@ -249,7 +252,7 @@ namespace DofusStandaloneSetup
 
                 {
 
-                    try { FarmEngine.ForceDeleteDirectory(tempStageDir); } catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
+                    try { Directory.Delete(tempStageDir, true); } catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
 
                 }
 

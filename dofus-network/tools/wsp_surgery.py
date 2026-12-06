@@ -140,7 +140,8 @@ def initialize(folder, source):
     assert_unused_source(source, ws.EDITS_DIR)
     base = ws.export_manifest()
     pin = json.loads(ws.PROVENANCE_PATH.read_text(encoding="utf-8"))
-    if base["base"]["sha256"] != pin["base"]["onnx_sha256"] or not ws.check_pin()["match"]:
+    pinned_model = (pin.get("base") or {}).get("onnx_sha256") or pin.get("manifest_sha256")
+    if base["base"]["sha256"] != pinned_model or not ws.check_pin()["match"]:
         raise ValueError("baseline provenance mismatch")
     folder.mkdir(exist_ok=False)
     split_episodes(source, folder)

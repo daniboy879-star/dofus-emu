@@ -49,6 +49,7 @@ _TOOL_NAME = "gate-witness"
 _RECORDS: Dict[str, Dict[str, Set[str]]] = {}
 _ACTIVE: Optional[str] = None
 _CUR: Optional[Dict[str, Set[str]]] = None
+_NESTED = 0
 _HOOK_INSTALLED = False
 _MONITORING = False
 _PROFILING = False
@@ -65,8 +66,9 @@ def _on_start(code, offset) -> None:  # noqa: ARG001 - event signature
 
 def _on_profile(frame, event, arg) -> None:  # noqa: ARG001 - profile API signature
     """Python 3.11 call events provide real execution evidence, never source mentions."""
-    if event == "call" and _CUR is not None:
-        _CUR["exec"].add(frame.f_code.co_filename)
+    cur = _CUR
+    if event == "call" and cur is not None:
+        cur["exec"].add(frame.f_code.co_filename)
 
 
 def _profile_conflict() -> Optional[str]:
@@ -140,8 +142,11 @@ def install() -> bool:
 
 def start(name: str) -> None:
     """Begin recording `name`. Nested calls keep the outer name, which is what `_run_test` wants."""
-    global _ACTIVE, _CUR, _PROFILING, _PROFILE_OWNER, _ERROR
-    if not available() or _ACTIVE is not None:
+    global _ACTIVE, _CUR, _NESTED, _PROFILING, _PROFILE_OWNER, _ERROR
+    if not available():
+        return
+    if _ACTIVE is not None:
+        _NESTED += 1
         return
     if _PROFILING:
         conflict = _profile_conflict()
@@ -167,15 +172,18 @@ def start(name: str) -> None:
 
 
 def stop() -> None:
-    global _ACTIVE, _CUR, _PROFILING, _PROFILE_OWNER, _ERROR
+    global _ACTIVE, _CUR, _NESTED, _PROFILING, _PROFILE_OWNER, _ERROR
     if _ACTIVE is None:
+        return
+    if _NESTED:
+        _NESTED -= 1
         return
     _ACTIVE = None
     _CUR = None
     if _MONITORING:
         sys.monitoring.set_events(_TOOL_ID, 0)
         return
-    if ((_PROFILE_OWNER == threading.get_ident() and sys.getprofile() is _on_profile)
+    if ((_PROFILE_OWNER == threading.get_ident() and sys.getprofile() is not _on_profile)
             or threading.getprofile() is not _on_profile):
         _PROFILING = False
         _ERROR = "sys.setprofile witness was replaced while recording"

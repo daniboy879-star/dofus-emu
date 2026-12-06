@@ -5,6 +5,7 @@ catch incomplete source moves and broken installer resource contracts before
 the native toolchains are needed.
 """
 
+import os
 from pathlib import Path
 import re
 import unittest
@@ -43,11 +44,12 @@ class BuildLayoutTests(unittest.TestCase):
                 self.assertTrue(sources)
                 self.assertEqual(len(sources), len(set(sources)))
                 for source in sources:
-                    path = DESKTOP / source
+                    # MSBuild accepts backslashes and linked sources outside desktop/.
+                    # Normalize lexically so an insensitive filesystem cannot fix casing.
+                    path = Path(os.path.normpath(DESKTOP / source.replace("\\", "/")))
                     self.assertTrue(path.is_file(), source)
-                    # Exists() alone cannot catch spelling drift on Windows.
-                    parent = DESKTOP
-                    for part in Path(source).parts:
+                    parent = ROOT
+                    for part in path.relative_to(ROOT).parts:
                         self.assertIn(part, {p.name for p in parent.iterdir()}, source)
                         parent = parent / part
 

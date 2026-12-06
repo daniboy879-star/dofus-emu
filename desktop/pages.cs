@@ -365,7 +365,7 @@ namespace DofusFarm.UI
             Controls.Add(UiKit.Button("Install folder", 0, y, 130, Color.FromArgb(51, 65, 85), delegate { OpenPath(_baseDir); }));
             Controls.Add(UiKit.Button("Trajectories", 140, y, 130, Color.FromArgb(51, 65, 85), delegate
             {
-                OpenPath(Path.Combine(_baseDir, "dofus-network", "trajectories"));
+                OpenPath(PlatformPaths.TrajectoriesDirectory);
             }));
             Controls.Add(UiKit.Button("Models", 280, y, 110, Color.FromArgb(51, 65, 85), delegate
             {
@@ -373,7 +373,7 @@ namespace DofusFarm.UI
             }));
             Controls.Add(UiKit.Button("App data", 400, y, 110, Color.FromArgb(51, 65, 85), delegate
             {
-                OpenPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DofusFarm"));
+                OpenPath(PlatformPaths.AppDataRoot);
             }));
             y += 48;
 
@@ -1015,7 +1015,7 @@ namespace DofusFarm.UI
             {
                 try
                 {
-                    string dir = Path.Combine(_baseDir, "dofus-network", "trajectories");
+                    string dir = PlatformPaths.TrajectoriesDirectory;
                     if (Directory.Exists(dir)) PlatformPaths.OpenInFileManager(dir);
                 }
                 catch (Exception ex) { Debug.WriteLine("[WARN] LogsPage.OpenFolder: " + ex.Message); }
@@ -1094,9 +1094,7 @@ namespace DofusFarm.UI
         public void Reload()
         {
             string appLog = Tail(Path.Combine(_baseDir, "DofusFarm.log"), 260);
-            string aiLog = Tail(Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DofusFarm", "autopilot.jsonl"), 80);
+            string aiLog = Tail(AiPanel.StepLogFor(null), 80);
             if (_app.Text != appLog)
             {
                 _app.Text = appLog;

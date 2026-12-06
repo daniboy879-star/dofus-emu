@@ -1560,8 +1560,25 @@
 
             openFight: function() {
                 const s = this.session;
-                s._pre = _agentSnapshot();
+                try {
+                    s._pre = (typeof window.__agentSnapshot === 'function')
+                        ? window.__agentSnapshot() : null;
+                } catch (ePre) { s._pre = null; }
                 s._monsters = this.countMonsters();
+                // Fighters may not be registered with the actor manager yet
+                // when Starting arrives (measured live: the count read 0 for
+                // a fought monster, so a won fight recorded no kills).
+                // Recount once the board is up.
+                try {
+                    const selfRef = this;
+                    setTimeout(function() {
+                        try {
+                            if (!selfRef.session._monsters) {
+                                selfRef.session._monsters = selfRef.countMonsters();
+                            }
+                        } catch (eRecount) {}
+                    }, 800);
+                } catch (eCount) {}
                 // Stamped so closeFight can tell this fight's verdict from a stale one:
                 // `__agentLastFightEnd` is only overwritten when a fight ends, so an
                 // abandoned fight would otherwise inherit the previous fight's result.
@@ -1572,7 +1589,11 @@
                 const s = this.session;
                 s.fights += 1;
                 const pre = s._pre;
-                const post = _agentSnapshot();
+                let post = null;
+                try {
+                    post = (typeof window.__agentSnapshot === 'function')
+                        ? window.__agentSnapshot() : null;
+                } catch (ePost) { post = null; }
                 s._pre = null;
 
                 let xpGain = null;
@@ -1602,7 +1623,20 @@
                 // alive still paid 518 xp, so a loss was counted as a win (session reported
                 // "fights 2, wins 2" with one real victory). Every win rate the farm loop
                 // reports was inflated by exactly those fights.
-                const monsters = s._monsters || 0;
+                let monsters = s._monsters || 0;
+                if (!monsters) {
+                    // Fall back to the end message's own results: dead entries
+                    // that are not this character are the monsters it killed.
+                    try {
+                        const endRec = window.__agentLastFightEnd;
+                        if (endRec && Object.prototype.toString.call(endRec.results) === '[object Array]') {
+                            for (let mi = 0; mi < endRec.results.length; mi++) {
+                                const mr = endRec.results[mi] || {};
+                                if (String(mr.id) !== String(endRec.my_id) && mr.alive === false) monsters += 1;
+                            }
+                        }
+                    } catch (eMon) {}
+                }
                 let verdict = null;
                 try {
                     const end = window.__agentLastFightEnd;
@@ -1611,6 +1645,24 @@
                         verdict = end.won;
                     }
                 } catch (eV) {}
+                if (xpGain == null || kamasGain == null) {
+                    // The experience/kamas packets can land after GameFightEnd,
+                    // which makes both deltas read zero here; the end message
+                    // itself carries this fighter's xp/kamas in its results.
+                    try {
+                        const endNow = window.__agentLastFightEnd;
+                        if (endNow && endNow.my_id != null
+                                && Object.prototype.toString.call(endNow.results) === '[object Array]') {
+                            for (let ei = 0; ei < endNow.results.length; ei++) {
+                                const erow = endNow.results[ei] || {};
+                                if (String(erow.id) !== String(endNow.my_id)) continue;
+                                if (xpGain == null && erow.xp != null) xpGain = Number(erow.xp);
+                                if (kamasGain == null && erow.kamas != null) kamasGain = Number(erow.kamas);
+                                break;
+                            }
+                        }
+                    } catch (eXp) {}
+                }
                 if (verdict === null) verdict = (xpGain != null && xpGain > 0);
                 if (verdict) {
                     s.wins += 1;
@@ -2545,6 +2597,19 @@
                             });
                         }
                         const msgFightId = msg && (msg.fightId != null ? msg.fightId : msg.fightID);
+                        // Per-field guards: one failing enrichment must not lose
+                        // the verdict record itself (measured: bare _challenges()
+                        // here was out of scope and took the whole record with it).
+                        let endChallenges = null;
+                        let endBattleLog = null;
+                        try {
+                            endChallenges = (typeof window.__agentChallengeList === 'function')
+                                ? window.__agentChallengeList() : null;
+                        } catch (eCh) {}
+                        try {
+                            endBattleLog = (typeof window.__agentBattleLog === 'function')
+                                ? window.__agentBattleLog(800) : null;
+                        } catch (eBl) {}
                         window.__agentLastFightEnd = {
                             at: Date.now(),
                             fight_id: msgFightId != null ? Number(msgFightId) : liveFightId,
@@ -2555,8 +2620,8 @@
                             keys: msg ? Object.keys(msg).slice(0, 16) : [],
                             // The challenge verdicts are resolved during the fight,
                             // not by this message; read the map the hooks filled.
-                            challenges: _challenges(),
-                            battle_log: _battleLog(800)
+                            challenges: endChallenges,
+                            battle_log: endBattleLog
                         };
                     } catch (eEnd) {}
                     self.state.inFight = false;
@@ -3830,8 +3895,7 @@
         // creates a guest, and the window only needs one press -- so press it the
         // way the accept button does: `_canceled = false` then `close()`, which
         // runs the same close handler (setValue('guestAgreement', ...) + onValidate).
-        // The host's localStorage hook then posts GUEST_ACCOUNT_PERSIST, so the new
-        // login reaches accounts.txt for this slot with nothing else changed.
+        // The visitor session belongs to this browser profile.
         const _agentGuestRegister = function() {
             let ls = null;
             try { ls = window.gui && window.gui.loginScreen; } catch (e) { ls = null; }
@@ -5338,6 +5402,13 @@
         // "the bot moved because it was standing on cell 402 at 120 HP with a
         // fight open". Cheap: one object build, no DOM walk.
         window.__agentSnapshot = _agentSnapshot;
+        // The FarmBot block above is a separate scope: its calls to
+        // _agentSnapshot/_challenges/_battleLog by bare name threw
+        // ReferenceError at every fight end (measured live: session counters
+        // frozen, last_fight_end null). Expose them beside the snapshot so
+        // out-of-scope callers go through window, like __agentSnapshot does.
+        window.__agentChallengeList = _challenges;
+        window.__agentBattleLog = _battleLog;
 
         // ------------------------------------------------------------------
         // __DofusRecorder — log everything a human does.
@@ -8591,6 +8662,10 @@
                 }
                 return _agentResult(started, {
                     auto_fight: started,
+                    // With no monster or resource named, this only arms the
+                    // auto-fighter; engaging groups is the caller's loop
+                    // (measured: the character idled beside three groups).
+                    armed_only: !(args && args.resource),
                     harvest: harvest,
                     requested: args || null,
                     session: s,
@@ -13589,31 +13664,5 @@
     // menuBar.computeMinimumSize. The guard in the bundle now checks menuBar too;
     // nothing should fake that object into existence.
 
-    // 21. Visitor Account Persistence Hook (accounts.txt bridge)
-    try {
-        if (typeof window !== 'undefined' && window.localStorage) {
-            const _origSetItem = window.localStorage.setItem;
-            // Per page, not per storage write: see the post below for why the pair decides.
-            let _lastPersistedGuest = null;
-            window.localStorage.setItem = function(k, v) {
-                try {
-                    if (k === 'dofus.1' && v && window.chrome && window.chrome.webview) {
-                        const parsed = JSON.parse(v);
-                        const g = parsed && parsed['all#guestAccount'];
-                        if (g && g.login && g.password
-                            && (g.login + '|' + g.password) !== _lastPersistedGuest) {
-                            _lastPersistedGuest = g.login + '|' + g.password;
-                            window.chrome.webview.postMessage({
-                                type: 'GUEST_ACCOUNT_PERSIST',
-                                login: g.login,
-                                password: g.password
-                            });
-                        }
-                    }
-                } catch(e) {}
-                return _origSetItem.apply(this, arguments);
-            };
-        }
-    } catch(e) {}
 
 })();

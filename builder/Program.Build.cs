@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace DofusBuild
@@ -291,43 +292,43 @@ namespace DofusBuild
                 || p.EndsWith("/models/verifier_head.pt", StringComparison.OrdinalIgnoreCase);
         }
 
-        // The installer is the artifact that leaves this machine. Measured 2026-11-03 with
-        // tools/payload_audit.py --gate against the built setup.exe: the payload carried 21
-        // `login:password` lines from accounts.txt and a 44-character WireGuard PrivateKey in three
-        // files (wgcf-profile.conf, wireproxy.conf, wireproxy.runtime.conf), plus a WARP account
-        // token, license key and private key in wgcf-account.toml. Anything that crosses the wire
-        // there is handed to every installed copy -- and every installed copy then runs one shared
-        // tunnel identity, which is a defect even if the key were throwaway. So ship the format and
-        // never the values, and put wgcf.exe back in the payload: the shipped start-network.bat
-        // tells the operator to run bin/warp/wgcf.exe to enroll, and the builder was excluding
-        // that very tool, so the documented recovery path could not exist on an installed copy.
-        static void WriteAccountsTemplate(string source, string target)
+        // The artifact reader uses this same policy to verify the produced installer.
+        static Regex privatePayloadPaths;
+
+        static bool IsPrivatePayloadPath(string path)
         {
-            List<string> kept = new List<string>();
-            foreach (string line in File.ReadAllLines(source))
+            if (privatePayloadPaths == null)
             {
-                string trimmed = line.Trim();
-                if (trimmed.Length == 0 || trimmed.StartsWith("#")) kept.Add(line);
+                var rules = new List<string>();
+                foreach (string line in File.ReadAllLines(Path.Combine(RepoRoot, "tools", "private-payload.patterns")))
+                {
+                    string rule = line.Trim();
+                    if (rule.Length == 0 || rule.StartsWith("#")) continue;
+                    bool directory = rule.EndsWith("/", StringComparison.Ordinal);
+                    string pattern = Regex.Escape(rule.TrimEnd('/')).Replace(@"\*", "[^/]*");
+                    rules.Add(pattern + (directory ? "(?:/|$)" : "$"));
+                }
+                privatePayloadPaths = new Regex("(?:^|/)(?:" + string.Join("|", rules.ToArray()) + ")",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             }
-            kept.Add("# one account per line as name:password - the installer ships no credentials,");
-            kept.Add("# so an installed copy starts empty and the operator adds their own.");
-            File.WriteAllLines(target, kept.ToArray());
+            string root = RepoRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) path = path.Substring(root.Length);
+            return privatePayloadPaths.IsMatch(path.Replace('\\', '/'));
         }
 
-        static void WriteTunnelTemplate(string source, string target)
+        static void PreparePrivatePayload(string stageDir)
         {
-            string[] secretKeys = new string[] { "privatekey", "address", "publickey", "endpoint", "presets" };
-            List<string> lines = new List<string>();
-            foreach (string raw in File.ReadAllLines(source))
+            // Apply the private-data policy to every staging path, including native
+            // runtimes and optional assets that do not use the Python file filters.
+            foreach (string file in Directory.GetFiles(stageDir, "*", SearchOption.AllDirectories))
             {
-                int eq = raw.IndexOf('=');
-                string head = eq < 0 ? "" : raw.Substring(0, eq).Trim().ToLowerInvariant().Replace("_", string.Empty).Replace(" ", string.Empty);
-                if (eq >= 0 && Array.IndexOf(secretKeys, head) >= 0)
-                    lines.Add(raw.Substring(0, eq).TrimEnd() + " = PLACEHOLDER_RUN_BIN_WARP_WGCF_EXE_REGISTER_AND_GENERATE");
-                else
-                    lines.Add(raw);
+                string relative = file.Substring(stageDir.Length + 1);
+                if (IsPrivatePayloadPath(relative)) File.Delete(file);
             }
-            File.WriteAllLines(target, lines.ToArray());
+            // These three legacy entry names remain valid. Empty means application
+            // defaults. In particular, comments from a private file are never copied.
+            foreach (string config in new[] { "accounts.txt", "network.ini", "proxies.txt" })
+                File.WriteAllText(Path.Combine(stageDir, config), string.Empty);
         }
 
         // The combat grid ranker is a JAX graph, and the interpreter that ships inside
@@ -361,7 +362,8 @@ namespace DofusBuild
         static bool SkipDevPayload(string path)
         {
             string p = path.Replace('\\', '/');
-            return p.IndexOf("/data/transitions", StringComparison.OrdinalIgnoreCase) >= 0
+            return IsPrivatePayloadPath(p)
+                || p.IndexOf("/data/transitions", StringComparison.OrdinalIgnoreCase) >= 0
                 || p.IndexOf("/data/entity_pointer", StringComparison.OrdinalIgnoreCase) >= 0
                 || p.IndexOf("/data/combat_grid", StringComparison.OrdinalIgnoreCase) >= 0
                 || (p.IndexOf("/models/combat_grid", StringComparison.OrdinalIgnoreCase) >= 0 && !RuntimeHasJax())
@@ -434,24 +436,14 @@ namespace DofusBuild
                 // it was trying to pin (+14 B observed per render/build round), so the tagged
                 // value could never settle. Nothing on an installed machine reads it.
                 || p.EndsWith("/data/doc_facts_history.json", StringComparison.OrdinalIgnoreCase)
-                // Learned weights, moved to the opt-in tier on 2026-11-03 (owner's call). Measured
-                // in-zip: command_encoder_int8.onnx 22.0 MB, encoder30_v15/encoder_int8.onnx
-                // 21.9 MB, lexical_policy/policy.joblib 3.7 MB, tool_policy.onnx 0.18 MB,
-                // verifier_head.onnx 0.05 MB -- 47.8 MB, 45.5% of a 100.1 MiB setup.exe, for three
-                // paths that are off by default (`--policy rule`, command_shadow="off", and the
-                // lexical policy behind DOFUS_LEARNED_COMMAND_MODEL). Their wheels move with them:
-                // onnxruntime 43 MB, scikit-learn 29 MB, tokenizers 7.9 MB, joblib 1.3 MB as
-                // measured in this repo's runtime. An installed copy keeps the code and can load
-                // a weight the user copies in, but no longer carries graphs nobody asked to run;
-                // the repo keeps all five. The small configs beside them (command_onnx.json,
-                // policy.json, tokenizer.json) still ship, so a copied-in graph resolves.
+                // The command encoders, lexical policy and verifier belong to the optional tier.
+                // The desktop CPU preview loads tool_policy.onnx and its metadata from models/.
                 || p.EndsWith("/models/command_encoder30/command_encoder_int8.onnx",
                               StringComparison.OrdinalIgnoreCase)
                 || p.EndsWith("/models/encoder30_v15/encoder_int8.onnx",
                               StringComparison.OrdinalIgnoreCase)
                 || p.EndsWith("/models/lexical_policy/policy.joblib",
                               StringComparison.OrdinalIgnoreCase)
-                || p.EndsWith("/models/tool_policy.onnx", StringComparison.OrdinalIgnoreCase)
                 || p.EndsWith("/models/verifier_head.onnx", StringComparison.OrdinalIgnoreCase)
                 // Retired artifacts, kept so `agent/weight_space.py restore` can put one back.
                 // Measured 2026-11-13: models/backups was 8 files / 1.05 MiB compressed (retired
@@ -582,7 +574,7 @@ namespace DofusBuild
                         File.Copy(f, Path.Combine(stageBin, Path.GetFileName(f)), true);
                 }
 
-                foreach (string b in new[] { "DofusFarm.exe", "uninstall.exe", "dofus-net-proxy.exe", "proxies.txt", "accounts.txt", "network.ini", @"tools\patch-rules.txt", "app_icon.ico", "installer_icon.ico", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll" })
+                foreach (string b in new[] { "DofusFarm.exe", "uninstall.exe", "dofus-net-proxy.exe", @"tools\patch-rules.txt", "app_icon.ico", "installer_icon.ico", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll" })
                 {
                     string p = Path.Combine(RepoRoot, b);
                     if (!File.Exists(p)) p = Path.Combine(RepoRoot, "scripts", b);
@@ -593,56 +585,22 @@ namespace DofusBuild
                         string destDir = Path.GetDirectoryName(dest);
                         if (!string.IsNullOrEmpty(destDir) && !Directory.Exists(destDir))
                             Directory.CreateDirectory(destDir);
-                        if (string.Equals(b, "accounts.txt", StringComparison.OrdinalIgnoreCase))
-                        {
-                            WriteAccountsTemplate(p, dest);
-                            Console.WriteLine("  [OK] accounts.txt staged as a comment-only template (no credentials)");
-                            continue;
-                        }
                         File.Copy(p, dest, true);
                     }
                 }
 
-                string repoWarp = Path.Combine(RepoRoot, @"bin\warp");
+                string repoWarp = Path.Combine(RepoRoot, "bin", "warp");
                 if (Directory.Exists(repoWarp))
                 {
-                    string stageWarp = Path.Combine(stageDir, @"bin\warp");
+                    string stageWarp = Path.Combine(stageDir, "bin", "warp");
                     Directory.CreateDirectory(stageWarp);
-                    foreach (string wf in Directory.GetFiles(repoWarp))
+                    foreach (string tool in new[] { "wgcf.exe", "wireproxy.exe" })
                     {
-                        // The host uses wireproxy for the local tunnel and keeps
-                        // wgcf for regenerating its config. warp-plus is a separate
-                        // VPN client that no Windows code path starts; it was 20 MB
-                        // of dead payload. It remains in the repo.
-                        string leafName = Path.GetFileName(wf);
-                        if (string.Equals(leafName, "warp-plus.exe", StringComparison.OrdinalIgnoreCase))
-                            continue;
-                        // wireproxy.log is this box's tunnel log (118,043 B measured
-                        // 2026-11-13) and it was the only .log the payload audit still
-                        // found in the artifact. The bin/ tree was the one staging loop
-                        // that never consulted SkipDevPayload, so the suffix rules that
-                        // keep dev droppings out everywhere else did not apply here.
-                        if (leafName.EndsWith(".log", StringComparison.OrdinalIgnoreCase)
-                            || leafName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
-                            continue;
-                        if (string.Equals(leafName, "wgcf-account.toml", StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(leafName, "wgcf-profile.conf", StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(leafName, "wireproxy.conf", StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(leafName, "wireproxy.runtime.conf", StringComparison.OrdinalIgnoreCase))
-                        {
-                            Console.WriteLine("  [OK] kept " + leafName + " out of the payload: it holds this machine's tunnel keys");
-                            continue;
-                        }
-                        if (string.Equals(leafName, "wgcf.exe", StringComparison.OrdinalIgnoreCase))
-                            Console.WriteLine("  [OK] shipping wgcf.exe: start-network.bat tells the operator to run it to enroll");
-                        File.Copy(wf, Path.Combine(stageWarp, leafName), true);
+                        string file = Path.Combine(repoWarp, tool);
+                        if (File.Exists(file)) File.Copy(file, Path.Combine(stageWarp, tool), true);
                     }
-                    string tunnelSource = Path.Combine(repoWarp, "wireproxy.conf");
-                    if (File.Exists(tunnelSource))
-                    {
-                        WriteTunnelTemplate(tunnelSource, Path.Combine(stageWarp, "wireproxy.conf.template"));
-                        Console.WriteLine("  [OK] wrote bin/warp/wireproxy.conf.template (placeholders, no keys)");
-                    }
+                    File.WriteAllText(Path.Combine(stageWarp, "wireproxy.conf.template"),
+                        "# Set up your own wireproxy.conf with the enrollment instructions in start-network.bat.\n");
                 }
 
                 string repoWebView2Boot = Path.Combine(RepoRoot, @"bin\webview2");
@@ -793,32 +751,24 @@ namespace DofusBuild
                     }
                 }
 
-                // requirements.txt is the installed app's only source of Python packages: site-packages
-                // never crosses the installer, so whatever pip cannot fetch from this list is a feature
-                // that does not work after install. The builder used to write a hardcoded four-line file
-                // (torch/transformers/safetensors) while the shipped code also imports numpy,
-                // onnxruntime, tokenizers, scikit-learn, joblib and requests -- measured with
-                // tools/shipped_deps.py over the import closure of the real entry points, which is now
-                // the single source of truth. Ship the repo's file; only invent the old list if it is gone.
+                // The standard installer uses this file to install the CPU preview dependencies.
                 string reqPath = Path.Combine(stageDir, "requirements.txt");
                 string repoReq = Path.Combine(RepoRoot, "requirements.txt");
-                if (File.Exists(repoReq))
+                if (!File.Exists(repoReq))
                 {
-                    File.Copy(repoReq, reqPath, true);
-                    int reqCount = 0;
-                    foreach (string line in File.ReadAllLines(repoReq))
-                    {
-                        string trimmed = line.Trim();
-                        if (trimmed.Length > 0 && !trimmed.StartsWith("#")) reqCount++;
-                    }
-                    Console.WriteLine("  [OK] requirements.txt from the repo (" + reqCount +
-                        " distributions, derived from the import closure; the header comments are" +
-                        " documentation, not packages)");
+                    Console.Error.WriteLine("  [ERROR] Missing root requirements.txt for the installed Python runtime.");
+                    return false;
                 }
-                else
+                File.Copy(repoReq, reqPath, true);
+                foreach (string filename in new[] { "tool_policy.onnx", "tool_policy.json",
+                    "tool_policy_hidden.onnx", "tool_policy_probe.json", "tool_policy_sae.json" })
                 {
-                    File.WriteAllText(reqPath, "torch>=2.0.0\r\ntransformers>=4.48.0\r\nsafetensors>=0.4.0\r\n");
-                    Console.WriteLine("  [WARN] repo requirements.txt missing; wrote the fallback list");
+                    string modelPath = Path.Combine(stageDir, "dofus-network", "models", filename);
+                    if (!File.Exists(modelPath) || new FileInfo(modelPath).Length == 0)
+                    {
+                        Console.Error.WriteLine("  [ERROR] Missing CPU preview asset in release payload: " + filename);
+                        return false;
+                    }
                 }
 
                 // The optional AI tier (torch, transformers, safetensors: 617.4 MB installed,
@@ -860,6 +810,7 @@ namespace DofusBuild
                     }
                 }
                 if (File.Exists(payloadZip)) File.Delete(payloadZip);
+                PreparePrivatePayload(stageDir);
                 // Empty folders left behind in the stage ride along as zero-byte zip entries:
                 // 16 of them in the 2026-11-03 audit (dofus-network/docs, kaggle, trajectories,
                 // benchmarks, colab, data/commands -- the excluded trees, whose contents the skip

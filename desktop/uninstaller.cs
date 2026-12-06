@@ -1,3 +1,5 @@
+using DofusFarm.Installation;
+using System.Runtime.InteropServices;
 using System;
 using System.Diagnostics;
 using System.Drawing;
@@ -26,16 +28,16 @@ namespace DofusUninstall
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
+            bool isQuiet = false;
             try
             {
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+                string baseDir = Path.TrimEndingDirectorySeparator(AppDomain.CurrentDomain.BaseDirectory);
                 string exePath = Environment.ProcessPath ?? Application.ExecutablePath;
                 string tempDir = Path.GetTempPath();
 
                 bool noRespawn = false;
                 int waitForPid = 0;
                 string targetDir = baseDir;
-                bool isQuiet = false;
                 bool isForce = false;
 
                 if (args != null)
@@ -65,23 +67,25 @@ namespace DofusUninstall
                     }
                 }
 
-                if (!noRespawn && !exePath.StartsWith(tempDir, StringComparison.OrdinalIgnoreCase))
+                string registered = Registry.GetValue(@"HKEY_CURRENT_USER\Software\DofusFarm", "InstallPath", null) as string;
+                if (!SamePath(registered, targetDir))
+                    throw new IOException("This folder is not the registered Dofus Farm installation for this Windows account.");
+
+                if (!noRespawn)
                 {
                     int currentPid = Process.GetCurrentProcess().Id;
-                    string tempExe = Path.Combine(tempDir, "dofus_uninstall_" + currentPid + ".exe");
+                    string tempExe = Path.Combine(tempDir, "dofus_uninstall_" + Guid.NewGuid().ToString("N") + ".exe");
                     try
                     {
-                        File.Copy(exePath, tempExe, true);
-                        string forwardArgs = string.Format("-WaitForPid {0} -InstallDir \"{1}\" {2} -NoRespawn",
-                            currentPid,
-                            baseDir,
-                            args != null ? string.Join(" ", args) : "");
-                        ProcessStartInfo psiRestart = new ProcessStartInfo
-                        {
-                            FileName = tempExe,
-                            Arguments = forwardArgs,
-                            UseShellExecute = false
-                        };
+                        File.Copy(exePath, tempExe, false);
+                        var psiRestart = new ProcessStartInfo { FileName = tempExe, UseShellExecute = false };
+                        psiRestart.ArgumentList.Add("-WaitForPid");
+                        psiRestart.ArgumentList.Add(currentPid.ToString());
+                        psiRestart.ArgumentList.Add("-InstallDir");
+                        psiRestart.ArgumentList.Add(targetDir);
+                        psiRestart.ArgumentList.Add("-NoRespawn");
+                        if (isQuiet) psiRestart.ArgumentList.Add("/quiet");
+                        if (isForce) psiRestart.ArgumentList.Add("/force");
                         Process.Start(psiRestart);
                         return;
                     }
@@ -102,307 +106,124 @@ namespace DofusUninstall
                     // Delay after waiting for the parent process to exit, giving the OS time to release resources.
                 }
 
-                if (string.IsNullOrEmpty(targetDir) || targetDir.StartsWith(tempDir, StringComparison.OrdinalIgnoreCase))
-                {
-                    try
-                    {
-                        using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\DofusFarm"))
-                        {
-                            if (k != null)
-                            {
-                                object val = k.GetValue("InstallPath");
-                                if (val != null) targetDir = val.ToString().TrimEnd('\\');
-                            }
-                        }
-                    }
-                    catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-                }
-
-                if (!string.IsNullOrEmpty(targetDir) && (File.Exists(Path.Combine(targetDir, @"desktop\MainForm.cs")) || File.Exists(Path.Combine(targetDir, @"builder\Program.cs"))))
-                {
-                    targetDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "DofusFarm");
-                }
-
                 if (isQuiet || isForce)
                 {
-                    RunUninstallSteps(targetDir, exePath, tempDir, noRespawn, isForce, null);
+                    RunUninstallSteps(targetDir, null);
                 }
                 else
                 {
-                    Application.Run(new UninstallForm(targetDir, exePath, tempDir, noRespawn, isForce));
+                    Application.Run(new UninstallForm(targetDir));
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Uninstallation Error: " + ex.Message, "Dofus Touch Farm Uninstall", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Environment.ExitCode = 1;
+                if (isQuiet) Console.Error.WriteLine(ex.Message);
+                else MessageBox.Show("Uninstallation Error: " + ex.Message, "Dofus Touch Farm Uninstall", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                string executable = Environment.ProcessPath;
+                if (!string.IsNullOrEmpty(executable) && SamePath(Path.GetDirectoryName(executable), Path.GetTempPath()))
+                {
+                    string name = Path.GetFileNameWithoutExtension(executable);
+                    if (name.StartsWith("dofus_uninstall_", StringComparison.OrdinalIgnoreCase) &&
+                        Guid.TryParseExact(name.Substring("dofus_uninstall_".Length), "N", out _))
+                        RetireTemporaryCopy(executable);
+                }
             }
         }
 
-        public static void RunUninstallSteps(string targetDir, string exePath, string tempDir, bool noRespawn, bool isForce, Action<int, string> onProgress)
+        static bool SamePath(string left, string right)
         {
-            if (onProgress != null) onProgress(10, "Stopping active game instances and network proxies...");
-            KillProcesses(new[] { "qemu-system-x86_64", "emulator", "dofus-net-proxy", "DofusFarm", "adb", "msedgewebview2" }, targetDir);
-            Thread.Sleep(1200);
-            // Delay after killing processes to allow them to fully terminate and release file locks.
-
-            if (onProgress != null) onProgress(35, "Removing Android virtual disks, snapshots, and caches...");
-            string userProfile = Environment.GetEnvironmentVariable("USERPROFILE");
-            if (string.IsNullOrEmpty(userProfile)) userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string avdHome = Path.Combine(userProfile, @".android\avd");
-            if (Directory.Exists(avdHome))
-            {
-                foreach (string d in Directory.GetDirectories(avdHome))
-                {
-                    string dirName = Path.GetFileName(d);
-                    if (dirName.EndsWith(".avd", StringComparison.OrdinalIgnoreCase))
-                    {
-                        string baseName = dirName.Substring(0, dirName.Length - 4);
-                        if (baseName.StartsWith("dofus-", StringComparison.OrdinalIgnoreCase))
-                        {
-                            SafeDeleteDirectory(d);
-                        }
-                    }
-                }
-                foreach (string f in Directory.GetFiles(avdHome))
-                {
-                    string fileName = Path.GetFileName(f);
-                    if (fileName.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
-                    {
-                        string baseName = fileName.Substring(0, fileName.Length - 4);
-                        if (baseName.StartsWith("dofus-", StringComparison.OrdinalIgnoreCase))
-                        {
-                            try { File.SetAttributes(f, FileAttributes.Normal); File.Delete(f); } catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-                        }
-                    }
-                }
-            }
-
-            string androidCache = Path.Combine(userProfile, @".android\cache");
-            if (Directory.Exists(androidCache))
-            {
-                try { Directory.Delete(androidCache, true); } catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-            }
-
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string wvDataDir = Path.Combine(localAppData, "DofusFarm");
-            if (Directory.Exists(wvDataDir))
-            {
-                SafeDeleteDirectory(wvDataDir);
-            }
-
-            try
-            {
-                foreach (string d in Directory.GetDirectories(tempDir, "DofusSetup_*"))
-                {
-                    try { Directory.Delete(d, true); } catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-                }
-                foreach (string d in Directory.GetDirectories(tempDir, "dofus_build_stage_*"))
-                {
-                    try { Directory.Delete(d, true); } catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-                }
-            }
-            catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-
-            if (onProgress != null) onProgress(65, "Removing desktop shortcuts and registry entries...");
-            string[] shortcutDirs = new[]
-            {
-                Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
-                Environment.GetFolderPath(Environment.SpecialFolder.Programs),
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)
-            };
-
-            foreach (string sDir in shortcutDirs)
-            {
-                if (!string.IsNullOrEmpty(sDir) && Directory.Exists(sDir))
-                {
-                    foreach (string sc in new[] { "Dofus Farm Manager.lnk", "Dofus Touch Farm.lnk", "DofusFarm.lnk" })
-                    {
-                        string p = Path.Combine(sDir, sc);
-                        if (File.Exists(p)) try { File.Delete(p); } catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-                    }
-                }
-            }
-
-            try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\DofusTouchFarm", false); } catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-            try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\DofusFarm", false); } catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-            // The OAuth callback handler (`OAuthBrowserHandoff.EnsureProtocolHandler`).
-            // Left behind it would make Windows offer a protocol that points at a binary
-            // this uninstaller is deleting -- a broken link in the user's browser.
-            try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\dofustouch", false); } catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-
-            try
-            {
-                Environment.SetEnvironmentVariable("DOFUS_FARM_HOME", null, EnvironmentVariableTarget.User);
-                string sdkRoot = Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT", EnvironmentVariableTarget.User);
-                if (!string.IsNullOrEmpty(sdkRoot) && (sdkRoot.IndexOf("DofusFarm", StringComparison.OrdinalIgnoreCase) >= 0 || (!string.IsNullOrEmpty(targetDir) && sdkRoot.StartsWith(targetDir, StringComparison.OrdinalIgnoreCase))))
-                {
-                    Environment.SetEnvironmentVariable("ANDROID_SDK_ROOT", null, EnvironmentVariableTarget.User);
-                }
-                string andHome = Environment.GetEnvironmentVariable("ANDROID_HOME", EnvironmentVariableTarget.User);
-                if (!string.IsNullOrEmpty(andHome) && (andHome.IndexOf("DofusFarm", StringComparison.OrdinalIgnoreCase) >= 0 || (!string.IsNullOrEmpty(targetDir) && andHome.StartsWith(targetDir, StringComparison.OrdinalIgnoreCase))))
-                {
-                    Environment.SetEnvironmentVariable("ANDROID_HOME", null, EnvironmentVariableTarget.User);
-                }
-                string avdHomeEnv = Environment.GetEnvironmentVariable("ANDROID_AVD_HOME", EnvironmentVariableTarget.User);
-                if (!string.IsNullOrEmpty(avdHomeEnv) && (avdHomeEnv.IndexOf("DofusFarm", StringComparison.OrdinalIgnoreCase) >= 0 || (!string.IsNullOrEmpty(targetDir) && avdHomeEnv.StartsWith(targetDir, StringComparison.OrdinalIgnoreCase))))
-                {
-                    Environment.SetEnvironmentVariable("ANDROID_AVD_HOME", null, EnvironmentVariableTarget.User);
-                }
-            }
-            catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-
-            if (onProgress != null) onProgress(85, "Removing application files and SDK directory...");
-            if (!string.IsNullOrEmpty(targetDir) && Directory.Exists(targetDir))
-            {
-                DirectoryInfo di = new DirectoryInfo(targetDir);
-                foreach (FileInfo fi in di.GetFiles())
-                {
-                    if (isForce || !fi.Name.Equals("setup.exe", StringComparison.OrdinalIgnoreCase))
-                    {
-                        try { fi.Attributes = FileAttributes.Normal; fi.Delete(); } catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-                    }
-                }
-                foreach (DirectoryInfo sub in di.GetDirectories())
-                {
-                    SafeDeleteDirectory(sub.FullName);
-                }
-                if (isForce || di.GetFiles().Length == 0)
-                {
-                    try { di.Delete(true); } catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-                }
-            }
-
-            if (noRespawn && exePath.StartsWith(tempDir, StringComparison.OrdinalIgnoreCase))
-            {
-                try
-                {
-                    ProcessStartInfo psiDel = new ProcessStartInfo
-                    {
-                        FileName = "cmd.exe",
-                        Arguments = string.Format("/c ping 127.0.0.1 -n 2 > nul & del /f /q \"{0}\"", exePath),
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        WindowStyle = ProcessWindowStyle.Hidden
-                    };
-                    Process.Start(psiDel);
-                }
-                catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-            }
-
-            if (onProgress != null) onProgress(100, "Uninstallation complete!");
+            return !string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right) &&
+                string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)),
+                              Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)), StringComparison.OrdinalIgnoreCase);
         }
 
-        private static void KillProcesses(string[] names, string targetDir = null)
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool MoveFileEx(string existing, string replacement, int flags);
+
+        static void RetireTemporaryCopy(string path)
         {
-            foreach (string name in names)
+            try
             {
-                if (!string.IsNullOrEmpty(targetDir) && name.Equals("qemu-system-x86_64", StringComparison.OrdinalIgnoreCase))
+                string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+                var cleanup = new ProcessStartInfo(Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe"))
                 {
-                    foreach (Process p in Process.GetProcessesByName(name))
-                    {
-                        try
-                        {
-                            using (p)
-                            {
-                                bool isOurs = true;
-                                try
-                                {
-                                    if (p.MainModule != null && !p.MainModule.FileName.StartsWith(targetDir, StringComparison.OrdinalIgnoreCase))
-                                        isOurs = false;
-                                }
-                                catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-                                if (isOurs)
-                                {
-                                    p.Kill();
-                                    p.WaitForExit(1000);
-                                }
-                            }
-                        }
-                        catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-                    }
-                    continue;
-                }
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                cleanup.ArgumentList.Add("-NoProfile");
+                cleanup.ArgumentList.Add("-NonInteractive");
+                cleanup.ArgumentList.Add("-Command");
+                cleanup.ArgumentList.Add("try { [Diagnostics.Process]::GetProcessById([int]$env:DF_UNINSTALL_PID).WaitForExit() } catch { Write-Debug $_.Exception.Message }; [IO.File]::Delete($env:DF_UNINSTALL_TEMP)");
+                cleanup.Environment["DF_UNINSTALL_PID"] = Environment.ProcessId.ToString();
+                cleanup.Environment["DF_UNINSTALL_TEMP"] = path;
+                using var process = Process.Start(cleanup);
+            }
+            catch (System.ComponentModel.Win32Exception) { MoveFileEx(path, null, 4); }
+        }
 
-                try
-                {
-                    ProcessStartInfo psi = new ProcessStartInfo
-                    {
-                        FileName = "taskkill.exe",
-                        Arguments = "/F /T /IM " + name + ".exe",
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        WindowStyle = ProcessWindowStyle.Hidden
-                    };
-                    using (Process p = Process.Start(psi)) { p.WaitForExit(1000); }
-                }
-                catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
+        public static void RunUninstallSteps(string targetDir, Action<int, string> onProgress)
+        {
+            using var operation = new Mutex(false, @"Global\DofusFarmSetup_SingleInstance_Mutex_2026");
+            try
+            {
+                if (!operation.WaitOne(0)) throw new IOException("Another Dofus Farm install or removal is in progress.");
+            }
+            catch (AbandonedMutexException ex) { Debug.WriteLine("[WARN] Recovered the setup lock: " + ex.Message); }
+            try
+            {
+                const string product = @"HKEY_CURRENT_USER\Software\DofusFarm";
+                if (!SamePath(Registry.GetValue(product, "InstallPath", null) as string, targetDir))
+                    throw new IOException("The registered application folder has changed. Reopen the uninstaller.");
 
-                foreach (Process p in Process.GetProcessesByName(name))
+                onProgress?.Invoke(20, "Checking the installed files and preserving your local data…");
+                InstallFiles.RequireClosed(targetDir);
+                bool managed = InstallFiles.Remove(targetDir);
+
+                onProgress?.Invoke(75, "Removing this installation’s Windows registration…");
+                string app = Path.Combine(targetDir, "DofusFarm.exe");
+                string link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Dofus Farm Manager.lnk");
+                if (File.Exists(link))
                 {
                     try
                     {
-                        using (p)
-                        {
-                            p.Kill();
-                            p.WaitForExit(1000);
-                        }
+                        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                        dynamic shortcut = shell.CreateShortcut(link);
+                        if (SamePath((string)shortcut.TargetPath, app)) File.Delete(link);
                     }
-                    catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
+                    catch (Exception ex) { Debug.WriteLine("[WARN] shortcut: " + ex.Message); }
                 }
-            }
-        }
+                const string uninstall = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DofusTouchFarm";
+                if (SamePath(Registry.GetValue(@"HKEY_CURRENT_USER\" + uninstall, "InstallLocation", null) as string, targetDir))
+                    Registry.CurrentUser.DeleteSubKeyTree(uninstall, false);
+                using (var settings = Registry.CurrentUser.OpenSubKey(@"Software\DofusFarm", true))
+                    settings?.DeleteValue("InstallPath", false);
 
-        private static void SafeDeleteDirectory(string path)
-        {
-            if (!Directory.Exists(path)) return;
-            string cleanPath = path.TrimEnd('\\');
-            try
-            {
-                DirectoryInfo di = new DirectoryInfo(cleanPath);
-                foreach (FileInfo fi in di.GetFiles("*", SearchOption.AllDirectories))
-                {
-                    try { fi.Attributes = FileAttributes.Normal; fi.Delete(); } catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-                }
-                foreach (DirectoryInfo sub in di.GetDirectories("*", SearchOption.AllDirectories))
-                {
-                    try { sub.Attributes = FileAttributes.Normal; } catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-                }
-                Directory.Delete(cleanPath, true);
-            }
-            catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
+                const string protocol = @"Software\Classes\dofustouch";
+                string command = Registry.GetValue(@"HKEY_CURRENT_USER\" + protocol + @"\shell\open\command", "", null) as string;
+                if (InstallFiles.IsProtocolCommandFor(command, app))
+                    Registry.CurrentUser.DeleteSubKeyTree(protocol, false);
 
-            if (Directory.Exists(cleanPath))
-            {
-                try
+                foreach (string key in new[] { "DOFUS_FARM_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT" })
                 {
-                    ProcessStartInfo psi = new ProcessStartInfo
-                    {
-                        FileName = "cmd.exe",
-                        Arguments = "/c attrib -r -s -h /s /d \"" + cleanPath + "\\*\" & rd /s /q \"" + cleanPath + "\"",
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        WindowStyle = ProcessWindowStyle.Hidden
-                    };
-                    using (Process p = Process.Start(psi)) { p.WaitForExit(10000); }
+                    string owned = key == "DOFUS_FARM_HOME" ? targetDir : Path.Combine(targetDir, "sdk");
+                    if (SamePath(Environment.GetEnvironmentVariable(key, EnvironmentVariableTarget.User), owned))
+                        Environment.SetEnvironmentVariable(key, null, EnvironmentVariableTarget.User);
                 }
-                catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-            }
 
-            if (Directory.Exists(cleanPath))
-            {
-                try { Directory.Delete(cleanPath, true); } catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
+                onProgress?.Invoke(100, managed ? "Application removed. Your local files are preserved." :
+                    "Legacy installation unregistered. Its files are preserved.");
             }
+            finally { operation.ReleaseMutex(); }
         }
     }
 
     public class UninstallForm : Form
     {
         private readonly string _targetDir;
-        private readonly string _exePath;
-        private readonly string _tempDir;
-        private readonly bool _noRespawn;
-        private readonly bool _isForce;
 
         private Label _lblStatus;
         private SmoothProgressBar _progBar;
@@ -410,13 +231,9 @@ namespace DofusUninstall
         private Button _btnCancel;
         private bool _isRunning = false;
 
-        public UninstallForm(string targetDir, string exePath, string tempDir, bool noRespawn, bool isForce)
+        public UninstallForm(string targetDir)
         {
             _targetDir = targetDir;
-            _exePath = exePath;
-            _tempDir = tempDir;
-            _noRespawn = noRespawn;
-            _isForce = isForce;
 
             this.Text = "Dofus Touch Farm — Uninstall";
             this.Size = new Size(500, 250);
@@ -446,7 +263,7 @@ namespace DofusUninstall
 
             _lblStatus = new Label
             {
-                Text = "Remove Dofus Touch Farm, all virtual disks, snapshots, and shortcuts?",
+                Text = "Remove the registered application? Your local profiles, learning data and personal files will be kept.",
                 Location = new Point(22, 80),
                 Size = new Size(440, 38),
                 ForeColor = Color.FromArgb(203, 213, 225)
@@ -503,19 +320,30 @@ namespace DofusUninstall
 
             ThreadPool.QueueUserWorkItem(delegate
             {
-                Program.RunUninstallSteps(_targetDir, _exePath, _tempDir, _noRespawn, _isForce, delegate (int pct, string msg)
+                string completion = "Application removal finished.";
+                try
                 {
-                    if (this.IsDisposed || !this.IsHandleCreated) return;
-                    try
+                    Program.RunUninstallSteps(_targetDir, delegate (int pct, string msg)
                     {
-                        this.BeginInvoke(new Action(delegate
+                        if (pct == 100) completion = msg;
+                        if (this.IsDisposed || !this.IsHandleCreated) return;
+                        try
                         {
-                            _progBar.Value = pct;
-                            _lblStatus.Text = msg;
-                        }));
-                    }
-                    catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
-                });
+                            this.BeginInvoke(new Action(delegate
+                            {
+                                _progBar.Value = pct;
+                                _lblStatus.Text = msg;
+                            }));
+                        }
+                        catch (Exception ex) { Debug.WriteLine("[WARN] uninstaller: " + ex.Message); }
+                    });
+
+                }
+                catch (Exception ex)
+                {
+                    completion = "Removal stopped: " + ex.Message;
+                    Environment.ExitCode = 1;
+                }
 
                 Thread.Sleep(500);
                 // Brief UI delay so the status message is visible before proceeding.
@@ -525,7 +353,7 @@ namespace DofusUninstall
                     {
                         this.Invoke(new Action(delegate
                         {
-                            MessageBox.Show("Dofus Touch Farm has been completely uninstalled.", "Uninstall Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            MessageBox.Show(completion, "Dofus Touch Farm", MessageBoxButtons.OK, MessageBoxIcon.Information);
                             this.Close();
                         }));
                     }

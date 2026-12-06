@@ -15,4 +15,5 @@
 
 numba
 numpy
+onnxruntime
 requests

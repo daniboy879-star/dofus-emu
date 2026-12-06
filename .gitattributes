@@ -18,5 +18,15 @@
 *.img filter=lfs diff=lfs merge=lfs -text
 *.qcow2 filter=lfs diff=lfs merge=lfs -text
 *.avd filter=lfs diff=lfs merge=lfs -text
-windows[[:space:]]setup.exe filter=lfs diff=lfs merge=lfs -text
+# Local credentials can exist in older revisions. Keep their values out of text diffs.
+/.env -diff
+/accounts.txt -diff
+/dofus-network/data/learned_memory.json -diff
+# The pinned CPU planner is a small Git blob verified by tools/gate-artifacts.json.
+# Keep a clean checkout usable without a second copy on an LFS server.
+/dofus-network/models/tool_policy.onnx -filter -merge -diff -text
+/dofus-network/models/tool_policy_hidden.onnx -filter -merge -diff -text
+/dofus-network/models/tool_policy.json text eol=lf
+/dofus-network/models/tool_policy_probe.json text eol=lf
+/dofus-network/models/tool_policy_sae.json text eol=lf
 

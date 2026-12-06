@@ -163,7 +163,6 @@ namespace DofusFarm.Engine
         private static readonly Regex WmUrlRe = new Regex("\"url\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
         private static readonly Regex WmCodeRe = new Regex("\"code\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
         private static readonly Regex WmLoginRe = new Regex("\"login\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
-        private static readonly Regex WmPasswordRe = new Regex("\"password\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
         private static readonly Regex WmActionRe = new Regex("\"action\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
         private static readonly Regex WmBootOkRe = new Regex("\"ok\"\\s*:\\s*(true|false)", RegexOptions.Compiled);
         private static readonly Regex WmBootStampRe = new Regex("\"stamp\"\\s*:\\s*\"([^\"]*)\"", RegexOptions.Compiled);
@@ -618,10 +617,6 @@ namespace DofusFarm.Engine
 })();";
 
         private bool _skipPoolSeed;
-        // Set only by the reset's flag, never by an OAuth login: an OAuth account is the
-        // operator's own and must not overwrite the slot's pool entry, while a guest
-        // registered on a wiped profile IS the slot's new identity and has to own it.
-        private bool _freshIdentityMode;
         private bool _explicitAccount;
         private string _claimedLogin;
 
@@ -647,7 +642,6 @@ namespace DofusFarm.Engine
                 string flag = Path.Combine(_userDataDir, "force_fresh_identity.flag");
                 if (!File.Exists(flag)) return;
                 _skipPoolSeed = true;
-                _freshIdentityMode = true;
                 string cleared = Path.Combine(_userDataDir, "fresh_identity.cleared");
                 if (!File.Exists(cleared))
                 {
@@ -931,17 +925,16 @@ namespace DofusFarm.Engine
                     "        if (seedLogin && !(existing && existing.login)) {{\n" +
                     "            prefs['all#guestAccount'] = {{ login: seedLogin, password: seedPass }};\n" +
                     "            localStorage.setItem('dofus.1', JSON.stringify(prefs));\n" +
-                    "            console.log('[Auth] Pre-seeded visitor credentials for ' + seedLogin);\n" +
+                    "            console.log('[Auth] Configured visitor account loaded');\n" +
                     "        }} else if (existing && existing.login) {{\n" +
-                    "            console.log('[Auth] Keeping profile identity for ' + existing.login);\n" +
+                    "            console.log('[Auth] Keeping the existing profile identity');\n" +
                     "        }} else {{\n" +
                     "            console.log('[Auth] No stored guest identity; client will register a fresh one');\n" +
                     "        }}\n" +
                     "        var _postIdentity = function() {{\n" +
                     "            try {{\n" +
                     "                if (window.chrome && window.chrome.webview) {{\n" +
-                    "                    var idAcc = (existing && existing.login) ? existing : (seedLogin ? {{ login: seedLogin, password: seedPass }} : null);\n" +
-                    "                    window.chrome.webview.postMessage({{ type: 'ACCOUNT_IDENTITY', login: idAcc ? idAcc.login : '', password: idAcc ? idAcc.password : '' }});\n" +
+                    "                    window.chrome.webview.postMessage({{ type: 'ACCOUNT_IDENTITY', login: (existing && existing.login) || seedLogin || '' }});\n" +
                     "                    return true;\n" +
                     "                }}\n" +
                     "            }} catch(e) {{}}\n" +
@@ -1001,8 +994,7 @@ namespace DofusFarm.Engine
                 "                        var chId = (pd && pd.characterBaseInformations && pd.characterBaseInformations.id) || (pd && pd.characters && pd.characters.controlledCharacterId) || (pd && pd.id) || (pd && pd.character && pd.character.id);\n" +
                 "                        if (chId != null) {{\n" +
                 "                            clearInterval(_watch);\n" +
-                "                            var chName = (pd && pd.characterBaseInformations && pd.characterBaseInformations.name) || (pd && pd.character && pd.character.name) || '';\n" +
-                "                            console.log('[Auth] Guest login succeeded as ' + chName + ' (id ' + chId + ')');\n" +
+                "                            console.log('[Auth] Guest login succeeded');\n" +
                 "                            return;\n" +
                 "                        }}\n" +
                 "                        // The socket login can wedge without ever answering: two\n" +
@@ -1131,7 +1123,7 @@ namespace DofusFarm.Engine
                         "[{0}] oauth-login: pool seeding skipped; keeping the profile's saved OAuth identity",
                         _instanceId));
                 else if (hasSeedAccount)
-                    LogLine(string.Format("[{0}] Registered visitor credentials injection for {1}", _instanceId, _options.AccountLogin));
+                    LogLine(string.Format("[{0}] Configured visitor account loaded", _instanceId));
                 else
                     LogLine(string.Format("[{0}] Registered guest auto-login (profile keeps its own identity)", _instanceId));
 
@@ -1638,11 +1630,6 @@ namespace DofusFarm.Engine
                 // which is why clicking it produced log lines and no effect: the
                 // AI_REQUEST arrived, was printed, and fell through every branch.
                 string json = UnwrapJsonString(e.WebMessageAsJson);
-                if (!json.Contains("\"type\":\"CONSOLE_LOG\"") && !json.Contains("\"type\":\"PLAY_LOG\""))
-                {
-                    LogLine(string.Format("[{0}] [JS->C# Message]: {1}", _instanceId, json));
-                }
-
                 if (json.Contains("\"type\":\"PLAY_LOG\""))
                 {
                     // Everything a human did, one JSON object per line. Written
@@ -1655,7 +1642,8 @@ namespace DofusFarm.Engine
                 {
                     Match mText = WmConsoleTextRe.Match(json);
                     Match mLvl = WmConsoleLevelRe.Match(json);
-                    string text = mText.Success ? Regex.Unescape(mText.Groups[1].Value) : json;
+                    if (!mText.Success) return;
+                    string text = Regex.Unescape(mText.Groups[1].Value);
                     string lvl = mLvl.Success ? mLvl.Groups[1].Value.ToUpper() : "JS";
                     LogLine(string.Format("[{0}] [WEB-{1}] {2}", _instanceId, lvl, text));
                 }
@@ -1765,16 +1753,6 @@ namespace DofusFarm.Engine
                 else if (json.Contains("\"type\":\"ACCOUNT_IDENTITY\""))
                 {
                     HandleAccountIdentity(json);
-                }
-                else if (json.Contains("\"type\":\"GUEST_ACCOUNT_PERSIST\""))
-                {
-                    Match mLog = WmLoginRe.Match(json);
-                    Match mPass = WmPasswordRe.Match(json);
-                    if (mLog.Success && mPass.Success)
-                    {
-                        SavePermanentAccount(mLog.Groups[1].Value, mPass.Groups[1].Value);
-                        RegisterAccountIdentity(mLog.Groups[1].Value);
-                    }
                 }
             }
             catch (Exception ex)
@@ -2001,13 +1979,13 @@ namespace DofusFarm.Engine
                     if (!string.Equals(_claimedLogin, login, StringComparison.OrdinalIgnoreCase))
                     {
                         _claimedLogin = login;
-                        LogLine(string.Format("[{0}] [ACCOUNT GUARD] Account {1} reserved for this instance", _instanceId, login));
+                        LogLine(string.Format("[{0}] [ACCOUNT GUARD] Configured account reserved for this instance", _instanceId));
                     }
                     try { File.WriteAllText(Path.Combine(_userDataDir, "account.identity"), login); } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
                     return;
                 }
 
-                LogLine(string.Format("[{0}] [ACCOUNT GUARD] BLOCKED: account {1} is already live on '{2}' - closing before a simultaneous same-account login (ban risk).", _instanceId, login, conflict));
+                LogLine(string.Format("[{0}] [ACCOUNT GUARD] Account already in use on instance '{1}'", _instanceId, conflict));
                 if (!_explicitAccount)
                 {
                     try { File.WriteAllText(Path.Combine(_userDataDir, "force_fresh_identity.flag"), "1"); } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
@@ -2020,87 +1998,6 @@ namespace DofusFarm.Engine
                 if (InvokeRequired) UiDispatcher.Instance.Post("form-close", Close); else Close();
             }
             catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
-        }
-
-        // accounts.txt is global, and the page re-posts the SAME guest credentials on every write
-        // to its localStorage key -- 782 identical posts in one hour-long session, each of which
-        // used to re-read the whole file to answer "is this login already known". That is O(files
-        // x messages) of disk for a question with a one-word answer. One cached set answers it in
-        // O(1) and reloads only when the file's timestamp says someone else touched it.
-        private static readonly HashSet<string> KnownAccountLogins =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private static DateTime _knownAccountsStamp = DateTime.MinValue;
-
-        private static void RefreshKnownAccounts(string path)
-        {
-            DateTime stamp;
-            try { stamp = File.GetLastWriteTimeUtc(path); }
-            catch { return; }
-            lock (KnownAccountLogins)
-            {
-                if (stamp == _knownAccountsStamp) return;
-                _knownAccountsStamp = stamp;
-                KnownAccountLogins.Clear();
-                try
-                {
-                    foreach (var l in File.ReadAllLines(path))
-                    {
-                        int at = l.IndexOf(':');
-                        string name = (at >= 0 ? l.Substring(0, at) : l).Trim();
-                        if (name.Length > 0) KnownAccountLogins.Add(name);
-                    }
-                }
-                catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
-            }
-        }
-
-        private void SavePermanentAccount(string login, string password)
-        {
-            try
-            {
-                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "accounts.txt");
-                if (!File.Exists(path))
-                {
-                    string parent = Directory.GetParent(AppDomain.CurrentDomain.BaseDirectory)?.FullName;
-                    if (parent != null && File.Exists(Path.Combine(parent, "accounts.txt")))
-                        path = Path.Combine(parent, "accounts.txt");
-                }
-                string line = login + ":" + password;
-                RefreshKnownAccounts(path);
-                bool alreadyExists;
-                lock (KnownAccountLogins) { alreadyExists = KnownAccountLogins.Contains(login); }
-                if (!alreadyExists)
-                {
-                    // A reset slot must own the guest it just registered. Appending put the
-                    // new line at the end while the slot's positional index still named the
-                    // account it was reset to escape -- so the "fresh" instance was handed
-                    // the banned guest on the next launch. In fresh-identity mode the slot
-                    // rewrites its own line and no other slot's index moves; every other
-                    // profile keeps appending exactly as before.
-                    int slotIdx = _freshIdentityMode ? FarmEngine.AccountIndexOf(_instanceId) : -1;
-                    bool replaced = slotIdx >= 0 && FarmEngine.ReplaceAccountAt(slotIdx, login, password);
-                    if (!replaced) File.AppendAllText(path, line + "\r\n");
-                    lock (KnownAccountLogins) { KnownAccountLogins.Add(login); }
-                    // Own the timestamp we just caused, or the next post reloads the file it
-                    // already has an answer for.
-                    try { _knownAccountsStamp = File.GetLastWriteTimeUtc(path); } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
-                    // The slot owns a real identity again, so the reset's flag has done its
-                    // job: leaving it would keep the slot out of the pool forever, which is
-                    // not what a new instance looks like after its first guest registers.
-                    if (replaced)
-                    {
-                        try { File.Delete(Path.Combine(_userDataDir, "force_fresh_identity.flag")); } catch (Exception ex) { Debug.WriteLine("[WARN] WebView2ClientForm: " + ex.Message); }
-                    }
-                    LogLine(string.Format(
-                        "[{0}] Auto-harvested visitor credentials into accounts.txt: {1}{2}",
-                        _instanceId, login,
-                        replaced ? string.Format(" (slot index {0} now owns this guest)", slotIdx) : ""));
-                }
-            }
-            catch (Exception ex)
-            {
-                LogLine(string.Format("[{0}] Failed to persist visitor credentials: {1}", _instanceId, ex.Message));
-            }
         }
 
         [DllImport("user32.dll")]

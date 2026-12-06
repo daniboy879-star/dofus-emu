@@ -1,3 +1,4 @@
+using DofusFarm.Installation;
 using System;
 
 using System.Collections.Generic;
@@ -268,14 +269,6 @@ namespace DofusStandaloneSetup
 
         {
 
-            if (Directory.Exists(StageDir))
-
-            {
-
-                try { FarmEngine.ForceDeleteDirectory(StageDir); } catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
-
-            }
-
             Directory.CreateDirectory(StageDir);
 
 
@@ -324,7 +317,9 @@ namespace DofusStandaloneSetup
 
 
 
-                            string rel = entry.FullName.Replace('/', '\\').TrimStart('\\');
+                            string rel = entry.FullName;
+                            InstallFiles.Under(targetDir, rel);
+                            rel = rel.Replace('/', '\\');
 
                             string fileName = entry.Name;
 
@@ -336,7 +331,7 @@ namespace DofusStandaloneSetup
 
                                 Report(12, "Unpacking Golden Master Android image...");
 
-                                FarmEngine.ForceDeleteDirectory(targetTemplateAvd);
+                                InstallFiles.NoLinks(targetTemplateAvd);
 
                                 Directory.CreateDirectory(targetTemplateAvd);
 
@@ -362,7 +357,7 @@ namespace DofusStandaloneSetup
 
                             {
 
-                                string stageDest = Path.Combine(StageDir, rel);
+                                string stageDest = InstallFiles.Under(StageDir, rel);
 
                                 string stageParent = Path.GetDirectoryName(stageDest);
 
@@ -460,7 +455,7 @@ namespace DofusStandaloneSetup
 
                     Report(6, "Unpacking Golden Master Android image...");
 
-                    FarmEngine.ForceDeleteDirectory(targetTemplateAvd);
+                    InstallFiles.NoLinks(targetTemplateAvd);
 
                     Directory.CreateDirectory(targetTemplateAvd);
 
@@ -586,6 +581,7 @@ namespace DofusStandaloneSetup
 
 
 
+                InstallFiles.NoLinks(destPath);
                 if (File.Exists(destPath))
 
                 {
@@ -606,6 +602,8 @@ namespace DofusStandaloneSetup
 
         {
 
+            InstallFiles.NoLinks(sourceDir);
+            InstallFiles.NoLinks(destDir);
             if (!Directory.Exists(sourceDir)) return;
 
             Directory.CreateDirectory(destDir);
@@ -614,7 +612,8 @@ namespace DofusStandaloneSetup
 
             {
 
-                string destFile = Path.Combine(destDir, Path.GetFileName(file));
+                InstallFiles.NoLinks(file);
+                string destFile = InstallFiles.Under(destDir, Path.GetFileName(file));
 
                 try { File.Copy(file, destFile, true); } catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
 
@@ -693,6 +692,7 @@ namespace DofusStandaloneSetup
 
             {
 
+                string stagingRoot = null;
                 try
 
                 {
@@ -700,19 +700,13 @@ namespace DofusStandaloneSetup
                     Report(2, "Preparing installation directory...");
                     LoadBuildManifest();
 
-                    KillLingeringProcesses();
-
-                    if (!Directory.Exists(TargetDir)) Directory.CreateDirectory(TargetDir);
-
-                    EnsureDirectoryPermissions(TargetDir);
-
-
-
-                    string stagingRoot = Path.Combine(StageDir, ".staging");
-                    if (Directory.Exists(stagingRoot))
-                        FarmEngine.ForceDeleteDirectory(stagingRoot);
-                    Directory.CreateDirectory(stagingRoot);
-
+                    string requested = TargetDir;
+                    string registered = Program.RegisteredInstallPath();
+                    TargetDir = InstallFiles.SelectTarget(requested, registered);
+                    if (!string.Equals(requested, TargetDir, StringComparison.OrdinalIgnoreCase))
+                        Report(3, "Keeping the existing folder. Installing the managed copy in " + TargetDir);
+                    InstallFiles.RequireClosed(TargetDir);
+                    stagingRoot = InstallFiles.NewImage(TargetDir);
                     string targetScripts = Path.Combine(stagingRoot, "scripts");
 
                     if (!Directory.Exists(targetScripts)) Directory.CreateDirectory(targetScripts);
@@ -721,9 +715,9 @@ namespace DofusStandaloneSetup
 
                     string avdHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @".android\avd");
 
-                    if (!Directory.Exists(avdHome)) Directory.CreateDirectory(avdHome);
+                    InstallFiles.NoLinks(avdHome);
 
-                    string targetTemplateAvd = Path.Combine(avdHome, "dofus-template.avd");
+                    string targetTemplateAvd = Path.Combine(StageDir, "template-image");
 
 
 
@@ -732,6 +726,11 @@ namespace DofusStandaloneSetup
                     Report(4, "Deploying application files & system image...");
 
                     StreamUnpackPayload(stagingRoot, targetScripts, targetTemplateAvd);
+                    // Shared installations must use the curated AI payload, never a
+                    // neighboring developer checkout containing private learning data.
+                    if (!File.Exists(Path.Combine(stagingRoot, "dofus-network", "run_brain.py")))
+                        throw new InvalidDataException("This installer is missing its packaged AI runtime. Use a complete release installer.");
+
                     // Verify every staged file against the build manifest.
                     Report(50, "Verifying staged payload hashes...");
                     foreach (var file in Directory.GetFiles(stagingRoot, "*.*", SearchOption.AllDirectories))
@@ -742,40 +741,13 @@ namespace DofusStandaloneSetup
                         VerifyFileHash(rel, file);
                     }
 
-                    // Atomic swap: replace TargetDir with the verified staging root.
-                    string targetBackup = null;
-                    if (Directory.Exists(TargetDir))
-                    {
-                        targetBackup = TargetDir + ".rollback." + Guid.NewGuid().ToString("N").Substring(0, 8);
-                        Directory.Move(TargetDir, targetBackup);
-                    }
-                    try
-                    {
-                        Directory.Move(stagingRoot, TargetDir);
-                    }
-                    catch
-                    {
-                        if (targetBackup != null && Directory.Exists(targetBackup))
-                        {
-                            try { Directory.Move(targetBackup, TargetDir); } catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
-                        }
-                        throw;
-                    }
-                    if (targetBackup != null && Directory.Exists(targetBackup))
-                    {
-                        Report(50, "Previous installation kept at " + targetBackup);
-                    }
-
-
-
-
                     // Fallback copy if running unbundled next to local files
 
                     foreach (string f in new[] { "DofusFarm.exe", "uninstall.exe", "dofus-net-proxy.exe", "app_icon.ico", "installer_icon.ico", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll" })
 
                     {
 
-                        string dest = Path.Combine(TargetDir, f);
+                        string dest = Path.Combine(stagingRoot, f);
 
                         if (!File.Exists(dest))
 
@@ -793,7 +765,7 @@ namespace DofusStandaloneSetup
 
                     {
 
-                        string dest = Path.Combine(TargetDir, "scripts", sName);
+                        string dest = Path.Combine(stagingRoot, "scripts", sName);
 
                         if (!File.Exists(dest))
 
@@ -811,7 +783,7 @@ namespace DofusStandaloneSetup
 
                     // Fallback copy for client bundle and runtimes if unbundled
 
-                    string targetClient = Path.Combine(TargetDir, "client");
+                    string targetClient = Path.Combine(stagingRoot, "client");
 
                     if (!Directory.Exists(targetClient))
 
@@ -831,7 +803,7 @@ namespace DofusStandaloneSetup
 
                     }
 
-                    string targetRuntimes = Path.Combine(TargetDir, "runtimes");
+                    string targetRuntimes = Path.Combine(stagingRoot, "runtimes");
 
                     if (!Directory.Exists(targetRuntimes))
 
@@ -851,29 +823,11 @@ namespace DofusStandaloneSetup
 
 
 
-                    string targetNetwork = Path.Combine(TargetDir, "dofus-network");
-
-                    if (!Directory.Exists(targetNetwork))
-
-                    {
-
-                        string localNet = ResolveLocalFallbackFile("dofus-network");
-
-                        if (!string.IsNullOrEmpty(localNet) && Directory.Exists(localNet))
-
-                        {
-
-                            CopyDirectory(localNet, targetNetwork);
-
-                        }
-
-                    }
-
                     foreach (string hFile in new[] { "requirements.txt", "requirements-ai.txt", "start-sentinel.bat", "install-python-ai.bat" })
 
                     {
 
-                        string dest = Path.Combine(TargetDir, hFile);
+                        string dest = Path.Combine(stagingRoot, hFile);
 
                         if (!File.Exists(dest))
 
@@ -895,7 +849,7 @@ namespace DofusStandaloneSetup
                     // setup.exe bought for a repair that could only fire if the unpacked copy
                     // failed. A zip put beside setup.exe still repairs an install.
 
-                    string targetPythonDir = Path.Combine(TargetDir, @"runtimes\python");
+                    string targetPythonDir = Path.Combine(stagingRoot, @"runtimes\python");
 
                     if (File.Exists(embedZip) && (!Directory.Exists(targetPythonDir) || !File.Exists(Path.Combine(targetPythonDir, "python.exe"))))
 
@@ -925,7 +879,7 @@ namespace DofusStandaloneSetup
                         // it has to say so while it is still being installed.
                         Report(18, "[ERROR] runtimes\\python\\python.exe is missing after extraction. Close DofusFarm and any running python.exe and run setup.exe again, or put python_embed.zip next to setup.exe and retry.");
                     }
-                    EnsureWebView2Runtime();
+
 
 
 
@@ -941,7 +895,7 @@ namespace DofusStandaloneSetup
 
                             Report(15, "Unpacking Golden Master Android image...");
 
-                            FarmEngine.ForceDeleteDirectory(targetTemplateAvd);
+                            InstallFiles.NoLinks(targetTemplateAvd);
 
                             Directory.CreateDirectory(targetTemplateAvd);
 
@@ -961,7 +915,7 @@ namespace DofusStandaloneSetup
 
                     // 2. Unpack Android SDK (sdk.7z) ONLY if legacy emulator archive is present
 
-                    string destSdk = Path.Combine(TargetDir, "sdk");
+                    string destSdk = Path.Combine(stagingRoot, "sdk");
 
                     string sdkArchive = ResolveLocalFallbackFile("sdk.7z");
 
@@ -987,7 +941,7 @@ namespace DofusStandaloneSetup
 
                                 FileName = z7Exe,
 
-                                Arguments = string.Format("x \"{0}\" -o\"{1}\" -y", sdkArchive, TargetDir),
+                                Arguments = string.Format("x \"{0}\" -o\"{1}\" -y", sdkArchive, stagingRoot),
 
                                 CreateNoWindow = true,
 
@@ -1113,12 +1067,27 @@ namespace DofusStandaloneSetup
 
 
 
+                    if (!File.Exists(Path.Combine(stagingRoot, "DofusFarm.exe")))
+                        throw new InvalidDataException("The installer has no desktop application payload.");
+                    SetupPythonEnvironment(stagingRoot);
+                    SetupNetworkEgress(stagingRoot);
+                    InstallFiles.Activate(TargetDir, stagingRoot);
+                    stagingRoot = null;
+                    destSdk = Path.Combine(TargetDir, "sdk");
+                    EnsureWebView2Runtime();
+
+                    // Keep existing virtual devices and their user data on upgrades.
+                    string liveTemplate = InstallFiles.Under(avdHome, "dofus-template.avd");
+                    if (Directory.Exists(targetTemplateAvd) && !Directory.Exists(liveTemplate))
+                        CopyDirectory(targetTemplateAvd, liveTemplate);
+
                     // 3. Provision instances using shared FarmEngine (54% -> 62%)
 
                     Report(55, string.Format("Configuring {0} isolated game account slot(s) [Shared Dynamic Memory]...", InstanceCount));
 
                     FarmEngine farm = new FarmEngine(TargetDir, true);
 
+                    var createdSlots = new List<int>();
                     for (int i = 1; i <= InstanceCount; i++)
 
                     {
@@ -1129,7 +1098,13 @@ namespace DofusStandaloneSetup
 
                         DeviceProfile prof = DeviceCatalog.GetDefaultProfileForIndex(i);
 
-                        farm.ProvisionInstance(slotName, 0, Cores, prof.Id, customName, "");
+                        string deviceDir = InstallFiles.Under(farm.AvdHome, slotName + ".avd");
+                        string deviceIni = InstallFiles.Under(farm.AvdHome, slotName + ".ini");
+                        if (!Directory.Exists(deviceDir) && !File.Exists(deviceIni))
+                        {
+                            farm.ProvisionInstance(slotName, 0, Cores, prof.Id, customName, "");
+                            createdSlots.Add(i);
+                        }
 
 
 
@@ -1141,7 +1116,7 @@ namespace DofusStandaloneSetup
 
                             "DofusFarm", "webview2_profiles", slotName);
 
-                        try { Directory.CreateDirectory(wvProf); } catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
+                        try { InstallFiles.NoLinks(wvProf); Directory.CreateDirectory(wvProf); } catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
 
                     }
 
@@ -1151,25 +1126,25 @@ namespace DofusStandaloneSetup
 
                     bool hasEmulatorBinary = File.Exists(Path.Combine(destSdk, @"emulator\emulator.exe"));
 
-                    if (hasEmulatorBinary)
+                    if (hasEmulatorBinary && createdSlots.Count > 0)
 
                     {
 
                         int batchSize = 2;
 
-                        int totalBatches = (InstanceCount + batchSize - 1) / batchSize;
+                        int totalBatches = (createdSlots.Count + batchSize - 1) / batchSize;
 
                         int currentBatch = 0;
 
 
 
-                        for (int batchStart = 1; batchStart <= InstanceCount; batchStart += batchSize)
+                        for (int batchStart = 1; batchStart <= createdSlots.Count; batchStart += batchSize)
 
                         {
 
                             currentBatch++;
 
-                            int batchEnd = Math.Min(InstanceCount, batchStart + batchSize - 1);
+                            int batchEnd = Math.Min(createdSlots.Count, batchStart + batchSize - 1);
 
                             int countInBatch = batchEnd - batchStart + 1;
 
@@ -1187,7 +1162,7 @@ namespace DofusStandaloneSetup
 
                                 {
 
-                                    int slotIdx = idx;
+                                    int slotIdx = createdSlots[idx - 1];
 
                                     ThreadPool.QueueUserWorkItem(delegate
 
@@ -1230,13 +1205,13 @@ namespace DofusStandaloneSetup
 
                                 {
 
-                                    string.Format("Starting background warmup for Instance #{0}..#{1}...", batchStart, batchEnd),
+                                    string.Format("Starting background warmup for Instance #{0}..#{1}...", createdSlots[batchStart - 1], createdSlots[batchEnd - 1]),
 
-                                    string.Format("Optimizing graphics & memory cache for Instance #{0}..#{1}...", batchStart, batchEnd),
+                                    string.Format("Optimizing graphics & memory cache for Instance #{0}..#{1}...", createdSlots[batchStart - 1], createdSlots[batchEnd - 1]),
 
-                                    string.Format("Pre-loading Dofus Touch for instant startup ({0}/{1})...", batchEnd, InstanceCount),
+                                    string.Format("Pre-loading Dofus Touch for instant startup ({0}/{1})...", batchEnd, createdSlots.Count),
 
-                                    string.Format("Saving instant-boot snapshot for Instance #{0}..#{1}...", batchStart, batchEnd)
+                                    string.Format("Saving instant-boot snapshot for Instance #{0}..#{1}...", createdSlots[batchStart - 1], createdSlots[batchEnd - 1])
 
                                 };
 
@@ -1276,17 +1251,6 @@ namespace DofusStandaloneSetup
                         // Brief pause so the progress report is visible before continuing.
 
                     }
-
-
-
-                    // 4b. Configure Python AI Sentinel Environment & Dependencies
-
-                    Report(88, "Checking Python environment for AI Network Health & Sentinel...");
-
-                    SetupPythonEnvironment(TargetDir);
-
-                    // Same idea for the network: provision it inside the install.
-                    SetupNetworkEgress(TargetDir);
 
 
 
@@ -1408,16 +1372,6 @@ namespace DofusStandaloneSetup
 
                     {
 
-                        foreach (string staleVar in new[] { "ANDROID_SDK_ROOT", "ANDROID_HOME", "ANDROID_AVD_HOME", "DOFUS_FARM_HOME" })
-
-                        {
-
-                            try { Environment.SetEnvironmentVariable(staleVar, null, EnvironmentVariableTarget.Machine); } catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
-
-                        }
-
-
-
                         Environment.SetEnvironmentVariable("DOFUS_FARM_HOME",  TargetDir);
 
                         Environment.SetEnvironmentVariable("DOFUS_FARM_HOME",  TargetDir, EnvironmentVariableTarget.User);
@@ -1436,11 +1390,14 @@ namespace DofusStandaloneSetup
 
 
 
-                            Environment.SetEnvironmentVariable("ANDROID_SDK_ROOT", destSdk,   EnvironmentVariableTarget.User);
+                            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT", EnvironmentVariableTarget.User)))
+                                Environment.SetEnvironmentVariable("ANDROID_SDK_ROOT", destSdk, EnvironmentVariableTarget.User);
 
-                            Environment.SetEnvironmentVariable("ANDROID_HOME",     destSdk,   EnvironmentVariableTarget.User);
+                            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ANDROID_HOME", EnvironmentVariableTarget.User)))
+                                Environment.SetEnvironmentVariable("ANDROID_HOME", destSdk, EnvironmentVariableTarget.User);
 
-                            Environment.SetEnvironmentVariable("ANDROID_AVD_HOME", avdHome,   EnvironmentVariableTarget.User);
+                            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ANDROID_AVD_HOME", EnvironmentVariableTarget.User)))
+                                Environment.SetEnvironmentVariable("ANDROID_AVD_HOME", avdHome, EnvironmentVariableTarget.User);
 
                         }
 
@@ -1499,6 +1456,14 @@ namespace DofusStandaloneSetup
 
                 }
 
+                finally
+                {
+                    if (stagingRoot != null && Directory.Exists(stagingRoot))
+                    {
+                        try { Directory.Delete(stagingRoot, true); }
+                        catch (Exception ex) { Debug.WriteLine("[WARN] staging cleanup: " + ex.Message); }
+                    }
+                }
             });
 
         }
@@ -1516,6 +1481,14 @@ namespace DofusStandaloneSetup
             dynamic shell = Activator.CreateInstance(shellType);
 
             dynamic sc = shell.CreateShortcut(shortcutPath);
+            if (File.Exists(shortcutPath))
+            {
+                string prior = Registry.GetValue(@"HKEY_CURRENT_USER\Software\DofusFarm", "InstallPath", null) as string;
+                string existing = (string)sc.TargetPath;
+                if (!string.Equals(existing, targetPath, StringComparison.OrdinalIgnoreCase) &&
+                    (string.IsNullOrEmpty(prior) || !string.Equals(existing, Path.Combine(prior, "DofusFarm.exe"), StringComparison.OrdinalIgnoreCase)))
+                    return;
+            }
 
             sc.TargetPath = targetPath;
 
@@ -1740,85 +1713,5 @@ namespace DofusStandaloneSetup
             return PythonLocator.Find(targetDir);
         }
 
-        public static void EnsureDirectoryPermissions(string path)
-
-        {
-
-            try
-
-            {
-
-                if (string.IsNullOrEmpty(path) || !Directory.Exists(path)) return;
-
-                ProcessStartInfo psi = new ProcessStartInfo
-
-                {
-
-                    FileName = "icacls.exe",
-
-                    Arguments = string.Format("\"{0}\" /grant *S-1-5-32-545:(OI)(CI)M /T /Q", path),
-
-                    CreateNoWindow = true,
-
-                    UseShellExecute = false,
-
-                    WindowStyle = ProcessWindowStyle.Hidden
-
-                };
-
-                using (Process p = Process.Start(psi))
-
-                {
-
-                    if (p != null) p.WaitForExit(4000);
-
-                }
-
-            }
-
-            catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
-
-        }
-
-
-
-        public static void KillLingeringProcesses()
-
-        {
-
-            foreach (string pName in new[] { "qemu-system-x86_64", "emulator", "dofus-net-proxy", "DofusFarm", "adb" })
-
-            {
-
-                try
-
-                {
-
-                    foreach (Process p in Process.GetProcessesByName(pName))
-
-                    {
-
-                        using (p)
-
-                        {
-
-                            try { p.Kill(); p.WaitForExit(3000); } catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
-
-                        }
-
-                    }
-
-                }
-
-                catch (Exception ex) { Debug.WriteLine("[WARN] installer: " + ex.Message); }
-
-            }
-
-        }
-
     }
-
-
-
 }
-

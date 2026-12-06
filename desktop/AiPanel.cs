@@ -40,6 +40,7 @@ using System.Net;
 using System.IO;
 using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 #if MAJORSILENCE_FORMS
@@ -234,14 +235,32 @@ namespace DofusFarm.UI
             row2.Controls.Add(_txtGoals);
             row2.Controls.Add(lblGoals);
 
-            // ---- row 3: budgets ----------------------------------------------
+            // ---- row 3: offline preview, shortcuts and service status -----------
             var row3 = new Panel();
             row3.Dock = DockStyle.Top;
             row3.Height = 62;
             row3.Padding = new Padding(0, 12, 0, 0);
 
-            // No interval, no minutes: the loop is driven by the goals, not by a
-            // clock. 0 steps = run until the goals are met or the user stops it.
+            row3.Controls.Add(MakeLabel("Offline model preview", 0, 0));
+            var preview = MakeButton("Open snapshot...", Color.FromArgb(30, 58, 138),
+                                     Color.FromArgb(37, 99, 235), 0, 22, 138);
+            var example = MakeButton("Try example", Color.FromArgb(51, 65, 85),
+                                     Color.FromArgb(71, 85, 105), 144, 22, 104);
+            preview.Click += delegate
+            {
+                using var picker = new OpenFileDialog
+                {
+                    Title = "Choose a local model snapshot",
+                    Filter = "Snapshot JSON (*.json)|*.json",
+                    CheckFileExists = true,
+                    RestoreDirectory = true
+                };
+                if (picker.ShowDialog(this) == DialogResult.OK)
+                    ShowModelPreview(preview, example, Path.GetFullPath(picker.FileName));
+            };
+            example.Click += delegate { ShowModelPreview(preview, example, null); };
+            row3.Controls.Add(preview);
+            row3.Controls.Add(example);
 
             _btnKeys = MakeButton("Shortcuts...", Color.FromArgb(51, 65, 85), Color.FromArgb(71, 85, 105), 260, 22, 110);
             _btnKeys.Click += delegate { EditShortcuts(); };
@@ -337,6 +356,68 @@ namespace DofusFarm.UI
         private static Button MakeButton(string text, Color back, Color hover, int x, int y, int w)
         {
             return UiKit.Button(text, x, y, w, back, null, hover, 28);
+        }
+
+        private async void ShowModelPreview(Button preview, Button example, string snapshot)
+        {
+            preview.Enabled = example.Enabled = false;
+            var active = snapshot == null ? example : preview;
+            string original = active.Text;
+            active.Text = "Scoring...";
+            string message;
+            var icon = MessageBoxIcon.Information;
+            try
+            {
+                string python = ResolvePython();
+                if (string.IsNullOrEmpty(python))
+                    throw new FileNotFoundException("The desktop app could not find a local Python interpreter.");
+                string directory = Path.GetFullPath(Path.Combine(_baseDir, "dofus-network"));
+                var start = new ProcessStartInfo
+                {
+                    FileName = python,
+                    WorkingDirectory = directory,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+                start.ArgumentList.Add("-X");
+                start.ArgumentList.Add("utf8");
+                start.ArgumentList.Add(Path.Combine(directory, "run_brain.py"));
+                start.ArgumentList.Add(snapshot == null ? "--preview-example" : "--preview");
+                if (snapshot != null) start.ArgumentList.Add(snapshot);
+                var result = await StartupProcess.RunAsync(start, 60000).ConfigureAwait(false);
+                if (result.TimedOut)
+                    throw new TimeoutException("The local model took longer than 60 seconds to respond.");
+                if (string.IsNullOrWhiteSpace(result.Output))
+                    throw new InvalidDataException(string.IsNullOrWhiteSpace(result.Error)
+                        ? $"The preview exited with code {result.ExitCode} without a response."
+                        : result.Error.Trim());
+
+                using var reply = JsonDocument.Parse(result.Output);
+                var payload = reply.RootElement;
+                if (!payload.GetProperty("ok").GetBoolean())
+                    throw new InvalidDataException(payload.GetProperty("error").GetString());
+                if (result.ExitCode != 0)
+                    throw new InvalidDataException($"The preview exited with code {result.ExitCode}.");
+                var lines = new StringBuilder(snapshot == null ? "Fictional example" : "Selected snapshot");
+                lines.AppendLine($" · {payload.GetProperty("model").GetString()} · {payload.GetProperty("provider").GetString()}");
+                lines.AppendLine().AppendLine("Top predictions by model score");
+                int rank = 1;
+                foreach (var prediction in payload.GetProperty("predictions").EnumerateArray())
+                    lines.AppendLine($"{rank++}.  {prediction.GetProperty("tool").GetString()}  {prediction.GetProperty("score").GetDouble():P1}");
+                message = lines.ToString().TrimEnd();
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+                icon = MessageBoxIcon.Warning;
+            }
+            UiThread.SafeBeginInvoke(delegate
+            {
+                if (IsDisposed) return;
+                preview.Enabled = example.Enabled = true;
+                active.Text = original;
+                MessageBox.Show(this, message, "Offline model preview", MessageBoxButtons.OK, icon);
+            });
         }
 
         // -- settings <-> ui --------------------------------------------------
@@ -686,7 +767,7 @@ namespace DofusFarm.UI
             }
 
             string work = Path.Combine(_baseDir, "dofus-network");
-            string stateDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DofusFarm");
+            string stateDir = PlatformPaths.AppDataRoot;
             try { Directory.CreateDirectory(stateDir); } catch (Exception ex) { Debug.WriteLine("[WARN] aipanel: " + ex.Message); }
             // A stop file left over from a previous run makes the loop exit on its
             // first check -- it looks like "started" and does nothing. Clearing it
@@ -1048,9 +1129,7 @@ namespace DofusFarm.UI
                 // The instance's OWN file, never the shared fallback `StepLogFor` returns:
                 // attributing another client's reason to this one is the exact mistake
                 // this method exists to stop.
-                string path = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "DofusFarm", "autopilot." + instanceId + ".jsonl");
+                string path = Path.Combine(PlatformPaths.AppDataRoot, "autopilot." + instanceId + ".jsonl");
                 if (!File.Exists(path)) return null;
                 string tail = TailOf(path, 65536);
                 if (tail == null) return null;
@@ -1113,12 +1192,16 @@ namespace DofusFarm.UI
         /// <summary>The log one instance's loop writes: its own file when it has one.</summary>
         public static string StepLogFor(string instanceId)
         {
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DofusFarm");
-            if (string.IsNullOrEmpty(instanceId)) return Path.Combine(dir, "autopilot.jsonl");
-            string own = Path.Combine(dir, "autopilot." + instanceId + ".jsonl");
-            return File.Exists(own) ? own : Path.Combine(dir, "autopilot.jsonl");
+            string dir = PlatformPaths.AppDataRoot;
+            if (!string.IsNullOrEmpty(instanceId))
+            {
+                string own = Path.Combine(dir, "autopilot." + instanceId + ".jsonl");
+                if (File.Exists(own)) return own;
+            }
+            string shared = Path.Combine(dir, "autopilot.jsonl");
+            if (File.Exists(shared)) return shared;
+            string pythonLog = Path.Combine(PlatformPaths.TrajectoriesDirectory, "autopilot.jsonl");
+            return File.Exists(pythonLog) ? pythonLog : shared;
         }
 
         /// <summary>
@@ -1695,16 +1778,13 @@ namespace DofusFarm.UI
                 return false;
             }
             string work = Path.Combine(_baseDir, "dofus-network");
-            string stateDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DofusFarm");
+            string stateDir = PlatformPaths.AppDataRoot;
             try { Directory.CreateDirectory(stateDir); } catch (Exception ex) { Debug.WriteLine("[WARN] aipanel: " + ex.Message); }
 
             var psi = new ProcessStartInfo();
             psi.FileName = python;
             psi.Arguments = "\"" + script + "\" --port " + BrainPort.ToString()
-                + " --brain --brain-log-dir \"" + stateDir + "\""
-                + " --recorder-dir \"" + Path.Combine(work, "trajectories") + "\"";
+                + " --brain --brain-log-dir \"" + stateDir + "\"";
             psi.WorkingDirectory = work;
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
@@ -2418,9 +2498,7 @@ namespace DofusFarm.UI
 
         public static string ReadLastStepLine()
         {
-            return ReadLastStepLine(Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DofusFarm", "autopilot.jsonl"));
+            return ReadLastStepLine(StepLogFor(null));
         }
 
         public static string ReadLastStepLine(string path)

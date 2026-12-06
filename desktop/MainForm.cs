@@ -4623,8 +4623,7 @@ namespace DofusFarm.UI
                 {
                     opts.AccountLogin = acc.Value.Key;
                     opts.AccountPassword = acc.Value.Value;
-                    Log(string.Format("WebView2 {0}: assigned visitor/account from accounts.txt: {1} (account-scoped profile {2})",
-                        inst.Name, opts.AccountLogin, capsule != null ? capsule.ProfileDir : "instance"));
+                    Log(string.Format("WebView2 {0}: configured account assigned", inst.Name));
                 }
                 else
                 {
@@ -4674,6 +4673,15 @@ namespace DofusFarm.UI
 
 
 
+        }
+
+        private static void ExitAfterShutdown()
+        {
+            try { Environment.Exit(0); }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[WARN] Exiting after shutdown failed: " + ex.GetType().Name);
+            }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -4739,7 +4747,11 @@ namespace DofusFarm.UI
                 FlushLog();
 
                 try { base.OnFormClosing(e); }
-                catch (Exception ex) { Debug.WriteLine("[WARN] mainform close: " + ex.Message); try { Environment.Exit(0); } catch { } }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine("[WARN] Closing the main form failed: " + ex.GetType().Name);
+                    ExitAfterShutdown();
+                }
 
                 return;
 
@@ -4827,14 +4839,22 @@ namespace DofusFarm.UI
                             try { Close(); }
                             catch (Exception ex)
                             {
-                                Debug.WriteLine("[WARN] mainform close: " + ex.Message);
-                                try { Environment.Exit(0); } catch { }
+                                Debug.WriteLine("[WARN] Closing the main form failed: " + ex.GetType().Name);
+                                ExitAfterShutdown();
                             }
                         });
                     }
-                    catch { try { Environment.Exit(0); } catch { } }
-                    // Hard fallback: never leave the user force-closing.
-                    try { new System.Threading.Timer(delegate { try { Environment.Exit(0); } catch { } }, null, 8000, System.Threading.Timeout.Infinite); } catch { }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine("[WARN] Scheduling form closure failed: " + ex.GetType().Name);
+                        ExitAfterShutdown();
+                    }
+                    // Let a stuck UI exit after pending shutdown work completes.
+                    try { new System.Threading.Timer(delegate { ExitAfterShutdown(); }, null, 8000, System.Threading.Timeout.Infinite); }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine("[WARN] Scheduling the shutdown timeout failed: " + ex.GetType().Name);
+                    }
 
                 }
 

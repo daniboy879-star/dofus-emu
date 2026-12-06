@@ -451,5 +451,94 @@ class BrainLifecycleTests(unittest.TestCase):
             serving.join(3)
 
 
+class OfflineReplayTests(unittest.TestCase):
+    def test_invalid_scopes_names_and_snapshot_paths_are_rejected(self):
+        from agent.local_policy import EXAMPLE
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            daemon = BrainDaemon(log_dir=root / "work")
+            for name in ("../outside", "CON", "nul", "one/two"):
+                with self.subTest(name=name):
+                    self.assertFalse(daemon.start({"instances": [name]})["ok"])
+            # `{"dry_run": False}` is deliberately absent: the daemon keeps the live
+            # multi-instance controller, so a start without snapshots is a live run and
+            # `dry_run: false` is how the desktop asks for one. A replay is selected by
+            # carrying `snapshots`, and only that path refuses `dry_run: false`.
+            for unsafe in ({"log_path": str(root / "outside")},
+                           {"snapshots": [dict(EXAMPLE, source_file=str(root / "outside"))]},
+                           {"snapshots": [dict(EXAMPLE, expected_tool="invalid")]}):
+                with self.subTest(config=unsafe):
+                    self.assertFalse(daemon.start({"instances": ["offline"], **unsafe})["ok"])
+            self.assertFalse((root / "outside").exists())
+            self.assertEqual(daemon.health()["active"], [])
+
+    def test_failed_checkpoint_still_flushes_other_services_and_reports_error(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            daemon = BrainDaemon(log_dir=root)
+            pilot = SimpleNamespace(run=lambda: {"steps": 1}, stop_client=lambda: None,
+                                    ledger=Mock(), experience=Mock())
+            pilot.ledger.save.side_effect = OSError("test write failure")
+            item = BrainInstance("offline", [], root / "steps", root / "stop", pilot)
+            daemon._instances["offline"] = item
+            daemon._run_instance(item)
+            pilot.experience.save.assert_called_once()
+            self.assertEqual(item.state, "error")
+            self.assertIn("checkpoint", item.error)
+            self.assertIsNone(item.pilot)
+            self.assertEqual(daemon.health()["active"], [])
+
+    def test_cli_replays_labelled_snapshots_concurrently_without_changing_live_learning(self):
+        import importlib.util
+        import subprocess
+        import sys
+        from concurrent.futures import ThreadPoolExecutor
+
+        if importlib.util.find_spec("onnxruntime") is None:
+            self.skipTest("install the CPU inference dependencies")
+        entry = Path(__file__).resolve().parents[1] / "run_brain.py"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            profile = root / "user data"
+            profile.mkdir()
+            saved = profile / "posteriors.json"
+            saved.write_bytes(b'{"events_seen":12}')
+            source = root / "saved snapshots.json"
+            snapshot = {"objective": {"type_id": 1, "params": {"parameter0": 1}},
+                        "quest_level": 20, "state": {"level": 20, "inventory": {}}}
+            source.write_text(json.dumps({"snapshots": [
+                dict(snapshot, expected_tool="quest.advance"),
+                dict(snapshot, expected_tool="nav.goto"), snapshot]}), encoding="utf-8")
+            env = dict(os.environ, DOFUS_APP_DATA_ROOT=str(profile))
+            env.pop("DOFUS_TOOL_POLICY_MODEL", None)
+
+            def run():
+                proc = subprocess.run([sys.executable, str(entry), "--replay", str(source)], cwd=root,
+                                      env=env, text=True, capture_output=True, timeout=30)
+                self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+                return json.loads(proc.stdout)
+
+            with ThreadPoolExecutor(max_workers=2) as readers:
+                first, second = [f.result() for f in [readers.submit(run), readers.submit(run)]]
+            self.assertEqual(first, second)
+            self.assertEqual((first["steps"], first["labelled"], first["top1_matches"]), (3, 2, 1))
+            self.assertEqual(first["top1_label_agreement"], 0.5)
+            report_dir = profile / "replays"
+            self.assertEqual(list(report_dir.iterdir()), [Path(first["quality_report"])])
+            document = json.loads(Path(first["quality_report"]).read_text(encoding="utf-8"))
+            self.assertEqual(document["source"], "offline_snapshot_replay")
+            self.assertNotIn("snapshots", document)
+            self.assertNotIn("state", document)
+            source.write_text(json.dumps(snapshot), encoding="utf-8")
+            unlabelled = run()
+            self.assertEqual(unlabelled["labelled"], 0)
+            self.assertIsNone(unlabelled["top1_label_agreement"])
+            self.assertEqual(saved.read_bytes(), b'{"events_seen":12}')
+
+
 if __name__ == "__main__":
     unittest.main()

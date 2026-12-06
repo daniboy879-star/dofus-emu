@@ -1,8 +1,6 @@
 # ---------------------------------------------------------------------------
-# Only caches, build artifacts, logs and heavy/binary junk stay local.
-# Everything else -- accounts, credentials, session state, configs, models,
-# weights, datasets and training data -- is tracked so a clean clone on the
-# new device is a complete, runnable copy of the project.
+# Track source and distributable runtime assets. Each installation maintains
+# its own accounts, session state and private learning records.
 # ---------------------------------------------------------------------------
 
 # OS files
@@ -148,9 +146,24 @@ client/archives/
 # These are read from the working tree; nothing checks git-tracked-ness.
 dofus-network/data/maps/
 dofus-network/trajectories/
-dofus-network/models/
+dofus-network/models/*
+!dofus-network/models/tool_policy.onnx
+!dofus-network/models/tool_policy.json
+!dofus-network/models/tool_policy_hidden.onnx
+!dofus-network/models/tool_policy_sae.json
+!dofus-network/models/tool_policy_probe.json
 
 # Desktop build outputs (Avalonia/.NET desktop application)
 desktop/bin/
 desktop/obj/
 /dofus-net-proxy
+
+# Per-user credentials and unpublished learning state stay outside source control.
+.env
+.env.*
+!.env.example
+accounts.txt
+/dofus-network/data/learned_memory.json
+/dofus-network/data/problem_rows.jsonl
+/dofus-network/data/kb/posteriors.json
+/dofus-network/data/kb/experience.jsonl

@@ -1,24 +1,31 @@
-"""ProblemNet: which failure is this, and what fixes it.
+"""Offline diagnostics for labelled cases. The remedy head learns from successful
+attempts. The escalation head estimates the failure rate across all labelled attempts.
+Neither the model nor its advisor executes a remedy.
 
-Two heads over one shared trunk: `remedy` (softmax over actionable repairs, trained on
-worked attempts) and `escalate` (P(this attempt fails), trained on every attempt).
-Torch-free: weights are a JSON file of small numpy arrays; scoring is a 30->24->(7,1) matmul.
+For local review, fit a JSONL dataset with ``ProblemMemory(cases_path).fit(model_path)``.
+Each row contains the situation, followed by its ``remedy`` and ``outcome`` labels.
+Use ``ProblemNet.load(model_path).predict(situation)`` to inspect a saved model.
+Models from the older label format must be retrained from the original cases.
 """
 
 from __future__ import annotations
 
-import json, math, os, time, logging
+import json
+import math
+import os
+import re
+import tempfile
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-logger = logging.getLogger(__name__)
+from agent.bridge import app_data_root
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_MODEL = Path(os.environ.get("DOFUS_PROBLEM_MODEL") or (REPO_ROOT / "models" / "problem_net.json"))
-DEFAULT_ROWS = Path(os.environ.get("DOFUS_PROBLEM_ROWS") or (REPO_ROOT / "data" / "problem_rows.jsonl"))
+DEFAULT_MODEL = Path(os.environ.get("DOFUS_PROBLEM_MODEL") or (app_data_root() / "diagnostics" / "problem_net.json"))
 
 # Feature layout order is baked into weights; changing it requires bumping FEATURE_VERSION.
 COMPONENTS = ("tunnel", "client", "brain", "farming")
@@ -33,7 +40,7 @@ DETAIL_MARKERS = (
 )
 OUTCOMES = ("none", "worked", "failed")
 
-FEATURE_VERSION = 1
+FEATURE_VERSION = 2  # Version 1 counted unlabelled cases and used history as the target.
 FEATURE_WIDTH = len(COMPONENTS) + 1 + 1 + 1 + len(DETAIL_MARKERS) + len(REMEDIES) + len(OUTCOMES)
 HIDDEN = 24
 MIN_ROWS = 40  # below this a learned guess is worse than the component's fixed repair
@@ -48,8 +55,9 @@ def _one_hot(index: int, width: int) -> List[float]:
 
 def _num(value: Any, default: float = 0.0) -> float:
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+        return number if math.isfinite(number) else default
+    except (OverflowError, TypeError, ValueError):
         return default
 
 
@@ -73,17 +81,12 @@ def features_of(situation: Dict[str, Any]) -> List[float]:
 
 
 def _softmax(logits: np.ndarray) -> np.ndarray:
-    w = np.exp(logits - float(np.max(logits)))
-    total = float(np.sum(w))
-    return w / total if total > 0 else np.full_like(w, 1.0 / len(w))
+    weights = np.exp(logits - np.max(logits, axis=-1, keepdims=True))
+    return weights / weights.sum(axis=-1, keepdims=True)
 
 
-def _sigmoid(value: float) -> float:
-    if value >= 0:
-        z = math.exp(-value)
-        return 1.0 / (1.0 + z)
-    z = math.exp(value)
-    return z / (1.0 + z)
+def _sigmoid(value: np.ndarray) -> np.ndarray:
+    return np.exp(-np.logaddexp(0.0, -value))
 
 
 @dataclass
@@ -92,6 +95,7 @@ class ProblemNet:
     params: Dict[str, np.ndarray] = field(default_factory=dict)
     rows: int = 0
     trained_at: Optional[float] = None
+    worked_rows: int = 0
 
     @classmethod
     def fresh(cls, seed: int = 0) -> "ProblemNet":
@@ -108,21 +112,22 @@ class ProblemNet:
         return hidden, hidden @ self.params["wr"] + self.params["br"], hidden @ self.params["we"] + self.params["be"]
 
     def predict(self, situation: Dict[str, Any]) -> Dict[str, Any]:
-        """Remedy probabilities and the chance this attempt fails."""
+        """Remedy ranking and estimated failure rate for similar recorded situations."""
         x = np.asarray(features_of(situation), dtype=np.float64)
         _hidden, remedy_logits, escalate = self._forward(x)
-        probs = _softmax(np.asarray(remedy_logits, dtype=np.float64))
+        probs = _softmax(remedy_logits) if self.worked_rows else np.full(len(REMEDIES), 1.0 / len(REMEDIES))
         ranked = sorted(zip(REMEDIES, probs.tolist()), key=lambda it: (-it[1], REMEDIES.index(it[0])))
-        failure = _sigmoid(float(np.asarray(escalate).reshape(-1)[0]))
-        best = ranked[0][0]
+        failure = float(_sigmoid(escalate).item()) if self.rows else 0.5
+        best = ranked[0][0] if self.worked_rows else None
         return {
-            "remedies": [{"remedy": name, "p": round(p, 4)} for name, p in ranked],
-            "best": best, "p_fail": round(failure, 4),
+            "remedies": [{"remedy": name, "p": p} for name, p in ranked],
+            "best": best, "p_fail": failure,
             "problem": REMEDY_PROBLEM.get(best, "unknown"), "trained_rows": self.rows,
+            "worked_rows": self.worked_rows, "ready": self.ready(),
         }
 
     def ready(self) -> bool:
-        return self.rows >= MIN_ROWS and bool(self.params)
+        return self.worked_rows >= MIN_ROWS and bool(self.params)
 
     def suggest(self, situation: Dict[str, Any], offered: Sequence[str]) -> Optional[str]:
         """Best remedy this component can actually perform, or None ("no opinion")."""
@@ -140,7 +145,8 @@ class ProblemNet:
         return {
             "version": FEATURE_VERSION, "feature_width": FEATURE_WIDTH, "hidden": HIDDEN,
             "remedies": list(REMEDIES), "components": list(COMPONENTS), "markers": list(DETAIL_MARKERS),
-            "rows": int(self.rows), "trained_at": self.trained_at,
+            "outcomes": list(OUTCOMES), "rows": self.rows, "worked_rows": self.worked_rows,
+            "trained_at": self.trained_at,
             "params": {k: np.asarray(v).tolist() for k, v in self.params.items()},
         }
 
@@ -151,18 +157,29 @@ class ProblemNet:
             return None
         if data.get("feature_width") != FEATURE_WIDTH or data.get("hidden") != HIDDEN:
             return None
-        if list(data.get("remedies") or ()) != list(REMEDIES):
+        if (data.get("remedies") != list(REMEDIES) or data.get("components") != list(COMPONENTS)
+                or data.get("markers") != list(DETAIL_MARKERS) or data.get("outcomes") != list(OUTCOMES)):
+            return None
+        rows, worked = data.get("rows"), data.get("worked_rows")
+        if type(rows) is not int or type(worked) is not int or not 0 <= worked <= rows:
+            return None
+        trained_at = data.get("trained_at")
+        if trained_at is not None and (type(trained_at) not in (int, float)
+                                       or _num(trained_at, -1) < 0):
             return None
         raw = data.get("params")
         if not isinstance(raw, dict):
             return None
+        shapes = {"w1": (FEATURE_WIDTH, HIDDEN), "b1": (HIDDEN,),
+                  "wr": (HIDDEN, len(REMEDIES)), "br": (len(REMEDIES),),
+                  "we": (HIDDEN, 1), "be": (1,)}
         try:
-            params = {k: np.asarray(raw[k], dtype=np.float64) for k in ("w1", "b1", "wr", "br", "we", "be")}
-        except (KeyError, TypeError, ValueError):
+            params = {key: np.asarray(raw[key], dtype=np.float64) for key in shapes}
+        except (KeyError, OverflowError, TypeError, ValueError):
             return None
-        if params["w1"].shape != (FEATURE_WIDTH, HIDDEN):
+        if any(params[k].shape != shape or not np.isfinite(params[k]).all() for k, shape in shapes.items()):
             return None
-        return cls(params=params, rows=int(data.get("rows") or 0), trained_at=data.get("trained_at"))
+        return cls(params=params, rows=rows, trained_at=trained_at, worked_rows=worked)
 
     @classmethod
     def load(cls, path: Optional[Path] = None) -> Optional["ProblemNet"]:
@@ -174,104 +191,188 @@ class ProblemNet:
     def save(self, path: Optional[Path] = None) -> None:
         target = Path(path or DEFAULT_MODEL)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(self.as_dict(), indent=1), encoding="utf-8")
+        content = json.dumps(self.as_dict(), allow_nan=False)
+        handle = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent,
+                                             prefix=target.name + ".", delete=False)
+        pending = Path(handle.name)
+        try:
+            with handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(pending, target)
+        finally:
+            pending.unlink(missing_ok=True)
 
 
-def _forward(params: Dict[str, np.ndarray], x: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    hidden = np.tanh(x @ params["w1"] + params["b1"])
-    return hidden, hidden @ params["wr"] + params["br"], hidden @ params["we"] + params["be"]
+def _labels(row: Any) -> Optional[Tuple[str, str]]:
+    if not isinstance(row, dict):
+        return None
+    remedy = str(row.get("remedy") or "").strip().lower()
+    outcome = str(row.get("outcome") or "").strip().lower()
+    if remedy not in REMEDIES or outcome not in ("worked", "failed"):
+        return None
+    return remedy, outcome
 
 
 def train(rows: List[Dict[str, Any]], epochs: int = 600,
           net: Optional[ProblemNet] = None, seed: int = 0,
           lr: float = 0.01) -> ProblemNet:
-    """Train ProblemNet on rows of situations with remedy/outcome labels.
-
-    Each row dict should carry ``component``, ``last_remedy`` (one of REMEDIES),
-    and ``last_outcome`` (one of OUTCOMES). Trains the remedy head with
-    cross-entropy against the observed remedy and the escalate head with
-    binary cross-entropy against whether the outcome was "failed".
-
-    Returns a trained ProblemNet. When ``net`` is provided, continues training
-    from its weights instead of starting fresh.
-    """
-    import time
-
-    if net is not None:
-        params = {k: np.asarray(v, dtype=np.float64).copy() for k, v in net.params.items()}
-        rows_trained = net.rows
-    else:
-        params = ProblemNet.fresh(seed=seed).params
-        rows_trained = 0
-
-    rng = np.random.default_rng(seed)
-
-    # Build feature + label arrays.
-    X: List[np.ndarray] = []
-    y_remedy: List[int] = []
-    y_esc: List[float] = []
+    """Fit on explicit remedy/outcome labels. last_* describes the preceding attempt."""
+    initial = net if net is not None else ProblemNet.fresh(seed)
+    features, targets, failures = [], [], []
     for row in rows:
+        labels = _labels(row)
+        if labels is None:
+            continue
+        remedy, outcome = labels
+        features.append(features_of(row))
+        targets.append(REMEDIES.index(remedy))
+        failures.append(outcome == "failed")
+    if not features or epochs <= 0:
+        return initial
+    if not math.isfinite(lr) or lr <= 0:
+        raise ValueError("learning rate must be finite and positive")
+
+    params = {key: weight.copy() for key, weight in initial.params.items()}
+    result = ProblemNet(params=params, rows=initial.rows + len(features),
+                        worked_rows=initial.worked_rows + failures.count(False))
+    x = np.asarray(features, dtype=np.float64)
+    y_remedy = np.asarray(targets)
+    y_failure = np.asarray(failures, dtype=np.float64).reshape(-1, 1)
+    worked = np.flatnonzero(y_failure[:, 0] == 0)
+
+    # Full-batch Adam. Each head normalises by the cases that supplied its labels.
+    first = {key: np.zeros_like(weight) for key, weight in params.items()}
+    second = {key: np.zeros_like(weight) for key, weight in params.items()}
+    for step in range(1, epochs + 1):
+        hidden, logits, risk = result._forward(x)
+        dr = np.zeros_like(logits)
+        if worked.size:
+            dr[worked] = _softmax(logits[worked])
+            dr[worked, y_remedy[worked]] -= 1.0
+            dr /= worked.size
+        de = (_sigmoid(risk) - y_failure) / len(features)
+        dh = (dr @ params["wr"].T + de @ params["we"].T) * (1.0 - hidden ** 2)
+        gradients = {"w1": x.T @ dh, "b1": dh.sum(axis=0),
+                     "wr": hidden.T @ dr, "br": dr.sum(axis=0),
+                     "we": hidden.T @ de, "be": de.sum(axis=0)}
+        for key, grad in gradients.items():
+            first[key] = 0.9 * first[key] + 0.1 * grad
+            second[key] = 0.999 * second[key] + 0.001 * grad ** 2
+            mean = first[key] / (1.0 - 0.9 ** step)
+            variance = second[key] / (1.0 - 0.999 ** step)
+            params[key] -= lr * mean / (np.sqrt(variance) + 1e-8)
+    result.trained_at = time.time()
+    return result
+
+
+def _case(situation: Dict[str, Any]) -> Dict[str, Any]:
+    """Persist the model's inputs without free-form logs, credentials or unknown keys."""
+    component = str(situation.get("component") or "").strip().lower()
+    last = str(situation.get("last_remedy") or "").strip().lower()
+    outcome = str(situation.get("last_outcome") or "").strip().lower()
+    detail = str(situation.get("detail") or "").strip().lower()
+    if not re.fullmatch(r"idle for [0-9]{1,6}s", detail):
+        detail = " ".join(marker for marker in DETAIL_MARKERS if marker in detail)
+    return {"component": component if component in COMPONENTS else "", "detail": detail,
+            "failures": max(0.0, _num(situation.get("failures"))),
+            "seconds_since_progress": max(0.0, _num(situation.get("seconds_since_progress"))),
+            "dry_run": bool(situation.get("dry_run")),
+            "last_remedy": last if last in REMEDIES else None,
+            "last_outcome": outcome if outcome in OUTCOMES else None}
+
+
+class ProblemMemory:
+    """Locally recorded, labelled cases. Pending attempts live only in this session."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self._pending: Dict[str, Dict[str, Any]] = {}
+        self._lock = threading.Lock()
+
+    def record(self, situation: Dict[str, Any], remedy: str) -> None:
+        if remedy not in REMEDIES or not isinstance(situation, dict):
+            return
+        row = _case(situation)
+        if row["component"]:
+            with self._lock:
+                self._pending[row["component"]] = dict(row, remedy=remedy)
+
+    def label(self, component: str, outcome: str) -> Optional[Dict[str, Any]]:
+        if outcome not in ("worked", "failed"):
+            return None
+        with self._lock:
+            pending = self._pending.get(component)
+            if pending is None:
+                return None
+            row = dict(pending, outcome=outcome)
+            try:
+                from agent.persistent_memory import _file_lock
+
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with _file_lock(self.path):
+                    fd = os.open(self.path, os.O_CREAT | os.O_APPEND | os.O_RDWR, 0o600)
+                    with os.fdopen(fd, "a+b") as handle:
+                        if handle.seek(0, os.SEEK_END):
+                            handle.seek(-1, os.SEEK_END)
+                            if handle.read(1) != b"\n":
+                                handle.write(b"\n")
+                        handle.write((json.dumps(row, allow_nan=False) + "\n").encode("utf-8"))
+                    self._pending.pop(component)
+            except OSError:
+                return None
+            return row
+
+    def rows(self) -> List[Dict[str, Any]]:
+        result = []
         try:
-            x = np.asarray(features_of(row), dtype=np.float64)
-        except Exception:
-            continue
-        remedy = str(row.get("last_remedy", "")).strip().lower()
-        outcome = str(row.get("last_outcome", "none")).strip().lower()
-        remedy_idx = REMEDIES.index(remedy) if remedy in REMEDIES else -1
-        if remedy_idx < 0:
-            continue
-        X.append(x)
-        y_remedy.append(remedy_idx)
-        y_esc.append(1.0 if outcome == "failed" else 0.0)
+            with self.path.open("rb") as handle:
+                for line in handle:
+                    try:
+                        row = json.loads(line)
+                    except (ValueError, UnicodeDecodeError):
+                        continue
+                    labels = _labels(row)
+                    if labels:
+                        result.append(dict(_case(row), remedy=labels[0], outcome=labels[1]))
+        except FileNotFoundError:
+            pass
+        return result
 
-    if not X:
-        # Nothing to train on; return the net as-is.
-        return ProblemNet(params=params, rows=rows_trained + len(rows),
-                          trained_at=time.time())
+    def fit(self, model_path: Path, epochs: int = 600) -> Optional[ProblemNet]:
+        rows = self.rows()
+        if len(rows) < MIN_ROWS or epochs <= 0:
+            return None
+        model = train(rows, epochs=epochs)
+        model.save(model_path)
+        return model
 
-    X_arr = np.asarray(X, dtype=np.float64)
-    y_r_arr = np.asarray(y_remedy, dtype=np.int64)
-    y_e_arr = np.asarray(y_esc, dtype=np.float64)
-    n = len(X_arr)
 
-    for epoch in range(epochs):
-        # Shuffle
-        perm = rng.permutation(n)
-        X_shuf = X_arr[perm]
-        y_r_shuf = y_r_arr[perm]
-        y_e_shuf = y_e_arr[perm]
+class ProblemAdvisor:
+    """Inspect saved cases and model output offline. Both paths are supplied by the caller."""
 
-        # Forward
-        hidden, remedy_logits, esc_logits = _forward(params, X_shuf)
+    def __init__(self, model_path: Path, rows_path: Path) -> None:
+        self.model = ProblemNet.load(model_path)
+        self.memory = ProblemMemory(rows_path)
+        self.asked = 0
+        self.advised = 0
 
-        # Remedy loss: cross-entropy
-        remedy_probs = _softmax(remedy_logits)
-        remedy_loss = -np.log(remedy_probs[np.arange(n), y_r_shuf] + 1e-12).mean()
+    def choose(self, situation: Dict[str, Any], offered: Sequence[str]) -> Optional[str]:
+        self.asked += 1
+        pick = self.model.suggest(situation, offered) if self.model else None
+        if pick is not None:
+            self.advised += 1
+        return pick
 
-        # Escalate loss: binary cross-entropy
-        esc_p = _sigmoid(esc_logits.reshape(-1))
-        esc_loss = -(y_e_shuf * np.log(esc_p + 1e-12) +
-                     (1 - y_e_shuf) * np.log(1 - esc_p + 1e-12)).mean()
+    def learn(self, situation: Dict[str, Any], remedy: str) -> None:
+        self.memory.record(situation, remedy)
 
-        # Backprop (simple SGD)
-        d_remedy = remedy_probs.copy()
-        d_remedy[np.arange(n), y_r_shuf] -= 1.0
-        d_remedy /= n
+    def label(self, component: str, outcome: str) -> Optional[Dict[str, Any]]:
+        return self.memory.label(component, outcome)
 
-        d_esc = (esc_p - y_e_shuf) / n
-
-        # Gradients
-        d_hidden_r = d_remedy @ params["wr"].T
-        d_hidden_e = d_esc.reshape(-1, 1) @ params["we"].T
-        d_hidden = d_hidden_r + d_hidden_e
-        # tanh derivative
-        d_hidden *= (1 - hidden ** 2)
-
-        params["wr"] -= lr * (hidden.T @ d_remedy)
-        params["br"] -= lr * d_remedy.mean(axis=0)
-        params["we"] -= lr * (hidden.T @ d_esc.reshape(-1, 1))
-        params["be"] -= lr * d_esc.mean()
-        params["w1"] -= lr * (X_shuf.T @ d_hidden)
-        params["b1"] -= lr * d_hidden.mean(axis=0)
-
-    return ProblemNet(params=params, rows=rows_trained + n, trained_at=time.time())
+    def report(self) -> Dict[str, Any]:
+        return {"ready": bool(self.model and self.model.ready()),
+                "trained_rows": self.model.rows if self.model else 0,
+                "worked_rows": self.model.worked_rows if self.model else 0,
+                "asked": self.asked, "advised": self.advised}

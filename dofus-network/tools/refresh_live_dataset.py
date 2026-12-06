@@ -5,16 +5,16 @@ trajectory for one instance alone had grown to 40 MB. `tools/auto_live.py` does
 rebuild transitions, but only for the logs *it* launched; sessions started from
 the brain daemon were never ingested. This closes that step for both:
 
-  trajectories/dofus-*.jsonl, default*.jsonl  (not play_*, not stats)
+  user-data/trajectories/dofus-*.jsonl, default*.jsonl  (not play_*, not stats)
       -> build_live_transitions (segment split, live features)
-      -> data/transitions_v2/{train,val,test}.jsonl + manifest.json
+      -> user-data/training/transitions_v2/{train,val,test}.jsonl + manifest.json
 
 It is deterministic (the builder hashes segments into splits), so running it
 twice on the same logs is a no-op in content. It reads files only and never
 touches a running session.
 
     python tools/refresh_live_dataset.py
-    python tools/refresh_live_dataset.py --out data/transitions_v3 --json
+    python tools/refresh_live_dataset.py --trajectory-dir /path/to/your/old/logs --json
 """
 
 from __future__ import annotations
@@ -28,13 +28,17 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-TRAJ = REPO_ROOT / "trajectories"
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from agent.bridge import app_data_root
+from agent.recorder import DEFAULT_ROOT as TRAJ
 
 
-def instance_logs() -> List[Path]:
+def instance_logs(root: Path = TRAJ) -> List[Path]:
     out: List[Path] = []
     for pattern in ("dofus-*.jsonl", "default*.jsonl"):
-        for path in sorted(TRAJ.glob(pattern)):
+        for path in sorted(root.glob(pattern)):
             name = path.name
             if name.startswith("play_"):
                 continue
@@ -45,10 +49,10 @@ def instance_logs() -> List[Path]:
 
 
 def refresh(out: Path, logs: Optional[List[Path]] = None,
-            quiet: bool = False, split: str = "hash") -> Dict[str, Any]:
-    logs = logs if logs is not None else instance_logs()
+            quiet: bool = False, split: str = "hash", trajectory_dir: Path = TRAJ) -> Dict[str, Any]:
+    logs = logs if logs is not None else instance_logs(trajectory_dir)
     if not logs:
-        return {"ok": False, "error": "no instance trajectories under %s" % TRAJ}
+        return {"ok": False, "error": "no instance trajectories under %s" % trajectory_dir}
     cmd = [sys.executable, str(REPO_ROOT / "tools" / "build_live_transitions.py"),
            "--out", str(out), "--json", "--split", split, "--log"] + [str(p) for p in logs]
     proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(REPO_ROOT),
@@ -87,12 +91,14 @@ def refresh(out: Path, logs: Optional[List[Path]] = None,
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", type=Path, default=REPO_ROOT / "data" / "transitions_v2")
+    ap.add_argument("--out", type=Path, default=app_data_root() / "training" / "transitions_v2")
+    ap.add_argument("--trajectory-dir", type=Path, default=TRAJ,
+                    help="directory containing your own recorded sessions")
     ap.add_argument("--split", choices=("hash", "temporal"), default="hash",
                     help="temporal holds out the latest segments as test")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
-    result = refresh(args.out, quiet=args.json, split=args.split)
+    result = refresh(args.out, quiet=args.json, split=args.split, trajectory_dir=args.trajectory_dir)
     if args.json:
         print(json.dumps(result, indent=1))
     return 0 if result.get("ok") else 1

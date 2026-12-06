@@ -11,6 +11,8 @@ every byte claim about the installer comes from the artifact itself.
 from __future__ import annotations
 
 import collections
+import hashlib
+import json
 import os
 import re
 import struct
@@ -97,7 +99,34 @@ SECRET_FILE_NAMES = ("wgcf-account.toml", "wgcf-profile.conf", "wireproxy.conf",
 # The enrollment tool and its template: start-network.bat tells the operator to run wgcf.exe,
 # so a payload without it ships instructions that cannot be followed.
 REQUIRED_TOOLS = ("bin/warp/wgcf.exe", "bin/warp/wireproxy.conf.template", "start-network.bat")
+CPU_GRAPH = "dofus-network/models/tool_policy.onnx"
+CPU_METADATA = "dofus-network/models/tool_policy.json"
+CPU_ASSETS = (CPU_GRAPH, CPU_METADATA, "dofus-network/models/tool_policy_hidden.onnx",
+              "dofus-network/models/tool_policy_probe.json", "dofus-network/models/tool_policy_sae.json")
 CREDENTIAL_BEARERS = ("accounts.txt", "wgcf-account.toml", "wgcf-profile.conf", "wireproxy.conf")
+
+
+EMPTY_CONFIG = frozenset(("accounts.txt", "network.ini", "proxies.txt"))
+
+
+def _private_rules() -> re.Pattern:
+    patterns = []
+    for raw in Path(__file__).with_name("private-payload.patterns").read_text(encoding="utf-8").splitlines():
+        rule = raw.strip()
+        if rule and not rule.startswith("#"):
+            pattern = re.escape(rule.rstrip("/")).replace(r"\*", "[^/]*")
+            patterns.append(pattern + ("(?:/|$)" if rule.endswith("/") else "$"))
+    return re.compile("(?:^|/)(?:" + "|".join(patterns) + ")", re.IGNORECASE)
+
+
+_PRIVATE_PATH = _private_rules()
+
+
+def private_payload_entry(name: str, size: int) -> bool:
+    name = name.replace("\\", "/").lower()
+    if name in EMPTY_CONFIG:
+        return size != 0
+    return bool(_PRIVATE_PATH.search(name))
 
 
 def scan_secrets(blob: bytes, base: int, rows) -> dict:
@@ -197,7 +226,7 @@ FORBIDDEN = (
     "models/command_encoder30/command_encoder_int8.onnx",
     "models/encoder30_v15/encoder_int8.onnx",
     "models/lexical_policy/policy.joblib",
-    "models/tool_policy.onnx", "models/verifier_head.onnx",
+    "models/verifier_head.onnx",
     # The second, contradictory requirements.txt: the root file is what setup.exe and
     # install-python-ai.bat install; this one shipped five fewer packages under a stale header, and
     # anyone who pip-installed from it got an env that cannot load what the product expects.
@@ -209,14 +238,11 @@ REQUIRED = (
     # with the wheels that load them (see FORBIDDEN), and a REQUIRED entry would re-add the 47.8 MB
     # that decision removed.
     #
-    # The two Python tiers must both cross the installer: requirements.txt is what setup.exe
-    # installs (numpy + requests, 47 MiB of wheels as measured in this repo's embedded runtime) and
-    # requirements-ai.txt is the opt-in tier that install-python-ai.bat reads. Losing the second
-    # file would leave the sentinel unreachable.
+    # Setup installs the base Python requirements. install-python-ai.bat uses the optional list.
     "requirements.txt", "requirements-ai.txt",
     "dofus-network/data/knowledge/", "dofus-network/data/cache/",
     "runtimes/python/python.exe", "client/www/",
-    "requirements.txt", "dofus-net-proxy.exe", "DofusFarm.exe",
+    "dofus-net-proxy.exe", "DofusFarm.exe", *CPU_ASSETS,
 )
 # Measured progression of the same artifact, all with tools/payload_audit.py against the binary:
 # 224,413,696 B (214.0 MiB, 2026-10-30) -> 118,907,904 B (113.4 MiB, after the unloadable JAX
@@ -236,7 +262,22 @@ REQUIRED = (
 BUDGET_BYTES = 64 * 1024 * 1024  # 67,108,864
 
 
-def gate(rows, setup_bytes: int, secrets=None) -> dict:
+def preview_asset_problems(blob: bytes, base: int, rows) -> list[str]:
+    """Verify the installed CPU graph, labels and calibration companions as one release."""
+    manifest = json.loads(Path(__file__).with_name("gate-artifacts.json").read_text(encoding="utf-8"))
+    pinned = {item["path"]: item for item in manifest["artifacts"]}
+    problems = []
+    for name in CPU_ASSETS:
+        matches = [row for row in rows if row[0].replace("\\", "/").lower() == name]
+        if not matches:
+            continue  # The gate lists the missing path under missing_required.
+        expected = pinned[name]
+        if (len(matches) != 1 or matches[0][2] != expected["size"]
+                or hashlib.sha256(entry_bytes(blob, base, matches[0])).hexdigest() != expected["sha256"]):
+            problems.append(name)
+    return problems
+
+def gate(rows, setup_bytes: int, secrets=None, preview_problems=None) -> dict:
     """Score a parsed payload against FORBIDDEN / REQUIRED / BUDGET_BYTES / secret shapes.
 
     Directory markers (zero-length entries ending in "/") are excluded from the forbidden scan:
@@ -253,14 +294,22 @@ def gate(rows, setup_bytes: int, secrets=None) -> dict:
         hits = [n for n in names if probe in n]
         if hits:
             bad[probe] = len(hits)
-    wanted = [w.lower().rstrip("/") for w in REQUIRED]
-    missing = [want for want in wanted if not any(want in n for n in names)]
+    missing = []
+    for want in REQUIRED:
+        if want.endswith("/"):
+            present = any(n.startswith(want.lower()) for n in names)
+        else:
+            present = want.lower() in names
+        if not present:
+            missing.append(want)
     for tool in REQUIRED_TOOLS:
         if not any(n == tool.lower() or n.endswith("/" + tool.lower()) for n in names):
             missing.append(tool)
     # a secret file is a violation even when the content scan finds no pattern in it
     for row in rows:
         leaf = row[0].replace("\\", "/").lower().rsplit("/", 1)[-1]
+        if private_payload_entry(row[0], row[2]):
+            bad["private-runtime-entries"] = bad.get("private-runtime-entries", 0) + 1
         if leaf in SECRET_FILE_NAMES:
             bad["secret-file:" + leaf] = bad.get("secret-file:" + leaf, 0) + 1
     return {
@@ -274,7 +323,8 @@ def gate(rows, setup_bytes: int, secrets=None) -> dict:
         "empty_dir_entries": markers,
         "shipped_bytes": sum(c for _n, c, _u in files),
         "secrets": secrets or {},
-        "ok": not bad and not missing and not (secrets or {}) and setup_bytes <= BUDGET_BYTES,
+        "invalid_preview_assets": preview_problems or [],
+        "ok": not bad and not missing and not secrets and not preview_problems and setup_bytes <= BUDGET_BYTES,
     }
 
 
@@ -340,9 +390,8 @@ def main(argv) -> int:
               % (len(scored), len(orphans), sum(item[0] for item in orphans)))
         return 0
     if "--gate" in argv:
-        import json
         secrets = scan_secrets(blob, base, rows)
-        verdict = gate(rows, len(blob), secrets)
+        verdict = gate(rows, len(blob), secrets, preview_asset_problems(blob, base, rows))
         print(json.dumps(verdict))
         if verdict["ok"]:
             print("payload gate PASS: %d files, %.1f MiB <= %.1f MiB budget, no forbidden entry, "

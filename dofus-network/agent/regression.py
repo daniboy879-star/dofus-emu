@@ -4140,9 +4140,13 @@ def test_oauth_system_browser() -> None:
           and 'Same(key, "oauth_browser")' in runtime
           and 'text.AppendLine("oauth_browser=" + (OauthBrowser ? "1" : "0"));' in runtime,
           "a toggle that forgets itself turns the popup back on after a restart")
-    check("uninstall removes the protocol handler",
-          'Registry.CurrentUser.DeleteSubKeyTree(@"Software\\Classes\\dofustouch", false);' in uninst,
-          "Windows keeps offering a protocol that points at a deleted binary")
+    check("uninstall removes the protocol handler owned by this installation",
+          'const string protocol = @"Software\\Classes\\dofustouch";' in uninst
+          and 'string app = Path.Combine(targetDir, "DofusFarm.exe");' in uninst
+          and r'command = Registry.GetValue(@"HKEY_CURRENT_USER\" + protocol + @"\shell\open\command", "", null)' in uninst
+          and re.search(r'if\s*\(InstallFiles\.IsProtocolCommandFor\(command, app\)\)\s*'
+                        r'Registry\.CurrentUser\.DeleteSubKeyTree\(protocol, false\);', uninst) is not None,
+          "uninstall must remove its own handler and preserve another installation's registration")
     # The three silent failures here are checkable without a Google account, so they are
     # a selftest of their own: a key Windows will not start, a command naming a path that
     # no longer exists, and a hand-off file that does not round-trip.
@@ -5963,19 +5967,21 @@ def test_instance_reset() -> None:
           "bool identityChanged" in engine
           and "if (!upstreamChanged && !identityChanged && IsLocalPortOpen(port, 180))" in engine,
           "the proxy kept stamping the old serial on a relay that was already up")
-    check("the fresh guest owns the slot's line in accounts.txt",
-          "FarmEngine.ReplaceAccountAt(slotIdx, login, password)" in client
-          and "int slotIdx = _freshIdentityMode ? FarmEngine.AccountIndexOf(_instanceId) : -1;" in client
-          and "public static bool ReplaceAccountAt(int index, string login, string password)" in engine
-          and "public static int AccountIndexOf(string instanceName)" in engine,
-          "the new guest was appended while the slot still pointed at the banned one")
-    check("only the reset's flag opens fresh-identity mode",
-          client.count("_freshIdentityMode = true;") == 1
-          and "if (oauthLogin) _skipPoolSeed = true;" in client,
-          "an OAuth login would rewrite the slot's pool entry with the operator's account")
-    check("the slot returns to normal seeding once it owns an identity",
-          'File.Delete(Path.Combine(_userDataDir, "force_fresh_identity.flag"));' in client,
-          "the flag would keep the slot out of the pool forever")
+    check("a profile reset cannot overwrite a manually configured account",
+          "ReplaceAccountAt" not in engine and "SavePermanentAccount" not in client
+          and "GUEST_ACCOUNT_PERSIST" not in client,
+          "credentials from web content must never be saved to an account file")
+    check("the manual account list is read only from per-user settings",
+          'Path.Combine(PlatformPaths.AppDataRoot, "accounts.txt")' in engine
+          and 'EnsureFilePool("accounts.txt"' not in engine,
+          "a checkout, parent or installation directory must not supply shared accounts")
+    identity_message = next((line for line in client.splitlines()
+                             if "postMessage({{ type: 'ACCOUNT_IDENTITY'" in line), "")
+    check("the browser account-identity notification excludes the password",
+          bool(identity_message) and "password" not in identity_message.lower()
+          and "JS->C# Message" not in client,
+          "account identity is used only to detect a local duplicate")
+
 
 def test_the_row_can_turn_the_ai_on_and_off() -> None:
     """The instance row could launch a client and stop the whole farm, and nothing between.

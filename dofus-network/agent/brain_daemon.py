@@ -12,8 +12,10 @@ its own thread. The HTTP control plane stays responsive.
 
 from __future__ import annotations
 
-import argparse, json, logging, os, subprocess, sys, threading, time, traceback
+import argparse, hashlib, json, logging, math, os, re, subprocess, sys, tempfile
+import threading, time, traceback
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 from agent.autopilot import (
@@ -24,8 +26,11 @@ from agent.autopilot import (
 )
 from agent.bridge import state_dir
 from agent.console_guard import status as console_status
+from agent.controller import Controller
 from agent.executor import ToolExecutor
+from agent.features import LEARNED_TOOLS
 from agent.learning_services import LearningServices, save_learning
+from agent.local_policy import MAX_SNAPSHOT_BYTES, LocalPolicy, encode_snapshot
 from agent.recorder import TrajectoryRecorder
 from agent.runtime import AgentRuntime
 
@@ -40,6 +45,15 @@ INGEST_MIN_INTERVAL_S = 60.0
 # Finished rows are tiny but unbounded over days; cap them (pilot is released on finish).
 MAX_FINISHED_RECORDS = 64
 _PILOT_COUNTERS = ("_step_total", "_waits", "_recoveries", "_dialog_stalls")
+# Everything `/brain/start` understands. A key outside this set is a typo or a setting
+# the caller expected to matter, and both used to be accepted and silently ignored.
+START_KEYS = frozenset({
+    "instances", "goals", "steps", "steps_per_goal", "interval", "minutes",
+    "policy", "level_hint", "ensemble", "model_dir", "explore_objectives",
+    "explore_seed", "dry_run", "veto_threshold", "fight_boards", "brain",
+    "command_shadow", "command_shadow_model", "verifier_model", "memory",
+    "memory_path", "memory_replay", "snapshots",
+})
 
 
 def stale_modules(start: Optional[float] = None,
@@ -65,6 +79,16 @@ def stale_modules(start: Optional[float] = None,
                         "edited_after_start_s": round(mtime - started, 1)})
     out.sort(key=lambda row: -row["edited_after_start_s"])
     return out
+
+
+def process_diagnostics() -> dict:
+    """Identity and load-time health consumed by the desktop attach check."""
+    stale = stale_modules()
+    return {
+        "service": "dofus-brain", "pid": os.getpid(),
+        "code_stale": [row["module"] for row in stale],
+        "console": console_status(),
+    }
 
 
 def _last_step_line(path: Path) -> Optional[str]:
@@ -129,6 +153,113 @@ class BrainInstance:
         if self.summary:
             row["summary"] = self.summary
         return row
+
+
+def _save_json(path: Path, document: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(document, stream, allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _valid_name(name: Any) -> bool:
+    return (isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", name) is not None
+            and not re.fullmatch(r"CON|PRN|AUX|NUL|(?:COM|LPT)[1-9]", name, re.IGNORECASE))
+
+
+def _replay_settings(config: dict) -> Dict[str, Any]:
+    """Validate a replay start config without touching the filesystem.
+
+    Split from the worker so `/brain/start` can refuse a bad request *before* it
+    creates a directory, a controller or a thread.
+    """
+    if config.get("dry_run", True) is not True:
+        raise ValueError("This worker only supports offline snapshot replay.")
+    allowed = {"instances", "goals", "steps", "steps_per_goal", "dry_run",
+               "explore_objectives", "policy", "snapshots"}
+    if config.keys() - allowed:
+        raise ValueError("Unknown replay settings. Supply snapshots directly in the JSON input.")
+    max_steps = config.get("steps", 0)
+    steps_per_goal = config.get("steps_per_goal", max_steps or 8)
+    if (type(max_steps) is not int or max_steps < 0
+            or type(steps_per_goal) is not int or steps_per_goal < 1):
+        raise ValueError("steps must be nonnegative and steps_per_goal must be positive.")
+    goals = config.get("goals", ["Replay saved snapshots"])
+    if not isinstance(goals, list) or not all(isinstance(goal, str) for goal in goals):
+        raise ValueError("goals must be a list of names.")
+    snapshots = config.get("snapshots", [])
+    if not isinstance(snapshots, list):
+        raise ValueError("snapshots must be an array.")
+    fields = {"objective", "state", "quest_level", "step_index", "history", "context", "expected_tool"}
+    for snapshot in snapshots:
+        if not isinstance(snapshot, dict):
+            raise ValueError("Each snapshot must be an object.")
+        encode_snapshot(snapshot)
+        if snapshot.keys() - fields:
+            raise ValueError("Unexpected snapshot field. Replay input accepts saved model fields and expected_tool.")
+        label = snapshot.get("expected_tool")
+        if label is not None and label not in LEARNED_TOOLS:
+            raise ValueError("expected_tool must be one of the policy's tool labels.")
+    explore = config.get("explore_objectives", 0.0)
+    if type(explore) not in (int, float) or not math.isfinite(explore) or not 0 <= explore <= 1:
+        raise ValueError("explore_objectives must be a number between zero and one.")
+    return {"max_steps": max_steps, "steps_per_goal": steps_per_goal, "goals": goals,
+            "snapshots": snapshots, "explore": explore}
+
+
+class _ReplayWorker(Autopilot):
+    """Offline snapshot worker: its only input is a list of owned snapshots.
+
+    It deliberately never constructs a game runtime, executor, or client. A start
+    config carrying `snapshots` selects this worker; everything else is the live
+    multi-instance controller below.
+    """
+
+    def __init__(self, name: str, config: dict, directory: Path, policy: LocalPolicy):
+        settings = _replay_settings(config)
+        self.max_steps = settings["max_steps"]
+        self.steps_per_goal = settings["steps_per_goal"]
+        self.goals = settings["goals"]
+        self.snapshots = settings["snapshots"]
+        explore = settings["explore"]
+        self.runtime = SimpleNamespace(instance=name)
+        self.controller = Controller(state_dir=directory / "controller", state_key=name, explore=explore)
+        self.log_path = directory / ("replay.%s.jsonl" % name)
+        self.stop_file = directory / ("REPLAY_STOP.%s" % name)
+        self.policy = policy
+        self._step_total = 0
+
+    def run(self) -> Dict[str, Any]:
+        matches = labelled = 0
+        model_digest = None
+        with self.log_path.open("w", encoding="utf-8") as log:
+            for snapshot in self.snapshots:
+                if self.stop_file.exists() or (self.max_steps and self._step_total >= self.max_steps):
+                    break
+                result = self.policy.preview(snapshot)
+                model_digest = result["model_sha256"]
+                prediction = result["predictions"][0]["tool"]
+                actual = snapshot.get("expected_tool")
+                if actual is not None:
+                    labelled += 1
+                    matches += int(prediction == actual)
+                self._step_total += 1
+                log.write(json.dumps({"kind": "step", "step": self._step_total,
+                                      "prediction": prediction, "labelled": actual is not None}) + "\n")
+        return {"source": "offline_snapshot_replay", "model_sha256": model_digest,
+                "steps": self._step_total, "labelled": labelled, "top1_matches": matches,
+                "top1_label_agreement": matches / labelled if labelled else None}
+
+    def stop_client(self) -> None:
+        """A replay owns no game client or network connections."""
 
 
 class BrainDaemon:
@@ -325,6 +456,10 @@ class BrainDaemon:
         return _build_policy(ns)
 
     def _make_pilot(self, instance: str, config: Dict[str, Any]) -> Autopilot:
+        if "snapshots" in config:
+            # An offline replay carries its own input and never touches a client, so it
+            # replaces the live pilot rather than being driven by one.
+            return _ReplayWorker(instance, config, self.log_dir, LocalPolicy())
         policy = self._policy(config)
         recorder = TrajectoryRecorder(root=self.recorder_dir, instance=instance)
         executor = ToolExecutor(recorder=recorder)
@@ -388,12 +523,29 @@ class BrainDaemon:
         return pilot
 
     def start(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(config, dict):
+            return {"ok": False, "error": "the start request must be an object"}
         instances = config.get("instances") or []
         if isinstance(instances, str):
             instances = [instances]
         instances = [str(item).strip() for item in instances if str(item).strip()]
         if not instances:
             return {"ok": False, "error": "no instances selected"}
+        # A name becomes a file name under log_dir, so it is validated before anything
+        # is created: "../outside" or a reserved device name must never reach the disk.
+        invalid = [name for name in instances if not _valid_name(name)]
+        if invalid:
+            return {"ok": False, "error": "instance names must be 1-80 letters, digits, "
+                                          "dashes or underscores: %s" % ", ".join(invalid[:5])}
+        unknown = sorted(set(config) - START_KEYS)
+        if unknown:
+            return {"ok": False, "error": "unknown start settings: %s" % ", ".join(unknown[:5])}
+        if "snapshots" in config:
+            # Refuse a bad replay before any directory, controller or thread exists.
+            try:
+                _replay_settings(config)
+            except (ValueError, TypeError, KeyError) as exc:
+                return {"ok": False, "error": str(exc)}
         started: List[Dict[str, Any]] = []
         with self._lock:
             for instance in instances:
@@ -476,6 +628,9 @@ class BrainDaemon:
             self._instances.pop(name, None)
 
     def _run_instance(self, item: BrainInstance) -> None:
+        # An offline replay reads saved snapshots and leaves no live data behind, so it
+        # must not trigger the dataset rebuild a real run's stop does.
+        offline = isinstance(item.pilot, _ReplayWorker)
         with self._lock:
             should_run = item.state != "stopping"
             if should_run:
@@ -499,7 +654,12 @@ class BrainDaemon:
                 item.pilot.stop_client()
             except Exception as exc:
                 logger.debug("ignored %s", exc, exc_info=True)
-            save_learning(item.pilot)
+            # A checkpoint that could not be written is a lost run, not a footnote: the
+            # status row has to say so, or the next start silently repeats the work.
+            if not save_learning(item.pilot):
+                item.error = ((item.error + "; ") if item.error else "") + \
+                    "A local learning checkpoint could not be saved."
+                item.state = "error"
             with self._lock:
                 if item.state == "running":
                     item.state = "finished" if completed else "exited"
@@ -511,7 +671,8 @@ class BrainDaemon:
                 self._release_pilot(item)
                 self._prune_finished()
                 self._write_daemon_lock()
-            self._ingest_live()
+            if not offline:
+                self._ingest_live()
 
     def stop(self, instance: Optional[str] = None, stop_all: bool = False,
              why: str = "stopped by the host") -> Dict[str, Any]:
@@ -571,5 +732,57 @@ class BrainDaemon:
             # steps and no reason" and a line the operator can act on.
             "console": console_status(),
         }
+
+
+def replay_file(path: Path) -> dict:
+    """Publish aggregate agreement only after a complete local replay."""
+    if str(path).startswith(("//", "\\\\")) or not path.is_file():
+        raise ValueError("Choose a regular local file containing saved snapshots.")
+    with path.open("rb") as source:
+        raw = source.read(MAX_SNAPSHOT_BYTES + 1)
+    if len(raw) > MAX_SNAPSHOT_BYTES:
+        raise ValueError("The replay file exceeds 8 MiB.")
+    document = json.loads(raw)
+    if not isinstance(document, dict):
+        raise ValueError("Use a snapshot object or an object containing a snapshots array.")
+    if "snapshots" in document and set(document) != {"snapshots"}:
+        raise ValueError("A replay batch accepts only the snapshots array.")
+    snapshots = document.get("snapshots", [document])
+    if not isinstance(snapshots, list) or not snapshots:
+        raise ValueError("The replay needs at least one saved snapshot.")
+    # Isolate workers, locks and checkpoints between simultaneous launches. The
+    # completed, content-addressed score is the only durable replay output.
+    with tempfile.TemporaryDirectory(prefix="dofus-offline-replay-") as temporary:
+        owner = BrainDaemon(log_dir=Path(temporary))
+        started = owner.start({"instances": ["replay"], "snapshots": snapshots})
+        if not started["ok"]:
+            raise ValueError(started["error"])
+        item = owner._instances["replay"]
+        try:
+            item.thread.join()
+        except KeyboardInterrupt:
+            owner.stop(instance="replay")
+            item.thread.join()
+            raise
+        if item.state != "finished":
+            raise RuntimeError(item.error or "Replay stopped before completion.")
+        report = item.summary
+    identifier = hashlib.sha256(raw + report["model_sha256"].encode("ascii")).hexdigest()
+    destination = state_dir() / "replays" / (identifier + ".json")
+    _save_json(destination, report)
+    return {**report, "quality_report": str(destination)}
+
+
+def replay_main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--replay", required=True, type=Path, metavar="FILE")
+    args = parser.parse_args(argv)
+    try:
+        result = replay_file(args.replay)
+    except (OSError, ValueError, RuntimeError, RecursionError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
+    print(json.dumps({"ok": True, **result}, allow_nan=False))
+    return 0
 
 

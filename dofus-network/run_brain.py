@@ -1,10 +1,8 @@
-"""Entry point for the single-process brain daemon.
+"""Entry point for the desktop's loopback observation service and local CPU model.
 
-The host used to call ``run_autopilot.py`` once per instance. It now starts this
-script once, then drives it through ``POST /brain/start`` and ``POST /brain/stop``
-on port 8895. The script puts the package directory on ``sys.path`` first for the
-same reason ``run_autopilot.py`` does: the embedded runtime's ``_pth`` cannot
-resolve ``..\\dofus-network`` from the install root.
+Use ``--preview FILE`` for ranked predictions or ``--replay FILE`` to evaluate
+a saved snapshot batch locally. The Windows embedded interpreter needs this
+script to put its package directory on ``sys.path`` before loading the agent.
 """
 
 import os
@@ -22,6 +20,19 @@ if _HERE not in sys.path:
 from agent.console_guard import install as _install_console_guard  # noqa: E402
 
 _install_console_guard()
+
+# A local preview reads the saved snapshot and exits before initializing any
+# service, session token, recorder, or game integration.
+if __name__ == "__main__" and sys.argv[1:2] == ["--audit"]:
+    from agent.policy_replay import main as audit_main
+    raise SystemExit(audit_main(sys.argv[2:]))
+
+if __name__ == "__main__" and any(opt in sys.argv[1:] for opt in ("--preview", "--preview-example")):
+    from agent.local_policy import main as preview_main
+    raise SystemExit(preview_main(sys.argv[1:]))
+if __name__ == "__main__" and "--replay" in sys.argv[1:]:
+    from agent.brain_daemon import replay_main
+    raise SystemExit(replay_main(sys.argv[1:]))
 
 # Mint this session's run token before anything is spawned, so every child inherits it and the
 # network pipeline can tell this run's helpers from a leftover that outlived its parent

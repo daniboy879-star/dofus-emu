@@ -685,13 +685,13 @@ namespace DofusFarm.Engine
                 // The installed Linux binary lives outside the repo, so the two
                 // historical locations are not enough: without the repo root,
                 // proxies.txt looked empty and every launch reported "no egress".
-                string found = new[] {
+                string found = Path.IsPathRooted(fileName) ? fileName : new[] {
                     Path.Combine(AppDomain.CurrentDomain.BaseDirectory, fileName),
                     Path.Combine(NetworkSettings.AppBase, fileName),
                     PlatformPaths.Combine(PlatformPaths.FindRoot(), fileName),
                     Path.Combine(Environment.CurrentDirectory, fileName)
                 }.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p));
-                if (found != null) {
+                if (found != null && File.Exists(found)) {
                     cache = File.ReadAllLines(found)
                         .Select(l => l.Trim())
                         .Where(l => l.Length > 0 && !l.StartsWith("#") && !l.StartsWith("//"))
@@ -1042,7 +1042,10 @@ namespace DofusFarm.Engine
         public static KeyValuePair<string, string>? GetAccountForSlot(int slot) {
             try {
                 lock (_accountPoolLock) {
-                    var pool = EnsureFilePool("accounts.txt", ref _cachedAccountPool, ref _cachedAccountPoolUtc, l => {
+                    // Credentials are explicit, per-user settings. Never search the checkout,
+                    // the install directory, or a parent for another person's account file.
+                    string accountFile = Path.GetFullPath(Path.Combine(PlatformPaths.AppDataRoot, "accounts.txt"));
+                    var pool = EnsureFilePool(accountFile, ref _cachedAccountPool, ref _cachedAccountPoolUtc, l => {
                         int cIdx = l.IndexOf(':');
                         return (cIdx > 0 && cIdx < l.Length - 1)
                             ? new KeyValuePair<string, string>(l.Substring(0, cIdx).Trim(), l.Substring(cIdx + 1).Trim())
@@ -1068,42 +1071,6 @@ namespace DofusFarm.Engine
             int n;
             if (!m.Success || !int.TryParse(m.Groups[1].Value, out n) || n <= 0) return -1;
             return n - 1;
-        }
-
-        /// <summary>Replace the account one slot owns, without moving any other slot.
-        ///
-        /// Appending is what the page does when it registers a guest, and it is why a reset
-        /// slot kept being handed the guest it was reset to escape: the file is read by
-        /// position, so the new line landed at the end and index 1 still named
-        /// `[GUEST]29d3f5e3b27c3f83`. Rewriting the line the slot already owns makes a reset
-        /// slot behave like a new one -- its index points at the account it registered.
-        /// Blank lines and comments are skipped while counting, exactly as `EnsureFilePool`
-        /// skips them, so "index 1" means the same line to both readers. Returns false when
-        /// the pool has no such line, and the caller appends as before.
-        /// </summary>
-        public static bool ReplaceAccountAt(int index, string login, string password) {
-            if (index < 0 || string.IsNullOrEmpty(login)) return false;
-            try {
-                lock (_accountPoolLock) {
-                    string path = new[] { Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "accounts.txt"),
-                                          Path.Combine(Environment.CurrentDirectory, "accounts.txt") }
-                        .FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p));
-                    if (path == null) return false;
-                    string[] lines = File.ReadAllLines(path);
-                    int seen = -1;
-                    for (int i = 0; i < lines.Length; i++) {
-                        string t = lines[i].Trim();
-                        if (t.Length == 0 || t.StartsWith("#") || t.StartsWith("//")) continue;
-                        seen++;
-                        if (seen != index) continue;
-                        lines[i] = login + ":" + password;
-                        File.WriteAllLines(path, lines);
-                        _cachedAccountPoolUtc = DateTime.MinValue;   // next read re-parses
-                        return true;
-                    }
-                    return false;
-                }
-            } catch { return false; }
         }
 
         private static readonly ConcurrentDictionary<string, string> _activeAccountClaims = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);

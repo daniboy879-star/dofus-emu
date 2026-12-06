@@ -30,13 +30,13 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from agent.bridge import app_data_root
+
 logger = logging.getLogger("dofus.quest_graph")
 
 CACHE_DIR = Path(__file__).resolve().parent.parent / "data" / "cache"
-CACHE_DIR.mkdir(parents=True, exist_ok=True)
 QUESTS_CACHE_FILE = CACHE_DIR / "quests_full.json"
-PAPYCHA_PAGES_CACHE = CACHE_DIR / "papycha_pages"
-PAPYCHA_PAGES_CACHE.mkdir(parents=True, exist_ok=True)
+PAPYCHA_PAGES_CACHE = app_data_root() / "cache" / "papycha_pages"
 
 
 @dataclass
@@ -426,9 +426,11 @@ class QuestKnowledgeGraph:
         cache_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", url)
         cached_file = PAPYCHA_PAGES_CACHE / f"{cache_slug}.json"
 
-        if cached_file.exists():
+        for previous in (cached_file, CACHE_DIR / "papycha_pages" / cached_file.name):
+            if not previous.is_file():
+                continue
             try:
-                return json.loads(cached_file.read_text(encoding="utf-8"))
+                return json.loads(previous.read_text(encoding="utf-8"))
             except Exception as exc:
                 logger.debug("ignored %s", exc, exc_info=True)
 
@@ -460,6 +462,7 @@ class QuestKnowledgeGraph:
                 "coordinates": parsed_coords,
                 "fetched_at": time.time(),
             }
+            cached_file.parent.mkdir(parents=True, exist_ok=True)
             cached_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
             return result
         except Exception as e:

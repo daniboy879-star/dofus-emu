@@ -35,6 +35,7 @@
     <Compile Include="netsettings.cs" />
     <Compile Include="Ini.cs" />
     <Compile Include="PythonLocator.cs" />
+    <Compile Include="InstallFiles.cs" />
     <Compile Include="ProgressBar.cs" />
     <Compile Include="InstallerProgram.cs" />
     <Compile Include="InstallerEngine.cs" />
