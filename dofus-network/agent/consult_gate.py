@@ -21,6 +21,7 @@ change what the agent does.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
@@ -29,7 +30,8 @@ GATE_PATH = Path(__file__).resolve().parent.parent / "models" / "consult_gate.js
 
 def load(path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
     try:
-        return json.loads(Path(path or GATE_PATH).read_text(encoding="utf-8"))
+        doc = json.loads(Path(path or GATE_PATH).read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) else None
     except (OSError, ValueError):
         return None
 
@@ -40,7 +42,7 @@ def floor(path: Optional[Path] = None, doc: Optional[Dict[str, Any]] = None) -> 
         v = float((doc or {}).get("floor"))
     except (TypeError, ValueError, AttributeError):
         return None
-    return v if v > 0 else None
+    return v if math.isfinite(v) and v > 0 else None
 
 
 def margin(logits: Optional[Sequence[float]]) -> Optional[float]:

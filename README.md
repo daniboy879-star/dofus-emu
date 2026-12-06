@@ -31,7 +31,27 @@ python -m pip install -r requirements.txt
 python dofus-network/run_brain.py --preview-example
 ```
 
-The preview reads the original model and its label list locally, scores the snapshot, and exits. The standard requirements include NumPy and CPU ONNX Runtime. The desktop brain service in this checkout supports local observation and preview. Its older multi-instance controller is absent, so it reports live controls as unavailable.
+The preview reads the original model and its label list locally, scores the snapshot, and exits. The standard requirements include NumPy and CPU ONNX Runtime. The desktop brain service supports local observation and preview and reports that live controls are unavailable.
+
+To check a model against your own examples, save a JSON file such as `examples.json`. Give each snapshot an `expected_tool` when you know which action should come next.
+
+```json
+{
+  "snapshots": [
+    {
+      "objective": {"type_id": 4, "map_id": 120},
+      "state": {"map_id": 120, "level": 20, "inventory": {}},
+      "expected_tool": "nav.goto"
+    }
+  ]
+}
+```
+
+Run `python dofus-network/run_brain.py --replay examples.json` from the repository root. The summary gives the model hash, the number of labelled examples and how often its first choice matched the label. Unlabelled examples count towards the total number of snapshots. The replay writes an aggregate report in the user's DofusFarm data folder. Use saved sessions the model has never trained on when comparing two versions.
+
+For a single saved snapshot or feature row, `python dofus-network/run_brain.py --audit FILE` also shows how the optional decision adjustments affect the ranking and when they defer a choice. On the original 3,719 held-out decisions with their episode history, the raw model matched 91.40% of labels. The adjusted ranking matched 90.21%. The desktop preview uses the raw model.
+
+If you trained a version 1 diagnostic model, refit it from your labelled cases. Version 2 learns which remedy succeeded in each case. The older format used the preceding attempt as its target.
 
 Local trajectories and learned state are stored in the user's DofusFarm data folder. **Before updating an older source installation, back up your own `dofus-network/data/learned_memory.json` and any local configuration or account files outside the checkout.** After updating, you can import your own memory once from the `dofus-network` folder.
 
@@ -119,6 +139,15 @@ The trainer includes Sao's own local counts when available and uses the latest r
 - Pill says running but nothing moves: check for "AI running - waiting for the first step" and "[ai] attached to brain daemon" vs "fell back to per-instance children" in AI console
 
 ## 10. Tests and self-checks
+
+To reproduce the default Linux package checks, run these commands from the repository root with Python 3.11. The fixture step retrieves the pinned public test inputs. Once those inputs are available locally, the package suites can run offline.
+
+```sh
+python -m pip install -r requirements-gate.txt
+python tools/prepare_gate_fixtures.py --artifacts --fetch
+python dofus-network/tools/gate.py --strict --skip-regression
+```
+
 - Bundle selftest: `DofusFarm.exe --bundle-selftest`, read bundle-selftest.txt
 - AI status selftest: `DofusFarm.exe --ai-status-selftest`; outputs: idle form "AI stopped - last step 42", running form "AI running - step 42 - hdv.list advanced (model)", no log "AI idle", first step "AI running - waiting for the first step"
 - Relay tests: `cd scripts && go test ./...`

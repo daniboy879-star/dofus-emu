@@ -26,7 +26,7 @@ class InstallerPrivacyTests(unittest.TestCase):
 
     def test_original_cpu_preview_assets_can_ship(self):
         root = Path(__file__).resolve().parents[1]
-        names = (payload_audit.CPU_GRAPH, payload_audit.CPU_METADATA)
+        names = payload_audit.CPU_ASSETS
         blob = package({name: (root / name).read_bytes() for name in names})
         base, count, offset, size = payload_audit.find_zip(blob)
         rows = payload_audit.central_directory(blob, base, offset, size, count)
@@ -45,11 +45,22 @@ class InstallerPrivacyTests(unittest.TestCase):
         self.assertIn(payload_audit.CPU_METADATA, verdict["missing_required"])
         self.assertEqual([payload_audit.CPU_GRAPH], verdict["invalid_preview_assets"])
 
+    def test_release_audit_rejects_a_changed_hidden_graph(self):
+        root = Path(__file__).resolve().parents[1]
+        name = "dofus-network/models/tool_policy_hidden.onnx"
+        data = bytearray((root / name).read_bytes())
+        data[-1] ^= 1
+        blob = package({name: bytes(data)})
+        base, count, offset, size = payload_audit.find_zip(blob)
+        rows = payload_audit.central_directory(blob, base, offset, size, count)
+        self.assertEqual(payload_audit.preview_asset_problems(blob, base, rows), [name])
+
     def test_operator_files_cannot_escape_through_another_package_path(self):
         paths = [
             "assets/.env", "scripts/bin/.env.local", "runtimes/accounts.txt",
             "dofus-network/data/learned_memory.json", "dofus-network/data/kb/posteriors.json",
             "dofus-network/data/knowledge/learned_facts.jsonl", "logs/session.log.1",
+            "dofus-network/data/problem_rows.jsonl", "dofus-network/models/problem_net.json",
             "client/TRAJECTORIES/sample.jsonl", "release/community/contributions/report.json",
         ]
         blob = package({p: b"fixture" for p in paths})

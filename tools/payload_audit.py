@@ -11,6 +11,7 @@ every byte claim about the installer comes from the artifact itself.
 from __future__ import annotations
 
 import collections
+import hashlib
 import json
 import os
 import re
@@ -100,6 +101,8 @@ SECRET_FILE_NAMES = ("wgcf-account.toml", "wgcf-profile.conf", "wireproxy.conf",
 REQUIRED_TOOLS = ("bin/warp/wgcf.exe", "bin/warp/wireproxy.conf.template", "start-network.bat")
 CPU_GRAPH = "dofus-network/models/tool_policy.onnx"
 CPU_METADATA = "dofus-network/models/tool_policy.json"
+CPU_ASSETS = (CPU_GRAPH, CPU_METADATA, "dofus-network/models/tool_policy_hidden.onnx",
+              "dofus-network/models/tool_policy_probe.json", "dofus-network/models/tool_policy_sae.json")
 CREDENTIAL_BEARERS = ("accounts.txt", "wgcf-account.toml", "wgcf-profile.conf", "wireproxy.conf")
 
 
@@ -239,7 +242,7 @@ REQUIRED = (
     "requirements.txt", "requirements-ai.txt",
     "dofus-network/data/knowledge/", "dofus-network/data/cache/",
     "runtimes/python/python.exe", "client/www/",
-    "dofus-net-proxy.exe", "DofusFarm.exe", CPU_GRAPH, CPU_METADATA,
+    "dofus-net-proxy.exe", "DofusFarm.exe", *CPU_ASSETS,
 )
 # Measured progression of the same artifact, all with tools/payload_audit.py against the binary:
 # 224,413,696 B (214.0 MiB, 2026-10-30) -> 118,907,904 B (113.4 MiB, after the unloadable JAX
@@ -260,28 +263,19 @@ BUDGET_BYTES = 64 * 1024 * 1024  # 67,108,864
 
 
 def preview_asset_problems(blob: bytes, base: int, rows) -> list[str]:
-    """Reject empty, unreadable, duplicate or placeholder model entries in a release."""
+    """Verify the installed CPU graph, labels and calibration companions as one release."""
+    manifest = json.loads(Path(__file__).with_name("gate-artifacts.json").read_text(encoding="utf-8"))
+    pinned = {item["path"]: item for item in manifest["artifacts"]}
     problems = []
-    for name in (CPU_GRAPH, CPU_METADATA):
-        matches = [row for row in rows if row[0].lower() == name]
+    for name in CPU_ASSETS:
+        matches = [row for row in rows if row[0].replace("\\", "/").lower() == name]
         if not matches:
             continue  # The gate lists the missing path under missing_required.
-        row = matches[0]
-        data = entry_bytes(blob, base, row)
-        if len(matches) != 1 or not data or len(data) != row[2]:
+        expected = pinned[name]
+        if (len(matches) != 1 or matches[0][2] != expected["size"]
+                or hashlib.sha256(entry_bytes(blob, base, matches[0])).hexdigest() != expected["sha256"]):
             problems.append(name)
-        elif name == CPU_GRAPH:
-            if data.startswith(b"version https://git-lfs.github.com/spec/"):
-                problems.append(name)
-        else:
-            try:
-                metadata = json.loads(data)
-            except (UnicodeDecodeError, ValueError):
-                metadata = None
-            if not isinstance(metadata, dict) or not metadata.get("tools") or not metadata.get("features"):
-                problems.append(name)
     return problems
-
 
 def gate(rows, setup_bytes: int, secrets=None, preview_problems=None) -> dict:
     """Score a parsed payload against FORBIDDEN / REQUIRED / BUDGET_BYTES / secret shapes.

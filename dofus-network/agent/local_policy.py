@@ -61,6 +61,47 @@ def encode_snapshot(snapshot: dict) -> list[float]:
     return vector
 
 
+def load_cpu_graph(path: Path, *, allow_legacy: bool = False):
+    """Load a local CPU policy, validating its input and output against its label file."""
+    try:
+        import onnxruntime as ort
+    except (ImportError, OSError) as exc:
+        raise PolicyUnavailable("Install the CPU inference dependencies (numpy and onnxruntime) "
+                                "in the Python interpreter running this preview.") from exc
+    try:
+        graph = path.read_bytes()
+        metadata = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise PolicyUnavailable("The local policy needs both its ONNX file and matching JSON label file.") from exc
+    if not isinstance(metadata, dict):
+        raise PolicyUnavailable("The policy label file must be a JSON object.")
+    labels = metadata.get("tools")
+    width = metadata.get("features")
+    arch = metadata.get("arch", "mlp")
+    valid_labels = (isinstance(labels, list) and labels
+                    and all(isinstance(name, str) and name in features.LEARNED_TOOLS for name in labels)
+                    and len(set(labels)) == len(labels))
+    dedicated = (arch == "dedicated-v1" and width == features.feature_count_history()
+                 and valid_labels and set(labels) == set(features.LEARNED_TOOLS))
+    legacy = allow_legacy and arch == "mlp" and width == features.FEATURE_COUNT and valid_labels
+    if not (dedicated or legacy):
+        raise PolicyUnavailable("The model metadata is incompatible with the local feature and tool schema.")
+    try:
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = options.inter_op_num_threads = 1
+        session = ort.InferenceSession(graph, sess_options=options, providers=["CPUExecutionProvider"])
+    except Exception as exc:
+        raise PolicyUnavailable("ONNX Runtime could not open the local CPU model.") from exc
+    inputs = session.get_inputs()
+    logits = next((out for out in session.get_outputs() if out.name == "logits"), None)
+    if (session.get_providers() != ["CPUExecutionProvider"] or len(inputs) != 1
+            or inputs[0].type != "tensor(float)" or len(inputs[0].shape) != 2
+            or inputs[0].shape[1] != width or logits is None or logits.type != "tensor(float)"
+            or len(logits.shape) != 2 or logits.shape[1] != len(labels)):
+        raise PolicyUnavailable("The ONNX graph and its declared input or output dimensions do not match.")
+    return session, metadata, hashlib.sha256(graph).hexdigest()
+
+
 class LocalPolicy:
     """One lazy CPU session per preview service and no executor or recorder."""
 
@@ -73,43 +114,10 @@ class LocalPolicy:
 
     def _load(self):
         with self._lock:
-            if self._session is not None:
-                return self._session
-            try:
-                import onnxruntime as ort
-            except (ImportError, OSError) as exc:
-                raise PolicyUnavailable("Install the CPU inference dependencies (numpy and onnxruntime) "
-                                        "in the Python interpreter running this preview.") from exc
-            try:
-                graph = self.path.read_bytes()
-                metadata = json.loads(self.path.with_suffix(".json").read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                raise PolicyUnavailable("The local policy needs both its ONNX file and matching JSON label file.") from exc
-            if not isinstance(metadata, dict):
-                raise PolicyUnavailable("The policy label file must be a JSON object.")
-            labels = metadata.get("tools")
-            width = features.feature_count_history()
-            if (metadata.get("arch") != "dedicated-v1" or metadata.get("features") != width
-                    or not isinstance(labels, list) or not all(isinstance(name, str) for name in labels)
-                    or len(labels) != len(features.LEARNED_TOOLS) or set(labels) != set(features.LEARNED_TOOLS)):
-                raise PolicyUnavailable("The model metadata is incompatible with the local feature and tool schema.")
-            try:
-                options = ort.SessionOptions()
-                options.intra_op_num_threads = options.inter_op_num_threads = 1
-                session = ort.InferenceSession(graph, sess_options=options, providers=["CPUExecutionProvider"])
-            except Exception as exc:
-                raise PolicyUnavailable("ONNX Runtime could not open the local CPU model.") from exc
-            inputs = session.get_inputs()
-            logits = next((out for out in session.get_outputs() if out.name == "logits"), None)
-            if (session.get_providers() != ["CPUExecutionProvider"] or len(inputs) != 1
-                    or inputs[0].type != "tensor(float)" or len(inputs[0].shape) != 2
-                    or inputs[0].shape[1] != width or logits is None or logits.type != "tensor(float)"
-                    or len(logits.shape) != 2 or logits.shape[1] != len(labels)):
-                raise PolicyUnavailable("The ONNX graph and its declared input or output dimensions do not match.")
-            self._digest = hashlib.sha256(graph).hexdigest()
-            self._tools = labels
-            self._session = session
-            return session
+            if self._session is None:
+                self._session, metadata, self._digest = load_cpu_graph(self.path)
+                self._tools = metadata["tools"]
+            return self._session
 
     def preview(self, snapshot: dict) -> dict:
         vector = encode_snapshot(snapshot)
