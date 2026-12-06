@@ -48,3 +48,70 @@ Impact: capture hook installed, but no live Dofus game-server WebSocket frames w
 - **T1–T6 remain UNSUPPORTED** for production client → local session, but the server scaffold is a working foundation for M0/M3 verification.
 - **Harness validation**: bridge-based directive POST to `127.0.0.1:8893` is functional; `node harness.js selftest` → `BRIDGE-OK`. Raw-Primus + crypto blockers removed; `login` NOT encrypted; order/names corrected from `client/beautified`; `HelloGame`, `ProtocolRequired`, `CharactersList`, `CharacterSelectedSuccess` all present in current code.
 - **Known gaps**: `KNOWN_GAPS.md` G5 (forecaster dark), G6 (verifier head circular), G8 (test gate removed) still apply. M1a-1 (unmodified client + real login, synthetic=false) still not verifiable without production capture.
+## 2026-12-06 — live bridge bug hunt (mobile-disguise.js handlers)
+
+Drove the logged-in instance (Myai) through the directive bridge: read tools,
+error paths, walks, edge crossings, quest claim, UI windows, fight/farm loop.
+
+Bugs found and fixed in `scripts/mobile-disguise.js` (all verified live after):
+
+- `nav.goto` accepted out-of-range cells: cell 99999 sent a
+  `GameMapMovementRequestMessage` and answered ok; session disconnected
+  moments later. Now refuses outside the map grid (0..559).
+- Two outstanding movements: manual `_movePlayerOnMap` calls (step-off, door
+  walk, same-map walk, fight.join, quest talk walk) raced the previous walk's
+  confirmation; server answered the second request with
+  `GameMapNoMovementMessage` and both walks died. All manual walks now go
+  through `_agentWalkCell` (the client's own `cancelMoveAndDo` gate).
+- Step-off crossing used `gotoNeighbourMap` for the walk back; that call
+  cancels actor movement to retry itself, dropping the step-off callback, so
+  the crossing never fired. Replaced with manual walk-back + `_requestMapChange`
+  on arrived==cell.
+- Fabricated exits: border-geometry inference invented exits where the client
+  flags none (map 145490435 bottom). Every inferred cell was refused by the
+  server. Inference now only runs when `getChangeMapFlags` is unavailable;
+  direction/map fallbacks only fire on doorless-exit interiors.
+- Door fallback reported the neighbour id as `to_map` while walking a door to
+  a different map. Now reports the door's actual destination.
+- `fight.pass` answered ok outside any fight; `nav.follow` answered ok when
+  the commander was unavailable. Both now refuse/propagate.
+- `ui.close_window` failed on display paths ("grimoire > spells") that
+  `getOpenWindows` itself reports; manager keys are plain ids. Suffix stripped.
+- FarmBot scope bug: `openFight`/`closeFight` and the `GameFightEndMessage`
+  record called `_agentSnapshot`/`_challenges`/`_battleLog` by bare name from
+  a scope where they are undefined (`ReferenceError` at every fight end;
+  session counters frozen at fights=1/wins=0/xp=0, `last_fight_end` null).
+  Now via `window.__agentSnapshot/__agentChallengeList/__agentBattleLog` with
+  per-field guards; xp/kamas fall back to the end message's own results;
+  monster count recounts after the board loads and falls back to dead
+  non-self results. Verified: wins=1, kills=2, xp counted.
+- `farm.start` with no monster/resource only arms the bot (character idled
+  beside three groups answering ok). Result now carries `armed_only: true`.
+- Snapshot `transition.incoming` logged every message twice ('data' envelope
+  + named emit), halving the 20-row window. Adjacent twins deduped.
+
+Findings not fixed:
+
+- Edge crossings occasionally fail on first attempt (~1 in 4 hops in the
+  southern pocket: walk stops short or server ignores the change); the
+  planner's retry/edge-rotation covers this, single-shot callers see ok with
+  no map change. Handler now records `walk_stopped_short` evidence.
+- Zaap element 513208 never carries a skill in the renderer list we read
+  (even adjacent), so `tap.interactive` refuses it with `skill_uid_required`.
+  The planner passes recorded skill_uids in some contexts; the walk-to-zaap
+  flow needs the contextual-menu path the client uses for skill-less objects.
+- `quest.advance {quest_id}` for an unknown id still sends
+  `QuestStartRequestMessage` once and answers ok (now flagged
+  `unverified: true`); the Python side retires a quest after three
+  unactivated attempts. A bogus id therefore costs one junk packet.
+- Astrub City (subarea 95, quest 4278 objective 14068) is not reachable
+  overland from the southern pocket (12 maps fully explored live); entry is
+  via zaap fast-travel, blocked by the skill-less interactive above.
+- Host process exited twice during the session with no crash file
+  (watchdog/user relaunch recovered it); cause unestablished. Note the host
+  also accepts a second `--launch` process instead of forwarding on Linux,
+  binding the bridge fallback port (8895) — launch one host only.
+
+Evidence: node harnesses `tools/test_nav_edge_step_off.js`,
+`tools/test_nav_doorless_exit.js`, `tools/test_nav_walk_beside.js` pass
+(46 assertions); live retests after each fix on the reloaded build.

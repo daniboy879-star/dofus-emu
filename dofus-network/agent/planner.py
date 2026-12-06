@@ -50,7 +50,7 @@ from agent.features import (CRAFT_TYPES, DELIVER_TYPES, FIGHT_TYPES,  # noqa: E4
                             KILL_TYPES, MAP_TYPES, OBJECTIVE_TYPES,
                             ObsTracker, TALK_TYPES,
                             _params, declares_monster_target, direction_hint,
-                            known_map, map_graph, required_map,
+                            known_map, map_graph, map_walk, required_map,
                             route_distance, route_first_hop, travel_hops)
 from agent.map_utils import (
     cell_distance as _cell_distance,

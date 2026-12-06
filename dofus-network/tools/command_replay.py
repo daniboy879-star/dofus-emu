@@ -58,6 +58,11 @@ def iter_jsonl_dicts(path: Path) -> Iterator[Dict[str, Any]]:
             yield row
 
 
+def _read(path: Path) -> List[Dict[str, Any]]:
+    """Materialised form of :func:`iter_jsonl_dicts` for replay callers."""
+    return list(iter_jsonl_dicts(path))
+
+
 READ_TOOLS = {"state.snapshot", "quest.list", "inv.list", "hdv.scan", "knowledge.search"}
 
 

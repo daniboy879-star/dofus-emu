@@ -275,6 +275,10 @@ class ObjectiveLedger:
                 self.records.pop(oldest.key(), None)
             self.records[rec.key()] = rec
         rec.last_seen = time.time()
+        # Keep the old status until the reopen check below has seen it: overwriting it
+        # here first made the `blocked` branch unreachable, so an objective that was
+        # blocked kept its stale block reason forever even after the world changed.
+        was_blocked = rec.status == "blocked"
         rec.status = "ready" if current in _ready_ids(obs) else "open"
         for item in (obs.get("ready_objectives") or []):
             if (str(item.get("quest_id")), int(item.get("objective_id") or 0)) == (
@@ -285,7 +289,7 @@ class ObjectiveLedger:
             rec.text = str((obs.get("current_objective") or {}).get("text") or "")
         # A record that was blocked is re-opened when the world has changed in a way the
         # block reason named. This is the "rethink" half: blocked is not retired.
-        if rec.status == "blocked" and self._reopened(rec, obs):
+        if was_blocked and self._reopened(rec, obs):
             rec.status = "ready" if current in _ready_ids(obs) else "open"
             rec.block_reason = ""
             rec.reopen_on = {}
