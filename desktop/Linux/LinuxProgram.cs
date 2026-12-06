@@ -75,19 +75,10 @@ namespace DofusFarm
                 _backend = new LinuxWebViewBackend(repoRoot, msg => Console.WriteLine(msg));
                 _backend.OnStateChanged += (id, st) => Console.WriteLine("[STATE] " + id + " -> " + st);
 
-                // Start agent bridge
-                _bridge = new AgentDirectiveBridge(_backend, SlotToInstance, msg => Console.WriteLine(msg));
-                _bridge.Start();
-                Console.WriteLine("[DofusFarm.Linux] bridge: http://127.0.0.1:" + _bridge.Port + "/agent/health");
-
-                // Start engine + supervisor + watchdog
-                _engine = new FarmEngine();
-                _proxySupervisor = ProxySupervisor.Instance;
-                _proxySupervisor.Bind(_engine, msg => Console.WriteLine(msg));
-                _proxySupervisor.Start();
-                _watchdog = new FarmWatchdog(_engine);
-                _watchdog.OnLog += msg => Console.WriteLine(msg);
-                _watchdog.Start();
+                // MainForm owns these services in GUI mode. Starting them here as
+                // well creates a second bridge listener and a second watchdog.
+                // The bridge-only/headless host has no MainForm, so it owns them here.
+                if (headless) StartHeadlessServices();
 
 
                 if (!headless)
@@ -128,6 +119,7 @@ namespace DofusFarm
                         Console.Error.WriteLine("[FATAL] Majorsilence MainForm failed: " + ex);
                         Console.WriteLine("[DofusFarm.Linux] " + continuation);
                         if (!string.IsNullOrEmpty(requestedInstance)) return 1;
+                        StartHeadlessServices();
                     }
                 }
 
@@ -650,8 +642,32 @@ namespace DofusFarm
         private static void Shutdown()
         {
             try { _bridge?.Dispose(); } catch { }
+            try { _watchdog?.Stop(); } catch { }
+            try { ProxySupervisor.Instance.Stop(); } catch { }
             try { _backend?.Dispose(); } catch { }
             try { if (_webServer != null && !_webServer.HasExited) _webServer.Kill(); } catch { }
+        }
+
+        private static void StartHeadlessServices()
+        {
+            if (_backend == null)
+                _backend = new LinuxWebViewBackend(FindRepoRoot(), msg => Console.WriteLine(msg));
+            if (_bridge == null)
+            {
+                _bridge = new AgentDirectiveBridge(_backend, SlotToInstance, msg => Console.WriteLine(msg));
+                _bridge.Start();
+                Console.WriteLine("[DofusFarm.Linux] bridge: http://127.0.0.1:" + _bridge.Port + "/agent/health");
+            }
+            if (_engine == null) _engine = new FarmEngine();
+            _proxySupervisor = ProxySupervisor.Instance;
+            _proxySupervisor.Bind(_engine, msg => Console.WriteLine(msg));
+            _proxySupervisor.Start();
+            if (_watchdog == null)
+            {
+                _watchdog = new FarmWatchdog(_engine);
+                _watchdog.OnLog += msg => Console.WriteLine(msg);
+                _watchdog.Start();
+            }
         }
 
         private static string GetArg(string[] args, string name)

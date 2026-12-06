@@ -33,7 +33,7 @@ function environment({ touch = false, pointer = true, mode = 'native' } = {}) {
       const values = handlers.get(type) || [];
       values.push(fn); handlers.set(type, values);
     },
-    document: { getElementById: () => null },
+    document: { getElementById: () => null, addEventListener() {} },
     Date, console, mod: { exports: {} }
   };
   if (touch) win.ontouchstart = null;
@@ -69,7 +69,7 @@ function runAgentInputSections(env) {
   // than a duplicate of their logic. The unrelated device/agent services stay off.
   const navStart = agent.indexOf('    const FROZEN_LANGUAGES =');
   const navEnd = agent.indexOf('    try {', navStart);
-  const touchStart = agent.indexOf('    // 6. Coherent Touch');
+  const touchStart = agent.indexOf('    if (window.WebGLRenderingContext)');
   const touchEnd = agent.indexOf('    // 7 & 10.', touchStart);
   assert(navStart >= 0 && navEnd > navStart && touchEnd > touchStart);
   Object.assign(env.win, {
@@ -189,7 +189,9 @@ test('adapter is idempotent and Windows retains its existing host input mode', (
   env.load(); env.load();
   env.send('pointerdown'); env.send('pointerup', { buttons: 0 });
   assert.equal(env.received.length, 2);
-  const windows = environment({ mode: undefined });
+  // WebView2ClientForm enables five touch points in WebView2 before navigation.
+  const windows = environment({ touch: true });
+  windows.win.navigator.maxTouchPoints = 5;
   delete windows.win.__DOFUS_INPUT_MODE;
   runAgentInputSections(windows);
   const input = windows.load();
@@ -197,3 +199,28 @@ test('adapter is idempotent and Windows retains its existing host input mode', (
   assert.equal(input.events.start, 'touchstart');
   assert.equal(windows.handlers.size, 0, 'Windows keeps host-native emulation and installs no Linux adapter');
 });
+
+test('an unmarked mouse-only host keeps its vendor mouse input', () => {
+  const env = environment();
+  delete env.win.__DOFUS_INPUT_MODE;
+  runAgentInputSections(env);
+  assert.equal(env.load().events.start, 'mousedown');
+  assert.equal(env.win.navigator.maxTouchPoints, 0);
+  assert.equal(env.handlers.size, 0);
+});
+
+for (const filename of ['client/www/js/init.js', 'desktop/client/www/js/init.js']) {
+  test(filename + ' leaves native input available to the vendor', () => {
+    const startup = fs.readFileSync(path.join(root, filename), 'utf8');
+    for (const touch of [false, true]) {
+      const env = environment({ touch });
+      env.win.MouseEvent = class MouseEvent extends env.win.Event {};
+      const matchMedia = env.win.matchMedia;
+      vm.runInContext(startup, env.context, { filename });
+      assert.equal(env.win.matchMedia, matchMedia);
+      assert.equal(env.win.navigator.maxTouchPoints, touch ? 2 : 0);
+      assert.equal('touches' in env.win.MouseEvent.prototype, false);
+      assert.equal(env.load().events.start, touch ? 'touchstart' : 'mousedown');
+    }
+  });
+}

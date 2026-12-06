@@ -24,7 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from agent.bridge import app_data_root
+from agent.paths import app_data_root
 from agent.jsonio import dumps_bytes as _fast_dumps
 from agent.jsonio import loads as _fast_loads
 

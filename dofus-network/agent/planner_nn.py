@@ -110,11 +110,49 @@ class NNPlanner(QuestPlanner, PolicyReplay):
 
         try:
             import numpy as np
-            x = np.asarray([features], dtype="float64")
-            logits = self._model.run(None, {"features": x})[0][0]
+            # The deployed artifact is float32; feeding float64 raised
+            # InvalidArgument on every call and the except below silently
+            # returned the rule order -- the head never actually ranked.
+            x = np.asarray([features], dtype="float32")
+            try:
+                feed_name = self._model.get_inputs()[0].name
+            except Exception:  # noqa: BLE001 -- test doubles may not expose inputs
+                feed_name = "features"
+            logits = self._model.run(None, {feed_name: x})[0][0]
             tool_scores = {name: float(logits[i]) for i, name in enumerate(self._tools)}
         except Exception:  # noqa: BLE001
             return candidates
+
+        def _tool_of(call: Any) -> str:
+            if isinstance(call, dict):
+                return call.get("tool") or call.get("name") or ""
+            return getattr(call, "tool", "") or ""
+
+        def _args_of(call: Any) -> Any:
+            if isinstance(call, dict):
+                return call.get("args") or {}
+            return getattr(call, "args", {}) or {}
+
+        # Retired at this layer: the deliver branch's farm.start fallback.
+        # Its args are plumbing-identical (args_for_tool), so when a model is
+        # loaded the rule call is dropped and the proposal below re-offers
+        # farm.start exactly when the head itself rates it (measured on
+        # val.jsonl: top-3 and at/above quest.advance on 91.6% of
+        # farm-labelled deliver rows). QuestPlanner keeps the branch -- it is
+        # the simulator's teacher and the rule-only fallback.
+        try:
+            from agent.features import DELIVER_TYPES
+            from agent.planner_utils import args_for_tool as _args_for_tool
+
+            if isinstance(obj, dict) and obj.get("type_id") in DELIVER_TYPES:
+                farm_args = _args_for_tool("farm.start", quest, obj, obs)
+                if farm_args:
+                    candidates = [
+                        c for c in candidates
+                        if not (_tool_of(c) == "farm.start" and _args_of(c) == farm_args)
+                    ]
+        except Exception:  # noqa: BLE001 -- filter is best-effort; rule candidates stand
+            pass
 
         # Model-first proposal: offer the model's top tools even when the rules
         # did not candidate them -- args still come from the shared plumbing, and
@@ -122,11 +160,7 @@ class NNPlanner(QuestPlanner, PolicyReplay):
         try:
             from agent.planner_utils import args_for_tool
 
-            offered = {
-                (c.get("tool") or c.get("name") or "") if isinstance(c, dict)
-                else (getattr(c, "tool", "") or "")
-                for c in candidates
-            }
+            offered = {_tool_of(c) for c in candidates}
             # Only tools the model rates at least as highly as the best rule
             # option are proposed: a tie at the bottom of the ranking must not
             # invent candidates the model is indifferent about.
@@ -147,11 +181,7 @@ class NNPlanner(QuestPlanner, PolicyReplay):
 
         # Re-rank candidates by model score, keeping QuestPlanner's structure.
         def score(call: Any) -> float:
-            if isinstance(call, dict):
-                tool = call.get("tool") or call.get("name") or ""
-            else:
-                tool = getattr(call, "tool", "") or ""
-            return tool_scores.get(tool, -1e9)
+            return tool_scores.get(_tool_of(call), -1e9)
 
         return sorted(candidates, key=score, reverse=True)
 

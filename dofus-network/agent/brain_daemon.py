@@ -24,7 +24,7 @@ from agent.autopilot import (
     Autopilot,
     _build_policy,
 )
-from agent.bridge import state_dir
+from agent.paths import app_data_root
 from agent.console_guard import status as console_status
 from agent.controller import Controller
 from agent.executor import ToolExecutor
@@ -36,7 +36,7 @@ from agent.runtime import AgentRuntime
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 logger = logging.getLogger(__name__)
-DEFAULT_LOG_DIR = state_dir()
+DEFAULT_LOG_DIR = app_data_root()
 # Moment this module was imported: files newer than this are invisible to this process.
 PROCESS_START = time.time()
 DEFAULT_RECORDER_DIR = REPO_ROOT / "trajectories"
@@ -785,7 +785,7 @@ def replay_file(path: Path) -> dict:
             raise RuntimeError(item.error or "Replay stopped before completion.")
         report = item.summary
     identifier = hashlib.sha256(raw + report["model_sha256"].encode("ascii")).hexdigest()
-    destination = state_dir() / "replays" / (identifier + ".json")
+    destination = app_data_root() / "replays" / (identifier + ".json")
     _save_json(destination, report)
     return {**report, "quality_report": str(destination)}
 

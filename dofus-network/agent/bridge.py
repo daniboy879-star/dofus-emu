@@ -37,7 +37,13 @@ _NO_PROXY = urllib.request.ProxyHandler({})
 _LOCAL_OPENER = urllib.request.build_opener(_NO_PROXY)
 _ENV_OPENER = urllib.request.build_opener()
 
-SECRET_FILENAME = "local_secret"
+_secret_filename = os.environ.get("DOFUS_LOCAL_SECRET_FILENAME", "").strip()
+SECRET_FILENAME = (
+    _secret_filename
+    if _secret_filename not in ("", ".", "..")
+    and "/" not in _secret_filename and "\\" not in _secret_filename
+    else "local_secret"
+)
 
 
 def local_opener() -> urllib.request.OpenerDirector:
@@ -63,11 +69,11 @@ def _secret_path() -> Path:
 
 
 def ensure_local_secret() -> str:
-    """Return this run's secret, creating the per-user file if absent.
+    """Return the shared authorization secret, creating the file if absent.
 
-    `DOFUS_RUN_TOKEN` wins when set (exported by run_brain.py/net/orchestrator.py).
-    Otherwise the file is authoritative; first process creates it atomically.
-    Name is for authorisation only — not `DOFUS_SESSION_TOKEN` (provenance token).
+    An explicit `DOFUS_RUN_TOKEN` wins; otherwise the per-user file is
+    authoritative and the first process creates it atomically. This is separate
+    from `DOFUS_SESSION_TOKEN`, which proves process provenance.
     """
     env = os.environ.get("DOFUS_RUN_TOKEN", "").strip()
     if env:

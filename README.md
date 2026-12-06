@@ -80,7 +80,7 @@ The import refuses to overwrite an existing private memory file. An operator who
 1. `MainForm` initializes the WebView2 backend, starts the C# proxy supervisor, and binds the loopback agent bridge. Each client instance gets an isolated WebView2 profile and a Go relay on its instance port.
 2. The agent bridge receives Python tool directives at `/directive`, checks the shared local bearer secret, selects the requested client instance, and invokes `window.__agentDirective(...)` in that page. It publishes its actual port in `bridge_port.txt` under the shared app-data root (`DOFUS_APP_DATA_ROOT`, or the platform's per-user `DofusFarm` directory); consumers must read that file because the default port can be occupied.
 3. When AI starts, `AiPanel` launches `dofus-network/run_brain.py` as a loopback observation-only service for health/control probing. `run_brain.py` adds `--brain`; `agent.serve` maps that flag to observation-only mode, so `/agent/observe` and `/agent/preview` are available but live control and `/brain/start` are rejected. The AI panel's offline preview buttons run separate one-shot `run_brain.py --preview...` commands. Although `agent.brain_daemon.BrainDaemon` implements multi-instance control, this service entrypoint does not construct or attach one.
-4. Therefore, the current live autopilot path is the desktop fallback: one `run_autopilot.py` child per selected instance. Each child sends directives through the C# bridge and records its own trajectory. The observation/preview service is not the process running those live loops.
+4. Therefore, the current live autopilot path is one `run_autopilot.py` child per selected instance. Each child sends directives through the C# bridge and records its own trajectory. The observation/preview service is not the process running those live loops.
 
 ### Local service ports
 
@@ -128,7 +128,7 @@ On Linux, the launcher's Python sync step archives the build script, stylesheet 
 - Key mapping: base_port→-port, log_path→-log, fail_closed→absence of -allow-direct
 - ai_settings.ini: mode, target_slot, policy(=planner), dry, steps(0=unlimited), goals, order, shortcut.<action> as virtual-key ints
 - client-version.ini (optional): pins version without rebuild (app=3.15.0, code=3015000, build=1.75.2)
-- Environment: DOFUS_APP_DATA_ROOT(shared per-user data root for host, bridge and Python), DOFUS_FARM_HOME(alternate install root), DOFUS_EVIDENCE(root of out-of-repo evidence, default ~/dofus-evidence), DOFUS_BOARDS(fight_board file, default %LOCALAPPDATA%\DofusFarm\fight_boards.jsonl), ANDROID_SDK_ROOT/ANDROID_HOME (legacy only); `LOCALAPPDATA` supplies the Windows default when `DOFUS_APP_DATA_ROOT` is unset
+- Environment: DOFUS_APP_DATA_ROOT(shared per-user data root for host, bridge and Python), DOFUS_FARM_HOME(alternate install root), DOFUS_EVIDENCE(root of out-of-repo evidence, default ~/dofus-evidence), DOFUS_BOARDS(fight_board file, default %LOCALAPPDATA%\DofusFarm\fight_boards.jsonl), ANDROID_SDK_ROOT/ANDROID_HOME (legacy only); `LOCALAPPDATA` supplies the Windows default when `DOFUS_APP_DATA_ROOT` is unset; `DOFUS_LOCAL_SECRET_FILENAME` optionally selects the shared bearer-token filename
 
 ## 9. Troubleshooting
 - No healthy egress: Settings → Network → Test; read per-candidate reasons
@@ -143,7 +143,7 @@ On Linux, the launcher's Python sync step archives the build script, stylesheet 
 - Two hosts fighting: single-instance mutex Global\DofusFarmManager_SingleInstance_Mutex_2026
 - AI loop exits immediately: check `ai_goals.txt` and `AUTOPILOT_STOP[.<instance>]` under the shared app-data root, plus `REPO_ROOT\AUTOPILOT_STOP` (CLI default)
 - Every directive fails though UI looks normal: read `bridge_port.txt` under `DOFUS_APP_DATA_ROOT`, or the platform's per-user `DofusFarm` data directory (Windows default: `%LOCALAPPDATA%\DofusFarm`); default port is 8893, but the bridge may choose another port, so hardcoded 8893 anywhere is a bug
-- Pill says running but nothing moves: check for "AI running - waiting for the first step" and "[ai] attached to brain daemon" vs "fell back to per-instance children" in AI console
+- Pill says running but nothing moves: check for "AI running - waiting for the first step" and the observation-service message followed by per-instance child startup in AI console
 
 ## 10. Tests and self-checks
 

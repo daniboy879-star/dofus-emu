@@ -16,7 +16,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, Optional
 
-from agent.bridge import app_data_root
+from agent.paths import app_data_root
 from planning.experience import ExperienceStore
 
 logger = logging.getLogger(__name__)

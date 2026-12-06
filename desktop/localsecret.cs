@@ -7,10 +7,10 @@ using System.Diagnostics;
 namespace DofusFarm.Engine
 {
     /// <summary>
-    /// One per-run secret shared by every loopback service on this machine.
+    /// One shared authorization secret used by the loopback services on this machine.
     ///
     /// This is not a login and it never prompts. The host reads (or atomically
-    /// creates) a 32-byte hex token in %LOCALAPPDATA%\DofusFarm\local_secret and
+    /// creates) a 32-byte hex token in the shared DofusFarm data root and
     /// hands it to the relay, the agent bridge and the injected page wrapper.
     /// Python services use the same file (dofus-network/agent/bridge.py).
     ///
@@ -20,10 +20,21 @@ namespace DofusFarm.Engine
     /// </summary>
     internal static class LocalSecret
     {
-        public static readonly string FileName = Environment.GetEnvironmentVariable("DOFUS_LOCAL_SECRET_FILENAME") ?? ("local_" + "secret");
+        private const string DefaultFileName = "local_secret";
+        public static readonly string FileName = ResolveFileName();
+
+        private static string ResolveFileName()
+        {
+            string candidate = (Environment.GetEnvironmentVariable("DOFUS_LOCAL_SECRET_FILENAME") ?? "").Trim();
+            if (candidate.Length == 0 || candidate == "." || candidate == ".."
+                || candidate.IndexOf('/') >= 0 || candidate.IndexOf('\\') >= 0)
+                return DefaultFileName;
+            return candidate;
+        }
 
         private static readonly object _gate = new object();
         private static string _cached;
+        private static bool _failureWarningLogged;
 
         public static string DirectoryPath
         {
@@ -35,7 +46,7 @@ namespace DofusFarm.Engine
             get { return Path.Combine(DirectoryPath, FileName); }
         }
 
-        /// <summary>The shared token, or a process-local value when the file is unwritable.</summary>
+        /// <summary>The shared token, or empty if it cannot be read or persisted.</summary>
         public static string Value
         {
             get
@@ -44,8 +55,9 @@ namespace DofusFarm.Engine
                 {
                     if (!string.IsNullOrEmpty(_cached)) return _cached;
 
-                    // run_brain.py exports this to its children; it wins so a
-                    // separately-started relay still joins the same run.
+                    // An explicitly supplied authorization token wins over the
+                    // shared file. run_brain.py uses DOFUS_SESSION_TOKEN instead;
+                    // that provenance token is deliberately not an auth secret.
                     string env = (Environment.GetEnvironmentVariable("DOFUS_RUN_TOKEN") ?? "").Trim();
                     if (env.Length > 0)
                     {
@@ -96,11 +108,15 @@ namespace DofusFarm.Engine
                     }
                     catch (Exception ex) { Debug.WriteLine("[WARN] LocalSecret.Value: " + ex.Message); }
 
-                    // The file could not be persisted. Returning a value still lets
-                    // the services this process launches agree with each other; the
-                    // Python side will mint its own only if it cannot read the file.
-                    _cached = candidate;
-                    return _cached;
+                    // A private in-memory token cannot authenticate Python clients:
+                    // only the relay receives the token as an argument. Refuse all
+                    // shared-auth requests until every process can read the same file.
+                    if (!_failureWarningLogged)
+                    {
+                        _failureWarningLogged = true;
+                        Debug.WriteLine("[ERROR] LocalSecret.Value: could not persist or read the shared local secret; loopback authentication is disabled");
+                    }
+                    return "";
                 }
             }
         }

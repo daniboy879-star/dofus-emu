@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from agent.bridge import app_data_root
+from agent.paths import app_data_root
 
 DEFAULT_LOG = app_data_root() / "planning" / "kb" / "experience.jsonl"
 DEFAULT_SNAPSHOT = DEFAULT_LOG.with_name("posteriors.json")

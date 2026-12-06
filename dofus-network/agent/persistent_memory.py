@@ -44,7 +44,7 @@ from agent.action_memory import (
     FAIL_VERDICTS, SOLUTION_ARG_KEYS, ActionMemory, call_signature, context_signature,
     label_call,
 )
-from agent.bridge import app_data_root
+from agent.paths import app_data_root
 
 DEFAULT_PATH = app_data_root() / "learned_memory.json"
 
